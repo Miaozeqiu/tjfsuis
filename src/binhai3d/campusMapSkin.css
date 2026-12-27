@@ -1,0 +1,223 @@
+/* Labels are measured in CampusMap.vue. Keep the type, tracking and
+   padding within the footprint used by its overlap test. */
+.tour.cartoon .sheet {
+  --map-ink: #513824;
+  --paper: #fff9e7;
+  --header-edge: 70px;
+  background: linear-gradient(115deg, #ffdc69, #f9c944) top / 100% var(--header-edge) no-repeat,
+    linear-gradient(135deg, #ffe9a9 20%, #fad681 85%);
+  box-shadow: var(--float), 0 16px 40px #3e220d3b;
+  border-color: transparent;
+  font: 400 15px/1.25 var(--campus-atlas);
+}
+.tour.cartoon .sheet h2 {
+  font: 400 26px/1.2 var(--campus-atlas);
+  color: #5f3217;
+  letter-spacing: .055em;
+}
+.tour.cartoon .sheet h2 span {
+  color: var(--ink);
+  font-size: .76em;
+  padding-right: .75em;
+  margin-right: .75em;
+  border-right: 2px solid #b3783270;
+}
+.tour.cartoon .sheet .close {
+  border-radius: 50%;
+}
+.tour.cartoon .sheet .search svg {
+  color: var(--pencil);
+  pointer-events: none;
+}
+.tour.cartoon .sheet input {
+  color: #654022;
+  border: 0;
+  border-radius: 12px;
+  background: #fff2d5;
+  box-shadow: var(--track);
+  outline-color: var(--blue);
+  font: 400 17px/1.3 var(--campus-atlas);
+  padding-inline: 35px 8px;
+  text-overflow: ellipsis;
+}
+.tour.cartoon .sheet input::placeholder {
+  color: #876142;
+  font-size: 15px;
+}
+.tour.cartoon .sheet .matches {
+  background: #fff2d3;
+  border-color: #c58a4459;
+  box-shadow: var(--float);
+}
+.tour.cartoon .sheet .matches button {
+  font: 400 16px/1.3 var(--campus-atlas);
+}
+.tour.cartoon .sheet .matches :is(.highlight, button:hover) {
+  color: var(--moss);
+  background: #ddf498;
+}
+.tour.cartoon .sheet .frame {
+  border-color: #b97a42b3;
+  box-shadow: 0 -1px 2px #9147224f, 0 2px 1px #ffecac;
+  text-shadow: none;
+}
+.tour.cartoon .sheet :is(.north, .zoom) {
+  color: var(--blue);
+  background: var(--ivory);
+  box-shadow: var(--key);
+  border-color: transparent;
+}
+.tour.cartoon .sheet .north {
+  font: 400 15px/1.2 var(--campus-atlas);
+}
+.tour.cartoon .sheet .zoom button:enabled:hover {
+  background: var(--lemon);
+  color: var(--ink);
+}
+.tour.cartoon .sheet .zoom button:disabled {
+  color: #ac9581;
+}
+.tour.cartoon .sheet .zoom button + button {
+  border-color: #b7854838;
+}
+.tour.cartoon .sheet .zoom button:focus-visible {
+  outline-offset: -3px;
+}
+.tour.cartoon .sheet .plan text {
+  font-family: var(--campus-atlas);
+  font-size: min(1em, var(--road-limit, 1em));
+  font-weight: 400;
+  letter-spacing: .16em;
+}
+.tour.cartoon .sheet .city .plan text {
+  stroke-width: .2em;
+}
+.tour.cartoon .sheet .label {
+  font: 400 var(--name-size)/1.14 var(--campus-atlas);
+  letter-spacing: .03em;
+}
+.tour.cartoon .sheet .label:not(.gate, .compact, .active, :hover) {
+  color: var(--map-ink);
+  text-shadow: 0 1px 2px #fffae3, 0 -1px 2px #fffae3;
+  -webkit-text-stroke: 3.5px var(--paper);
+  paint-order: stroke fill;
+}
+.tour.cartoon .sheet .label.landmark:not(.active, :hover) {
+  color: #783820;
+}
+.tour.cartoon .sheet .label.water:not(.active, :hover) {
+  color: #116078;
+}
+.tour.cartoon .sheet .label.gate {
+  color: #fffce7;
+  border: 1px solid var(--paper);
+  background: #236657;
+  box-shadow: 0 2px #16433866;
+  padding: 2px 6px;
+}
+.tour.cartoon .sheet :is(.label.compact, .legend b) {
+  letter-spacing: 0;
+  font: 400 14px/1 var(--campus-atlas);
+  background: #a84729;
+  color: #fffce7;
+  border: 1.5px solid var(--paper);
+  text-shadow: none;
+  box-shadow: 0 1px 2px #67352473;
+}
+.tour.cartoon .sheet .label.compact {
+  min-height: var(--badge);
+  height: var(--badge);
+  width: var(--badge);
+  font-size: min(14px, calc(var(--badge) - 4px));
+}
+.tour.cartoon .sheet :is(.label.compact, .legend b).staff {
+  background: #35618a;
+  color: #fdf9ed;
+  border: 1.5px solid var(--paper);
+  border-radius: 6px;
+}
+.tour.cartoon .sheet .label:is(.active, :hover) {
+  background: var(--lemon);
+  color: #68300f;
+  text-shadow: none;
+  box-shadow: 0 0 0 1.5px #ac551a, var(--key);
+  border: 1px solid #fff8b8;
+}
+.tour.cartoon .sheet .label.active:not(.compact) {
+  padding: 4px 10px;
+  border-radius: 9px;
+}
+.tour.cartoon .sheet .legend {
+  font-size: 14px;
+  font-weight: 400;
+  color: #404832;
+}
+.tour.cartoon .sheet .legend b {
+  font-size: 13px;
+}
+.tour.cartoon .sheet .scale {
+  color: #324a39;
+  font-size: 12px;
+  font-weight: 400;
+}
+.tour.cartoon .sheet .credit {
+  font: 11px/1.25 var(--campus-text);
+  right: 5px;
+}
+.tour.cartoon .sheet .photo {
+  color: #374f80;
+  font-size: 15px;
+  font-weight: 400;
+}
+.tour.cartoon .sheet .dest strong {
+  font: 400 20px/1.2 var(--campus-atlas);
+  color: #633516;
+  letter-spacing: .03em;
+}
+.tour.cartoon .sheet .dest small {
+  color: var(--pencil);
+  font: 400 14px/1.24 var(--campus-atlas);
+}
+.tour.cartoon .sheet .actions button {
+  font: 400 18px/1.2 var(--campus-atlas);
+  padding-inline: 1.35em;
+  letter-spacing: .06em;
+}
+@media (max-width: 760px) {
+  .tour.cartoon .sheet { --header-edge: 61px; }
+  .tour.cartoon .sheet h2 { font-size: 21px; }
+  .tour.cartoon .sheet .actions button { font-size: 17px; padding-inline: .6em; }
+  .tour.cartoon .sheet .dest strong { font-size: 17px; }
+  .tour.cartoon .sheet .photo { font-size: 13px; }
+  .tour.cartoon .sheet .dest small { font-size: 12px; }
+  .tour.cartoon .sheet .legend { font-size: 13px; }
+}
+@media (max-width: 425px) and (orientation: portrait) {
+  .tour.cartoon .sheet .place-name { flex-wrap: nowrap; }
+  .tour.cartoon .sheet .dest strong { font-size: clamp(15px, 4.35vw, 17px); }
+  .tour.cartoon .sheet .dest small {
+    display: flex;
+    flex-direction: column;
+    white-space: nowrap;
+  }
+  .tour.cartoon .sheet .dest .divider { display: none; }
+}
+@media (max-height: 540px) {
+  .tour.cartoon .sheet { --header-edge: 47px; }
+  .tour.cartoon .sheet .actions button { font-size: 16px; padding-inline: .7em; }
+  .tour.cartoon .sheet .dest strong { font-size: 16px; }
+  .tour.cartoon .sheet .dest small { font-size: 12px; }
+}
+
+@media (max-width: 370px) {
+  .tour.cartoon .sheet .city :is(.legend, .scale) { bottom: 24px; }
+  .tour.cartoon .sheet .city .credit { bottom: 2px; }
+}
+
+.tour.real .sheet .fold path:first-child {
+  fill: #294f4d;
+}
+.tour.real .sheet .frame :is(.zoom button, .label):focus-visible {
+  outline-color: #123630;
+  outline-offset: -2px;
+}

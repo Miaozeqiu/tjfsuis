@@ -1,0 +1,318 @@
+/* Keep the middle of the photo tour clear, including the roofline. */
+.tour.real {
+  --pine: #183335;
+  --mint: #acecd6;
+  --glass: rgb(13 36 40 / 87%);
+  --mode-surface: #244345;
+  --mode-active: var(--mint);
+  --mode-active-ink: #103a34;
+  --mode-highlight: inset 0 0 0 1px #d6ffed66;
+  color: #f5fcf9;
+  background: #b9ced8;
+}
+.tour.real :is(.panel, .pin, .pedals button) {
+  background: var(--glass);
+  box-shadow: inset 0 0 0 1px #ffffff26, 0 4px 16px #0518212e;
+  border-radius: 14px;
+}
+.tour.real .brand {
+  position: absolute;
+  top: var(--top);
+  left: var(--left);
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  padding: 2px;
+  pointer-events: none;
+  text-shadow: 0 1px 5px #001c25b0;
+}
+.tour.real:not(.paused)::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset: 0 auto auto 0;
+  width: calc(var(--left) + 260px);
+  height: calc(var(--top) + 124px);
+  background: radial-gradient(ellipse 100% 100% at 0 0, #062432c7 22%, #092c3e73 60%, transparent);
+}
+.tour.real .brand svg {
+  width: 41px;
+  color: #fffef5;
+  filter: drop-shadow(0 1px 2px #09252c80);
+}
+.tour.real .brand h1 {
+  margin: 2px 0 0;
+  color: white;
+  font: 700 21px/1.22 'Songti SC', 'STSong', 'Noto Serif SC', serif;
+  letter-spacing: .14em;
+}
+.tour.real .brand small {
+  color: white;
+  font-size: 11px;
+  letter-spacing: .23em;
+}
+.tour.real .quick {
+  padding: 5px;
+  gap: 6px;
+}
+.tour.real .quick .menu-toggle {
+  min-height: 38px;
+  border-radius: 9px;
+  font-weight: 500;
+  position: relative;
+}
+.tour.real .quick .menu-toggle::before {
+  content: '';
+  position: absolute;
+  top: 20%;
+  bottom: 20%;
+  left: -3px;
+  width: 1px;
+  background: #fff3;
+}
+.tour.real kbd {
+  padding: 1px 5px;
+  background: #ffffff14;
+  box-shadow: inset 0 0 0 1px #ffffff30;
+  border-radius: 5px;
+  font: 500 12px/1.55 var(--font-sans);
+  color: inherit;
+}
+.tour.real :is(.main-action, .shuttle) kbd {
+  background: #0d403215;
+  box-shadow: inset 0 0 0 1px #0d40322b;
+}
+.tour.real .mini { padding: 5px; width: 155px; }
+.tour.real .mini canvas { border-radius: 10px; }
+.tour.real .compass {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 24px;
+  border-radius: 50%;
+  background: #102627cf;
+  box-shadow: 0 0 0 1px #fff6;
+}
+.tour.real .map-caption {
+  padding: 6px 5px 2px;
+  font-size: 13px;
+  color: #f3f9f8;
+}
+.tour.real .place svg { color: var(--mint); }
+.tour.real .pin { padding: 6px 10px; border-radius: 9px; }
+.tour.real .dock { padding: 9px 10px 9px 16px; }
+.tour.real .dock :is(button, .shuttle) {
+  background: #ffffff18;
+  color: white;
+  font-size: 14px;
+}
+.tour.real .dock :is(.route-toggle, .shuttle, .choose), .tour.real .pedals .go {
+  background: var(--mint);
+  color: var(--mode-active-ink);
+}
+.tour.real .route-info { gap: 4px; min-width: 150px; }
+.tour.real .route-info small, .tour.real .turn em { color: var(--mint); }
+.tour.real .route-track { background: #ffffff29; height: 3px; }
+.tour.real .route-track i { background: var(--mint); }
+.tour.real .pedals .brake { color: #ffb09c; }
+.tour.real .pedals button.pushed { background: #4e847a; color: white; }
+.tour.real .stick { background: #0c2a3066; border-color: #fff9; }
+.tour.real .stick span { background: #eafff8e8; }
+.tour.real .meter strong {
+  font: 550 34px/1.1 var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.035em;
+}
+.tour.real .meter b {
+  background: #acecd626;
+  color: var(--mint);
+}
+.tour.real .meter small { color: #deece9; }
+.tour.real .meter .ticks i { height: 4px; background: #ffffff26; }
+.tour.real .meter .ticks .on { background: var(--mint); }
+.tour.real .meter .ticks .on:nth-child(n + 12),
+.tour.real .meter.braking b {
+  background: #ff977e;
+  color: #312523;
+}
+.tour.real .loading { background: var(--pine); }
+.tour.real .loading img { display: none; }
+.tour.real .loading :is(button, a) {
+  padding: 10px 18px;
+  border-radius: 10px;
+  background: #ffffff18;
+}
+.tour.real dialog:not(.model-dock)::backdrop { background: #061d2482; }
+.tour.real :is(button, a):focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .tour.real :is(button:enabled, a):not(.active, .label, [aria-pressed="true"]):hover {
+    filter: brightness(1.12);
+  }
+  .tour.real :is(.mode, .camera) button:not(.active):hover,
+  .tour.real .menu-toggle:hover { background-color: #ffffff1a; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tour.real :is(button, a):not(.label, .pin) {
+    transition: scale .12s ease-out, filter .14s, background-color .14s;
+  }
+  .tour.real :is(button:enabled, a):not(.label, .pin):active { scale: .97; }
+  .tour.real .route-track i { transition: width .18s linear; }
+}
+@media (max-width: 900px), (max-height: 530px) {
+  .tour.real .brand { gap: 7px; }
+  .tour.real .brand h1 { font-size: 18px; }
+  .tour.real .brand small { font-size: 10px; }
+  .tour.real .brand svg { width: 34px; }
+  .tour.real .mini { width: 123px; }
+  .tour.real .map-caption { font-size: 12px; padding: 5px 3px 1px; }
+  .tour.real .meter strong { font-size: 26px; }
+  .tour.real .dock { gap: 6px; padding: 8px 9px; }
+  .tour.real .route-info { min-width: 0; }
+}
+@media (max-width: 780px), (max-height: 530px) {
+  .tour.real .menu-toggle kbd { display: none; }
+  .tour.real .quick { padding: 4px; }
+  .tour.real .quick .menu-toggle { width: 40px; height: 40px; }
+}
+@media (max-width: 440px) {
+  .tour.real .brand svg { display: none; }
+  .tour.real .brand { min-height: 47px; }
+  .tour.real .brand h1 { font-size: 17px; }
+  .tour.real .brand small { letter-spacing: .12em; }
+}
+@media (max-width: 365px) {
+  .tour.real .brand h1 { font-size: 15px; }
+  .tour.real .brand small { font-size: 9px; }
+  .tour.real .dock svg { display: none; }
+  .tour.real .dock :is(button, .shuttle) { padding-inline: 8px; }
+}
+@media (pointer: coarse) and (min-height: 531px) {
+  .tour.real:has(.dock) .stick { bottom: calc(var(--bottom) + 84px); }
+  .tour.real.driving:has(.dock) .dock { bottom: calc(var(--bottom) + 96px); }
+  .tour.real.driving:has(.dock) :is(.mini, .meter) { bottom: calc(var(--bottom) + 178px); }
+}
+@media (max-height: 530px) {
+  .tour.real.driving .brand, .tour.real.driving::before { display: none; }
+  .tour.real.driving .meter { top: var(--top); left: var(--left); right: auto; bottom: auto; }
+  .tour.real:has(.stick) .dock { width: max-content; max-width: calc(100% - 260px); }
+  .tour.real.driving .dock { bottom: calc(var(--bottom) + 80px); }
+}
+
+.tour.real.tactical .viewport { cursor: crosshair; outline: 0; }
+.tour.real .kit-notice {
+  top: calc(var(--top) + 56px);
+  right: var(--right);
+  padding: 9px 14px;
+  font-size: 13px;
+}
+.tour.real .walk-jump { display: none; }
+@media (max-width: 388px) {
+  .tour.real .brand small { display: none; }
+  .tour.real .brand h1 { margin: 0; font-size: 15px; letter-spacing: 0; }
+}
+@media (max-width: 350px) {
+  .tour.real .brand div { display: none; }
+  .tour.real .brand svg { display: block; }
+}
+@media (pointer: coarse) {
+  .tour.real .walk-jump {
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    bottom: calc(var(--bottom) + 12px);
+    right: var(--right);
+    width: 66px;
+    height: 66px;
+    gap: 3px;
+    padding: 0;
+    border: 1px solid #fff5;
+    border-radius: 50%;
+    color: inherit;
+    font: 600 13px/1.25 var(--font-sans);
+    touch-action: none;
+  }
+  .tour.real .walk-jump svg { width: 31px; height: 31px; }
+  .tour.real .walk-jump.lifted { background: var(--mint); color: var(--pine); }
+  .tour.real:has(.stick) .stick {
+    inset: auto auto var(--bottom) var(--left);
+    width: clamp(88px, 24vw, 110px);
+    height: clamp(88px, 24vw, 110px);
+  }
+  .tour.real:has(.stick) .mini { bottom: calc(var(--bottom) + clamp(88px, 24vw, 110px) + 14px); }
+  .tour.real:has(.stick) .dock {
+    top: calc(var(--top) + 60px);
+    bottom: auto;
+    max-width: calc(100% - var(--left) - var(--right));
+  }
+}
+@media (max-height: 530px) and (pointer: coarse) {
+  .tour.real:has(.stick):is(.tactical, :has(.dock)) .mini { display: none; }
+  .tour.real:has(.stick) .dock { top: calc(var(--top) + 53px); }
+}
+@media (max-width: 940px) and (pointer: fine) {
+  .tour.real.tactical .dock { bottom: calc(var(--bottom) + 130px); }
+}
+
+/* Tactical roaming keeps the location and map together, so the equipment
+   strip and touch controls have a clear, separate area at the bottom. */
+.tour.real.tactical {
+  --mint: #ffce78;
+  --pine: #151e23;
+  --glass: rgb(12 20 27 / 81%);
+  --mode-surface: #253039;
+  --mode-active: #111b22;
+  --mode-active-ink: #ffcd78;
+  --mode-highlight: inset 0 -3px #ffcd78;
+}
+.tour.real.tactical .brand, .tour.real.tactical:not(.paused)::before { display: none; }
+.tour.real.tactical .quick { border-radius: 6px; gap: 5px; padding: 4px; }
+.tour.real.tactical .quick button { border-radius: 3px; }
+.tour.real.tactical .mini {
+  padding: 4px;
+  background: rgba(12, 20, 26, .82);
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px #ffffff47, 0 2px 12px #0310173b;
+}
+.tour.real.tactical .mini canvas { border-radius: 2px; filter: saturate(.66); }
+.tour.real.tactical .mini .map-caption { padding: 5px 4px 2px; gap: 5px; font-size: 12px; }
+.tour.real.tactical .mini .map-caption kbd { border-radius: 2px; font-size: 10px; }
+@media (pointer: fine) {
+  .tour.real.tactical.mouse-locked > .quick { visibility: hidden; }
+  .tour.real.tactical .mini { top: var(--top); bottom: auto; }
+}
+@media (pointer: coarse) and (min-width: 440px) {
+  .tour.real.tactical:has(.stick) .mini { top: var(--top); bottom: auto; }
+}
+@media (min-width: 781px) and (max-width: 835px) {
+  .tour.real.tactical .mini { width: 126px; }
+}
+@media (max-width: 439px) {
+  .tour.real.tactical .mini { width: 104px; }
+}
+@media (max-width: 420px) and (pointer: fine) {
+  .tour.real.tactical:not(.mouse-locked) .mini { top: calc(var(--top) + 54px); }
+}
+
+.tour.real.strafe {
+  --mint: #8dffe2;
+  --mode-active-ink: var(--mint);
+  --mode-highlight: inset 0 -3px var(--mint);
+  --mode-active: #132d34;
+}
+@media (max-width: 490px) {
+  .tour.real:not(.tactical) .brand { display: none; }
+}
+@media (max-width: 570px) and (min-height: 531px) {
+  .tour.real.tactical:has(.stick) .mini { top: calc(var(--top) + 56px); bottom: auto; }
+  .tour.real.tactical:has(.stick) .dock {
+    left: auto;
+    right: var(--right);
+    transform: none;
+    max-width: calc(100% - var(--left) - var(--right) - 136px);
+  }
+  .tour.real.tactical .dock .place { display: grid; justify-items: center; gap: 4px; }
+  .tour.real.tactical .dock .shuttle { margin: 0; min-height: 44px; }
+}

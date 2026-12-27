@@ -1,0 +1,65 @@
+// Run browser fixtures against a private Vite server.
+import { readFile } from 'node:fs/promises'
+import { runInThisContext } from 'node:vm'
+import { chromium } from 'playwright'
+import { createServer } from 'vite'
+
+const firstPerson = process.argv.includes('--first-person')
+  ? [
+      'real-movement',
+      'real-strafe',
+      'real-hop',
+      'real-view-bob',
+      'real-wrist',
+      'real-project-rig',
+      'real-kit-audio',
+      'real-firing-clock',
+      'real-weapon-actions',
+      'real-inspect',
+      'real-file-clips',
+      'real-campus-light',
+      'real-light-atlas',
+      'real-visibility',
+      'real-tactical',
+      'real-cs2',
+      'real-hop-input',
+      'real-weapon-input',
+      'real-firing',
+      'real-wardrobe',
+      'real-tactical-touch',
+      'real-kit-loading',
+      'real-local-props',
+    ]
+  : []
+const fixtures = process.argv.includes('--campus')
+  ? ['pixel-ui', 'binhai-menu', 'binhai-map', 'machang-map', 'campus-fittings', 'campus-lobby', 'real-water']
+  : firstPerson.length ? firstPerson : ['real-water']
+const vite = await createServer({
+  server: { host: '127.0.0.1', port: 0, strictPort: false, open: false, hmr: false, watch: null },
+})
+let browser
+try {
+  await vite.listen()
+  browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM_EXECUTABLE_PATH || undefined,
+    args: process.platform === 'darwin' ? ['--enable-gpu', '--use-angle=metal'] : ['--enable-unsafe-swiftshader'],
+  })
+  for (const name of fixtures) {
+    const fixture = new URL(`./${name}.playwright.js`, import.meta.url)
+    const check = runInThisContext(await readFile(fixture, 'utf8'), { filename: fixture.pathname })
+    const page = await browser.newPage({ locale: 'zh-CN', serviceWorkers: 'block' })
+    try {
+      // Start each fixture on the right origin without booting an extra campus.
+      await page.route('**/__graphics_check', route =>
+        route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Graphics test</title>' }),
+      )
+      await page.goto(new URL('/__graphics_check', vite.resolvedUrls.local[0]).href)
+      console.log(name, await check(page))
+    } finally {
+      await page.close()
+    }
+  }
+} finally {
+  await browser?.close()
+  await vite.close()
+}

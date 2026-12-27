@@ -1,0 +1,551 @@
+import { campusPrint } from './campusPrint'
+import * as T from 'three'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js'
+import { daylightPass } from './daylight'
+import { alignSky, skyDome } from './skylight'
+import { assetUrl } from '../assetUrl'
+import { glazing, skyReflection, closeups } from './photographs'
+import { clippedHedges } from './hedges'
+import { libraryGrove } from './libraryGrove'
+import { photoTrees } from './trees'
+import { facadeDetail } from './openings'
+import { courtWindows } from './courtWindows'
+import { elevations } from './elevations'
+import { raster, bakeHorizon, bakeSky, applySky, lobbyLighting } from './irradiance'
+import { readLightAtlas, attachAtlas, unwrapPanels } from './lightAtlas'
+import { shrubLeaves, vineLeaves } from './shrub'
+import { shelters } from './square'
+import { plazaPaving } from './plaza'
+import { westCourt } from './westCourt'
+import { forecourt } from './forecourt'
+import { gatehouses } from './gatehouse'
+import { gateFinish } from './south'
+import { hallFronts } from './hall'
+import { lakeWalk } from './lakeWalk'
+import { lawnCover } from './lawn'
+import { surface } from './surfaces'
+import { district } from './district'
+import { residences } from './residences'
+import { classrooms } from './classrooms'
+import { retail } from './retail'
+import { parkedCars } from './parkedCars'
+import { stonePool } from './boyu'
+import { diningFacades } from './dining'
+import { gym } from './gym'
+import { stadium } from './stadium'
+import { viewpoint, walkView } from './viewpoints'
+import { walkVisibility } from './visibility'
+import { FirstPerson, type KitMode } from './firstPerson'
+import type { viewRig, fieldAudio } from './viewRig'
+import type { CampusLight } from './kit/sunlight'
+import type { Equipment } from './kit/equipment'
+import type { LocalProp } from './kit/localProp'
+import { armSlot, belt, motionIds, type Item, type ModelSlot, type Timing } from './strafe'
+
+const textures = {
+  road: 'asphalt_02',
+  paver: 'concrete_pavers_02',
+  slab: 'concrete_pavement',
+  grass: 'leafy_grass',
+  soil: 'brown_mud_leaves_01_diff_1k',
+  soilNormal: 'brown_mud_leaves_01_nor_gl_1k',
+  brick: 'red_brick_03',
+  stone: 'brick_wall_003',
+  roof: 'clay_roof_tiles',
+  render: 'grey_plaster_02',
+  bark: 'bark_platanus',
+  leaves: 'jacaranda_tree_leaves_diff',
+  alpha: 'jacaranda_tree_leaves_alpha',
+  brickNormal: 'red_brick_03_normal',
+  trimNormal: 'trim-normal',
+  tileNormal: 'clay_roof_tiles_normal',
+  roadNormal: 'asphalt_02_nor_gl',
+  pavingNormal: 'concrete_pavers_02_nor_gl',
+  grassNormal: 'leafy_grass_nor_gl',
+  barkNormal: 'bark_platanus_nor_gl',
+  roadArm: 'asphalt_02_arm',
+}
+
+function canopy(mat: T.MeshBasicMaterial, maps: Record<string, T.Texture>) {
+  mat.map?.dispose()
+  mat.map = maps.leaves
+  mat.alphaMap = maps.alpha
+  mat.alphaTest = 0.34
+  const prior = mat.onBeforeCompile
+  mat.onBeforeCompile = (shader, renderer) => {
+    prior.call(mat, shader, renderer)
+    shader.vertexShader = shader.vertexShader.replace(
+      'mvPosition.xy+=position.xy*extent;',
+      `
+      float angle = dot(instanceMatrix[3].xyz,vec3(12.75,6.33,4.93));
+      float c=cos(angle),s=sin(angle);
+      mvPosition.xy+=mat2(c,s,-s,c)*position.xy*extent*.76;
+    `,
+    )
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <color_fragment>',
+      `
+      diffuseColor.rgb *= vec3(.94,.94,.84) * (.29+vColor.g*4.3);
+    `,
+    )
+  }
+}
+
+export type PhotoScene = Awaited<ReturnType<typeof loadScene>>
+
+export async function loadScene(machang: boolean, report?: (progress: number) => void, initialKit?: KitMode) {
+  // A daylight key clears the avenue canopy. The main entrances of the two
+  // campuses face opposite ways, so each has its own solar bearing.
+  const sunOffset = machang ? new T.Vector3(-282, 358, -128) : new T.Vector3(-244, 352, 196)
+  const manager = new T.LoadingManager()
+  manager.onProgress = (_, done, total) => report?.(done / total)
+  const loader = new T.TextureLoader(manager)
+  // A reset on a single CDN stream shouldn't cancel the entire campus.
+  // Retry just that asset once, retaining the other completed downloads.
+  async function loadRequired<Asset>(source: T.Loader<Asset>, name: string) {
+    const path = assetUrl('/game/real/' + name)
+    try {
+      return await source.loadAsync(path)
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') throw error
+      await new Promise(resolve => setTimeout(resolve, 250))
+      return source.loadAsync(path)
+    }
+  }
+  const texture = (name: string) => loadRequired(loader, name)
+  const maps: Record<string, T.Texture> = {}
+  let models: T.Group | undefined, jacaranda: T.Group | undefined
+  let released = false
+  const equipment: Partial<Record<KitMode, Equipment>> = {}
+  const walker = new FirstPerson()
+  function syncMotions() {
+    const kit = equipment.cs2
+    if (!kit) return
+    const labels: typeof kit.labels = {}
+    for (const item of belt) {
+      const original = kit.builtIn(item)
+      if (original) {
+        walker.match.variants.set(item, original.variants)
+        walker.match.tracks.set(item, original.timing)
+        if (original.profile && !walker.match.magazines.has(item))
+          walker.match.magazines.set(item, { ...original.profile, rounds: original.profile.capacity })
+        continue
+      }
+      walker.match.variants.delete(item)
+      const actor = kit.personal.get(armSlot(item))
+      const prop = kit.personal.get(item)
+      if (actor?.rig.anchor === '@integrated') labels[item] = actor.name
+      else if (prop) labels[item] = prop.name
+      const timing: Timing = {}
+      const arms = actor?.library.resolve(item)
+      const model = prop?.library.resolve(item)
+      for (const kind of motionIds) {
+        const seconds = Math.max(arms?.[kind] ?? 0, actor?.rig.anchor === '@integrated' ? 0 : model?.[kind] ?? 0)
+        if (seconds) timing[kind] = seconds
+      }
+      walker.match.tracks.set(item, timing)
+    }
+    kit.labels = labels
+  }
+  let audio: ReturnType<typeof fieldAudio> | undefined
+  const lightingRequest = new AbortController()
+  let requested = false
+  let atlasData: Uint8Array | undefined
+  let detailed: T.Data3DTexture | undefined
+  const dispose = () => {
+    released = true
+    lightingRequest.abort()
+    atlasData = undefined
+    detailed?.dispose()
+    for (const kit of Object.values(equipment)) kit.dispose()
+    audio?.dispose()
+    Object.values(maps).forEach((t) => t.dispose())
+    for (const source of [models, jacaranda])
+      source?.traverse((o) => {
+        if (o instanceof T.Mesh || o instanceof T.Points) {
+          o.geometry.dispose()
+          o.material.dispose()
+        }
+      })
+  }
+  const files = Object.entries(textures).map(([key, name]) => [key, name + '.jpg'] as const)
+  if (!machang) {
+    files.push(
+      ...Object.entries({
+        jacaranda: 'jacaranda_tree_trunk_diff',
+        jacarandaNormal: 'jacaranda_tree_trunk_nor_gl',
+        faceBrick: 'brick-color',
+        faceNormal: 'brick-normal',
+        faceArm: 'brick-arm',
+        faceHeight: 'brick-height',
+        north: 'court-north',
+        south: 'court-south',
+        west: 'court-west',
+        east: 'court-east',
+      }).map(([key, name]) => [key, name + '.jpg'] as const),
+    )
+  }
+  // A direct link can fetch the kit alongside the city. Other visitors
+  // don't request the models or animation code until they switch modes.
+  let makeRig: typeof viewRig | undefined
+  const pending: Partial<Record<KitMode, Promise<void>>> = {}
+  // The lightmaps are optional, independent of the equipment request. A late
+  // response may populate the cache, but never change the active mode.
+  function loadLighting() {
+    if (requested || typeof DecompressionStream === 'undefined') return
+    requested = true
+    readLightAtlas(machang, lightingRequest.signal).then(bytes => {
+      if (!released) atlasData = bytes
+    }).catch(error => {
+      requested = false
+      if (!released && import.meta.env.DEV) console.warn('Using sky lighting for this visit', error)
+    })
+  }
+  let prefetched = initialKit === 'cs2'
+  if (prefetched) loadLighting()
+  function loadGear(mode: KitMode) {
+    return pending[mode] ??= import('./viewRig').then(async module => {
+      if (released) return
+      // Overlap the sound bank with the model download. Starting it after
+      // the rig is ready loses the first few cues on a cold CDN connection.
+      audio ??= module.fieldAudio()
+      if (walker.kit === mode) audio.select(mode)
+      else void audio.prepare(mode)
+      const kit = await module.loadEquipment(mode)
+      if (released) {
+        kit.dispose()
+        return
+      }
+      if (kit.project) audio.bind(w => kit.builtIn(w.item) ? kit.project?.clipName(w) : undefined)
+      equipment[mode] = kit
+      if (mode === 'cs2') syncMotions()
+      makeRig = module.viewRig
+    }).catch(error => {
+      delete pending[mode]
+      throw error
+    })
+  }
+  const results = await Promise.allSettled([
+    // A failed optional download must still leave the campus walkable.
+    // The activation path below the loading screen handles retry/feedback.
+    initialKit ? loadGear(initialKit).catch(() => undefined) : undefined,
+    ...files.map(async ([key, file]) => {
+      const map = await texture(file)
+      if (key !== 'alpha' && !key.endsWith('Normal') && !key.endsWith('Arm') && !key.endsWith('Height'))
+        map.colorSpace = T.SRGBColorSpace
+      map.wrapS = map.wrapT = file.startsWith('court-') ? T.ClampToEdgeWrapping : T.RepeatWrapping
+      map.anisotropy = key === 'leaves' || key === 'alpha' ? 1 : key.startsWith('face') ? 8 : 4
+      maps[key] = map
+    }),
+    loadRequired(new GLTFLoader(manager), 'campus-trees.glb').then((gltf) => {
+      models = gltf.scene
+    }),
+    ...['ash', 'oak', 'branches', ...(machang ? [] : ['facades'])].map(async (id) => {
+      const tex = await texture(id === 'ash' || id === 'oak' ? id + '.png' : 'binhai-' + id + '.webp')
+      tex.colorSpace = T.SRGBColorSpace
+      tex.anisotropy = id === 'facades' ? 8 : 2
+      maps[id] = tex
+    }),
+    ...(machang
+      ? []
+      : [
+          loadRequired(new GLTFLoader(manager), 'jacaranda.glb').then((gltf) => {
+            jacaranda = gltf.scene
+          }),
+          texture('B08.png').then((map) => {
+            map.colorSpace = T.SRGBColorSpace
+            maps.pitch = map
+          }),
+          texture('A18.png').then((map) => {
+            map.colorSpace = T.SRGBColorSpace
+            maps.main = map
+          }),
+        ]),
+    texture('B06.png').then((map) => {
+      map.colorSpace = T.SRGBColorSpace
+      maps.crown = map
+    }),
+    texture(machang ? 'M36.jpg' : 'B05.png').then((map) => {
+      map.colorSpace = T.SRGBColorSpace
+      maps.photo = map
+    }),
+    loadRequired(new HDRLoader(manager), 'kloppenheim_06.hdr').then((map) => {
+      map.wrapS = T.RepeatWrapping
+      map.mapping = T.EquirectangularReflectionMapping
+      alignSky(map, sunOffset)
+      maps.sky = map
+    }),
+  ])
+  for (const result of results)
+    if (result.status === 'rejected') {
+      dispose()
+      throw result.reason
+    }
+  if (!machang) {
+    for (const key of ['P41', 'G05', 'G06'] as const) maps[key] = campusPrint(key)
+  }
+  const pass = daylightPass(true)
+  const facades = facadeDetail(maps)
+  const court = machang ? courtWindows(maps, facades.mirror) : undefined
+  const south = machang ? undefined : gatehouses(maps, facades.mirror)
+  const shops = machang ? undefined : retail(maps, facades.mirror)
+  const tennis = machang ? undefined : gym(maps)
+  const cars = machang ? undefined : parkedCars(maps)
+  const dining = machang ? undefined : diningFacades(maps, facades.mirror)
+  const school = machang ? undefined : classrooms(maps, facades.mirror)
+  const housing = machang ? undefined : residences(maps, facades.mirror)
+  const hedges = clippedHedges(maps.ash)
+  const trees = photoTrees(models!, maps, !machang)
+  const footprint = { value: new T.Vector2() }
+  let sunlight: T.DirectionalLight
+  const usualSun = new T.Color()
+  let usualPower = 0
+  let street = false
+  let light: CampusLight
+  const still = window.matchMedia('(prefers-reduced-motion: reduce)')
+  let shrubs: ReturnType<typeof shrubLeaves>
+  let groundCover: ReturnType<typeof lawnCover>
+  let libraryTrees: ReturnType<typeof libraryGrove> | undefined
+  let outer: T.DataTexture | undefined
+  let skyVolume: T.Data3DTexture | undefined
+  let lobby: ReturnType<typeof lobbyLighting>
+  let visibility: ReturnType<typeof walkVisibility> | undefined
+  let rig: ReturnType<typeof viewRig> | undefined
+  let active: KitMode | undefined
+  function hands(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, now: number) {
+    if (!makeRig || !walker.kit) return
+    const kit = equipment[walker.kit]
+    if (!kit) return
+    if (active !== walker.kit) {
+      rig?.dispose()
+      rig = undefined
+      active = walker.kit
+    }
+    rig ??= makeRig(kit, light, pass.target)
+    return rig.draw(renderer, camera, walker, now, still.matches)
+  }
+
+  return {
+    sunOffset,
+    walker,
+    setKit(mode: KitMode | false) {
+      walker.kit = mode
+      // Two mode changes can fall between renders. Retry a failed atlas
+      // on entry even when the last rendered frame was also in this mode.
+      if (mode === 'cs2') {
+        if (!prefetched) loadLighting()
+        prefetched = false
+      }
+    },
+    loadGear,
+    get audio() { return audio },
+    get labels() { return equipment.cs2?.labels },
+    get uniforms() { return equipment.cs2?.project?.uniforms },
+    syncMotions,
+    getProp(item: ModelSlot) { return equipment.cs2?.personal.get(item) },
+    prepareProp() { return equipment.cs2?.prepare() },
+    presetClips(item: Item) { return equipment.cs2?.builtIn(item)?.choices },
+    snapPose() { rig?.snap() },
+    setProp(item: ModelSlot, prop?: LocalProp) {
+      const kit = equipment.cs2
+      if (!kit || released) { prop?.dispose(); return }
+      if (active === 'cs2') {
+        rig?.dispose()
+        rig = undefined
+      }
+      const previous = kit.personal.get(item)
+      if (prop) kit.personal.set(item, prop)
+      else kit.personal.delete(item)
+      syncMotions()
+      previous?.dispose()
+    },
+    gearReady: () => !!(walker.kit && equipment[walker.kit]),
+    settling: () => rig?.settling,
+    resetExposure: pass.resetExposure,
+    adapt: pass.adapt,
+    lightingChanged: () => walker.kit === 'cs2' && !!atlasData,
+    recompose: pass.recompose,
+    redrawHands(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera) {
+      // The previous HDR scene, depth, bounce and shadows are still valid.
+      // Ambient updates and any changes to the lens take the full path.
+      pass.compose(renderer, hands(renderer, camera, performance.now()))
+    },
+    animate: () => trees.near() || !!groundCover?.visible(),
+    render(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera,
+      walking = false, reflection?: T.Frustum | null) {
+      const match = walking && walker.kit === 'cs2'
+      if (match !== street || (match && atlasData)) {
+        if (match && atlasData) {
+          detailed = attachAtlas(atlasData, skyVolume!)
+          atlasData = undefined
+        }
+        pass.street(match)
+        light.volume.value = match && detailed ? detailed : skyVolume!
+        lobby?.enable(match && !!detailed)
+      }
+      if (match !== street) {
+        street = match
+        if (match) {
+          usualSun.copy(sunlight.color)
+          usualPower = sunlight.intensity
+          // The bake stores irradiance divided by pi. Three applies the
+          // Lambert factor in the direct pass, including on the viewmodel.
+          sunlight.color.setRGB(1, 1.39 / 1.78, .98 / 1.78)
+          sunlight.intensity = Math.PI * 1.78
+        } else {
+          sunlight.color.copy(usualSun)
+          sunlight.intensity = usualPower
+        }
+      }
+      const shadow = sunlight.shadow
+      footprint.value.set(
+        shadow.mapSize.x / (shadow.camera.right - shadow.camera.left),
+        shadow.camera.far - shadow.camera.near,
+      )
+      if (facades.update(camera, renderer.domElement.height)) renderer.shadowMap.needsUpdate = true
+      tennis?.update(camera.position)
+      housing?.update(camera)
+      school?.update(camera)
+      dining?.update(camera)
+      cars?.update(camera)
+      shops?.update(camera)
+      south?.update(camera)
+      hedges.update(camera)
+      shrubs?.(camera.position)
+      const now = performance.now()
+      libraryTrees?.update(still.matches ? 0 : now / 1000)
+      const updateTrees = (view: T.PerspectiveCamera) =>
+        trees.update(view, still.matches ? 0 : now / 1000, renderer.domElement.height)
+      groundCover?.update(camera, still.matches ? 0 : now / 1000)
+      facades.mirror.update(renderer, scene, camera, now, updateTrees)
+      // The water mirror runs inside the main draw. Keep its contributors
+      // too, and never trim a frame that refreshes the shadow map.
+      const clip = walking && reflection !== null && !renderer.shadowMap.needsUpdate ? visibility : undefined
+      try {
+        clip?.hide(camera, reflection)
+        trees.update(camera, still.matches ? 0 : now / 1000, renderer.domElement.height, clip?.skipTree)
+        const foreground = walking && walker.tactical ? () => hands(renderer, camera, now) : undefined
+        if (!foreground) rig?.park()
+        pass.draw(renderer, scene, camera, sunlight, foreground)
+      } finally {
+        clip?.restore()
+      }
+    },
+    viewpoint: viewpoint.bind(null, machang),
+    walkView: walkView.bind(null, machang),
+    arrival: machang
+      ? { angle: 164, tilt: 2.5, elevation: 9.4, distance: 57 }
+      : { angle: -12, tilt: 5, elevation: 17, distance: 117 },
+    windows: {
+      court,
+      photo: maps.photo,
+      main: maps.main,
+      elevations: maps.facades ? elevations(maps.facades, facades) : undefined,
+      residence: housing,
+      south: south ? { lodge: south.lodge, finish: (scene: T.Scene) => gateFinish(scene, maps) } : undefined,
+      plaza: machang ? undefined : (m: import('../binhai3d/model').Model) => plazaPaving(m, maps),
+      westCourt: machang ? undefined : westCourt(),
+      shelters: machang ? undefined : shelters,
+      vines: machang
+        ? undefined
+        : (scene: T.Scene, clusters: Parameters<typeof vineLeaves>[2]) =>
+            vineLeaves(scene, maps.ash, clusters),
+      forecourt: machang ? undefined : (m: import('../binhai3d/model').Model) => forecourt(m, maps),
+      auditorium: machang ? undefined : (scene: T.Scene) => hallFronts(scene, maps, facades.mirror),
+      school,
+      dining,
+      retail: shops,
+      car: cars?.add,
+      boyu: machang ? undefined : stonePool,
+      gym: tennis,
+      stadium: machang ? undefined : stadium(maps),
+      branches: trees.plant,
+      flower: hedges.flower,
+      hedge: hedges.add,
+      topiary: hedges.topiary,
+      sky: maps.sky,
+      fragment: glazing(machang),
+      reflection: skyReflection,
+      detail: closeups(maps.photo),
+    },
+    apply(
+      scene: T.Scene,
+      sky: T.Mesh<T.SphereGeometry, T.ShaderMaterial>,
+      sun: T.DirectionalLight,
+      fill: T.HemisphereLight,
+      blocks: import('../binhai3d/model').Footprint[],
+    ) {
+      sunlight = sun
+      tennis?.finish(scene)
+      housing?.finish(scene)
+      school?.finish(scene)
+      dining?.finish(scene)
+      cars?.finish(scene)
+      shops?.finish(scene)
+      south?.finish(scene)
+      court?.finish(scene)
+      facades.finish(scene)
+      hedges.finish(scene)
+      shrubs = shrubLeaves(scene, maps.ash)
+      trees.outerBelt(scene)
+      if (!machang) lakeWalk(scene, maps)
+
+      scene.environment = maps.sky
+      scene.environmentIntensity = machang ? 0.36 : 0.38
+      sky.material.uniforms = {
+        panorama: { value: maps.sky },
+        solar: { value: sunOffset.clone().normalize() },
+      }
+      sky.material.fragmentShader = skyDome
+      sun.color.set(machang ? '#fff1e0' : '#ffefda')
+      sun.intensity = machang ? 3.95 : 4.05
+      fill.color.set(machang ? '#dceaff' : '#d1e5ff')
+      fill.groundColor.set(machang ? '#d8cfc1' : '#dbcebb')
+      fill.intensity = machang ? 1.58 : 1.66
+      const spray = scene.getObjectByName('clock-court-spray') as
+        | T.Mesh<T.BufferGeometry, T.ShaderMaterial>
+        | undefined
+      const sites = trees.sites()
+      if (!machang) {
+        libraryTrees = libraryGrove(scene, maps, jacaranda!)
+        sites.push(...libraryTrees.sites)
+      }
+      groundCover = lawnCover(scene, maps, sites, blocks, machang)
+      const height = raster(blocks, sites)
+      outer = bakeHorizon(height, this.sunOffset)
+      skyVolume = bakeSky(blocks, sites, this.sunOffset, height, { binhai: !machang, horizon: outer })
+      light = {
+        sun,
+        fill,
+        sky: maps.sky,
+        environmentIntensity: scene.environmentIntensity,
+        volume: { value: skyVolume },
+        hall: tennis?.light,
+      }
+      const visited = new Set<T.Material>()
+      scene.traverse((mesh) => {
+        if (!(mesh instanceof T.Mesh) || visited.has(mesh.material)) return
+        visited.add(mesh.material)
+        if (mesh.userData.sprays) canopy(mesh.material, maps)
+        else surface(mesh, maps, spray?.material.uniforms.time)
+        const panels = !machang && mesh.userData.surface === 'veined-marble' && unwrapPanels(mesh.geometry)
+        if (skyVolume) applySky(mesh.material, skyVolume, !machang, outer, footprint, light.volume, panels)
+      })
+      if (!machang) lobby = lobbyLighting(scene, light.volume, outer, footprint)
+      facades.bind()
+      if (!machang) district(scene, maps.roof, maps.road, this.sunOffset, maps.branches)
+      if (!machang) visibility = walkVisibility(scene, blocks)
+    },
+    dispose() {
+      rig?.dispose()
+      lobby?.dispose()
+      facades.mirror.dispose()
+      tennis?.dispose()
+      outer?.dispose()
+      skyVolume?.dispose()
+      pass.dispose()
+      dispose()
+    },
+  }
+}

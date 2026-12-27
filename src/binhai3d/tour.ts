@@ -1,0 +1,1629 @@
+import { mapLandmark } from './lettering'
+import type { campusVegetation } from './campusVegetation'
+import { freeView } from './mouseLook'
+import { closeView } from './closeView'
+import { avatarInput } from './stride'
+import type { Attack, Strike } from './combat'
+import { Chase, campusNear } from './chase'
+import { companions, encounters, nemoView } from './companions'
+import type { Friend } from './plush'
+import { contains } from './footprint'
+import { waymarks } from './waymarks'
+import { routeGuide } from './navigation'
+import { addWater } from './water'
+import { terrainPatches } from './terrainPatches'
+import { soften } from './softCampus'
+import { campusSky, clockSun, shadowFilter, sunOffset } from './daylight'
+import { miniature } from './portrait'
+import { squareJets } from './squareJets'
+import type { PhotoScene } from '../real3d'
+import type { FootAction, Pace, Weapon, KitMode } from '../real3d/firstPerson'
+import { belt, unit, type Item, type Motion } from '../real3d/strafe'
+import { atmosphere } from './scenery'
+import { Driving, type DrivingArea, plaza, shortest, streetCameraBlocks } from './drive'
+import { makeCart } from './cart'
+import { surfaceHeight as binhaiHeight } from './lakeside'
+import * as T from 'three'
+import { Model, pi, type XZ } from './model'
+import { buildAxis } from './axis'
+import { buildings } from './campus'
+import { ground, top, left } from './ground'
+import { garden } from './park'
+import { Paths, places as binhaiPlaces, type View } from './routes'
+const rad = pi / 180
+const clamp = T.MathUtils.clamp
+export type CampusPlan = ReturnType<ReturnType<typeof start>['plan']>
+export type Pin = { place: View; x: number; y: number; halfWidth: number }
+export type State = {
+  nextTurn?: string
+  street?: string
+  avatar?: Friend
+  grabbing?: boolean
+  holding?: string
+  anchored?: boolean
+  charging?: boolean
+  attack?: Strike
+  airborne?: boolean
+  sprinting?: boolean
+  shuttle?: boolean
+  inGym?: boolean
+  pins: Pin[]
+  walking: boolean
+  tactical?: boolean
+  gearFailed?: KitMode
+  cs2?: boolean
+  velocity?: number
+  hops?: number
+  manualHop?: boolean
+  wheelJump?: boolean
+  quiet?: boolean
+  reloading?: boolean
+  reloadable?: boolean
+  rounds?: number
+  capacity?: number
+  automatic?: boolean
+  recoil?: number
+  melee?: boolean
+  swinging?: 'slash' | 'stab'
+  inspectable?: boolean
+  wardrobe?: boolean
+  localNames?: Partial<Record<Item, string>>
+  muted?: boolean
+  weapon?: Weapon | Item
+  pace?: Pace
+  aiming?: boolean
+  inspecting?: boolean
+  driving: boolean
+  speed: number
+  braking: boolean
+  paused: boolean
+  label: string
+  angle: number
+  route: string
+  progress: number
+  auto: boolean
+  overview: boolean
+}
+export type TownScene = {
+  campus: import('../campus/maps').Campus
+  places: View[]
+  build: (world: Model) => {
+    nav: HTMLCanvasElement
+    trees: XZ[]
+    refresh?: (now?: number) => boolean
+    animate?: (dt: number, camera: T.Camera) => boolean
+  }
+  height: typeof binhaiHeight
+  driving: DrivingArea
+}
+export function start(
+  canvas: HTMLCanvasElement,
+  mini: HTMLCanvasElement,
+  state: State,
+  daylight = true,
+  city?: TownScene,
+  photo?: PhotoScene,
+  arrival?: { place?: View | null; mode: string | null; preset: string | null; actor?: string | null },
+  vegetation?: typeof campusVegetation,
+) {
+  const places = city?.places ?? binhaiPlaces
+  const pinOrder = city
+    ? [...places.keys()]
+    : [0, 4, 11, 8, 43, 44, 12, 13, 5, 6, 7, 10, 1, 17, 29, 30, 15, 16, 31]
+  // Don't let a long parking label displace the name of its building.
+  if (city && !photo) {
+    const parking = (i: number) => Number(places[i].name.includes('停车'))
+    pinOrder.sort((a, b) => parking(a) - parking(b))
+  }
+  // Keep the footprint in sync with the overview labels in campusHud.css.
+  const pinWidths = places.map(({ name }) =>
+    photo ? 48 : Math.ceil(name.length * (mapLandmark(name) ? 9 : 8) + 11),
+  )
+  const surfaceHeight = city?.height ?? binhaiHeight
+  const soft = !photo
+  const keyLight = city && soft ? clockSun : sunOffset
+  const walker = photo?.walker
+  const floor = (x: number, z: number) => surfaceHeight(x, z, !!photo)
+  const renderer = new T.WebGLRenderer({
+    canvas,
+    antialias: false,
+    alpha: false,
+    powerPreference: 'high-performance',
+  })
+  const gym = photo?.windows.gym
+  const court = gym ? places.find((p) => p.name === '网球馆') : undefined
+  const stopPoint = places.find((p) => p.name === '校车站')?.stand
+  const world = new Model(daylight, photo?.windows, soft)
+  const scene = world.scene
+  const camera = new T.PerspectiveCamera(48, 1, 0.18, 3800)
+  const sun = new T.DirectionalLight(daylight ? '#fff3df' : '#ffdda2', daylight ? 2.76 : 3.24)
+  sun.position.copy(photo?.sunOffset ?? keyLight)
+  sun.castShadow = true
+  sun.shadow.mapSize.setScalar(Math.min(renderer.capabilities.maxTextureSize, 3072))
+  const shadow = sun.shadow.camera
+  shadow.left = -145
+  shadow.right = 145
+  shadow.top = 145
+  shadow.bottom = -145
+  shadow.near = 40
+  shadow.far = 950
+  sun.shadow.bias = photo ? -0.000035 : -0.000065
+  sun.shadow.normalBias = photo ? 0.024 : 0.054
+  sun.shadow.radius = 2
+  const lightRight = new T.Vector3().crossVectors(sun.up, sun.position).normalize()
+  const lightUp = new T.Vector3().crossVectors(sun.position, lightRight).normalize()
+  renderer.shadowMap.enabled = true
+  renderer.shadowMap.type = soft ? shadowFilter : T.PCFSoftShadowMap
+  renderer.shadowMap.autoUpdate = false
+  const fill = daylight
+    ? new T.HemisphereLight('#e3efff', '#c9c1ae', 1.66)
+    : new T.HemisphereLight('#ffdcff', '#ff9caa', 1.46)
+  scene.add(fill, sun, sun.target)
+  scene.background = new T.Color('#eaf1e9')
+  // Only the photographic renderer uses atmospheric scattering.
+  const fog = photo ? new T.FogExp2('#d3e5ec', 0.00189) : null
+  scene.fog = fog
+  const sky = new T.Mesh(
+    new T.SphereGeometry(2600, 36, 22),
+    new T.ShaderMaterial({
+      uniforms: { daytime: { value: daylight }, solar: { value: keyLight } },
+      side: T.BackSide,
+      depthWrite: false,
+      vertexShader:
+        'varying vec3 pos;void main(){pos=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+      fragmentShader: soft
+        ? campusSky
+        : `varying vec3 pos;
+    uniform bool daytime;
+    float hash(vec2 p){return fract(sin(dot(p,vec2(45.5,113.1)))*44357.034);}
+    float noise(vec2 p){
+      vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+      return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);
+    }
+    void main(){
+      vec3 dir=normalize(pos);float y=max(0.,dir.y);
+      vec2 p=dir.xz/(.05+y)*2.;
+      float n=.53*noise(p)+.27*noise(p*2.1)+.13*noise(p*4.3)+.07*noise(p*9.);
+      vec3 col=mix(vec3(1.,.793,.66),vec3(.235,.63,.93),pow(min(1.,y*1.35),.54));
+      col=mix(col,vec3(.997,.984,.969),smoothstep(.55,.82,n)*.85*smoothstep(0.,.15,y));
+      if(daytime){
+        float f=pow(clamp(y*1.4,0.,1.),.58);
+        col=mix(vec3(.862,.904,.935),vec3(.245,.525,.812),f);
+        float vapor=.52*noise(p*.45)+.26*noise(p*.91)+.14*noise(p*2.1)+.08*noise(p*4.8);
+        col=mix(col,vec3(.985,.988,1.),smoothstep(.52,.79,vapor)*.86*smoothstep(.01,.19,y));
+        float halo=pow(max(0.,dot(dir,normalize(vec3(-325.,310.,158.)))),86.);
+        col=mix(col,vec3(1.,.98,.9),halo*.6);
+      }
+      gl_FragColor=vec4(col,1.);
+    }`,
+    }),
+  )
+  sky.renderOrder = 1
+  scene.add(sky)
+  function buildBinhai() {
+    buildAxis(world)
+    buildings(world)
+    const nav = ground(world)
+    return { nav, trees: garden(world, nav) }
+  }
+  const town = city?.build(world)
+  const { nav, trees } = town ?? buildBinhai()
+  const paths = new Paths(world, nav)
+  world.finish()
+  const sight = atmosphere(scene)
+  const meadow = soft ? soften(scene, sun, fill, daylight) : undefined
+  const plants = soft ? vegetation?.(world, nav, renderer, city?.height) : undefined
+  const paving = world.groundPlan?.bind(scene, renderer)
+  if (soft) terrainPatches(scene)
+  const detail = soft ? closeView(scene, renderer) : undefined
+  const students = soft && !city ? companions(scene, paths) : undefined
+  const jets = students ? squareJets(scene) : undefined
+  const chase = students ? new Chase() : undefined
+  photo?.apply(scene, sky, sun, fill, world.blocks)
+  const water = city ? undefined : addWater(scene, !!photo)
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+  let lastWater = 0
+  const sprays = scene.children.filter((obj): obj is T.InstancedMesh => obj.userData.sprays)
+  // Follow the actual lobby walls and columns through the doorway. Its
+  // entire roof footprint is still solid for cars and the campus map.
+  const cameraBlocks = students
+    ? world.obstacles.filter(o => o.h >= 2.5 && o.w >= 1 && o.d >= 1).concat(world.lowRoofs)
+    : city && soft
+      ? streetCameraBlocks(world.obstacles)
+      : world.blocks
+  const car = new Driving(paths, cameraBlocks, city?.driving, !!photo)
+  const cart = students ? undefined : makeCart(scene, city?.height, !!photo, world.reflection)
+  const finish = soft ? miniature(renderer, scene) : undefined
+  let orbit = 0,
+    arm = 14.6,
+    followAngle = 0,
+    camPitch = 0.495,
+    lastLook = 0,
+    coast = 0
+  const pedals = new Set<string>()
+  type GrabInput = 'mouse' | 'keyboard' | 'button'
+  const grabs = new Set<GrabInput>()
+  let mouseDownAt: number | undefined, chargeAt: number | undefined
+  let chargeSource: 'keyboard' | 'mouse' | undefined
+  function stopGrabbing() {
+    grabs.clear()
+    mouseDownAt = chargeAt = undefined
+    chargeSource = undefined
+    students?.grab(false)
+    state.grabbing = state.charging = state.anchored = false
+    state.holding = undefined
+  }
+  function grab(down: boolean, source: GrabInput = 'button') {
+    if (!down) {
+      if (grabs.delete(source) && !grabs.size) stopGrabbing()
+    } else if (state.avatar && students && !state.paused) {
+      if (path.length) stopRoute()
+      students.grab(true)
+      if (students.grabbing) {
+        grabs.add(source)
+        state.grabbing = true
+        dirty = true
+      }
+    }
+  }
+  function charge(source: 'keyboard' | 'mouse') {
+    if (!students?.holding || state.paused || chargeAt !== undefined) return
+    chargeAt = performance.now()
+    chargeSource = source
+    students.charge()
+    state.charging = true
+  }
+  function toss(power?: number) {
+    if (!students?.holding || state.paused) return
+    if (power === undefined && chargeAt === undefined) return
+    students.toss(power ?? .6 + .4 * clamp((performance.now() - chargeAt!) / 480, 0, 1))
+    stopGrabbing()
+    dirty = true
+  }
+  function showPace() {
+    if (!walker) return
+    state.tactical = walker.tactical
+    state.pace = walker.pace
+    state.muted = photo?.audio?.muted
+    state.cs2 = walker.kit === 'cs2'
+    state.weapon = photo?.gearReady() ? walker.selected : undefined
+    state.velocity = state.cs2 ? Math.round(walker.speed / unit) : 0
+    state.hops = state.cs2 && walker.motion.airborne ? walker.motion.hops : 0
+    state.quiet = walker.match.quiet || (state.cs2 && walker.pace === 'walk')
+    state.reloading = walker.match.playing === 'reload'
+    state.inspectable = walker.match.canInspect
+    state.melee = state.cs2 && !!state.weapon && walker.match.melee
+    const action = walker.match.playing
+    state.swinging = action === 'slash' || action === 'stab' ? action : undefined
+    state.wardrobe = state.cs2 && !!photo?.uniforms
+    state.reloadable = walker.match.canReload
+    const mag = state.cs2 && state.weapon ? walker.match.magazine : undefined
+    state.rounds = mag?.rounds
+    state.capacity = mag?.capacity
+    state.automatic = mag?.automatic
+    state.recoil = mag && !reduced.matches ? Math.round(Math.min(13, walker.match.punch.pitch * 108)) : 0
+    state.localNames = state.cs2 ? photo?.labels : undefined
+    state.aiming = walker.aiming
+    state.inspecting = walker.inspecting
+  }
+  let firing: 'mouse' | 'secondary' | 'keyboard' | 'alternate' | 'touch' | undefined
+  function trigger(down: boolean, source: NonNullable<typeof firing> = 'touch', heavy = false) {
+    if (!walker || (firing && firing !== source)) return
+    if (down) {
+      if (!state.cs2 || state.paused || !state.walking || !state.weapon || document.hidden) return
+      if (!walker.match.melee && (heavy || !walker.match.magazine)) return
+      firing = source
+    } else firing = undefined
+    walker.match.trigger(down, heavy)
+  }
+  function holdInspect(down: boolean, stamp = performance.now()) {
+    if (!walker || !state.cs2 || (down && (state.paused || document.hidden))) return
+    if (!state.paused) walker.match.sampleInspectInput((Math.min(stamp, performance.now()) - lastTime) / 1000)
+    walker.match.holdInspect(down)
+    if (down) showPace()
+  }
+  // Test only at the start of a swing. Use the same world bounds as the
+  // campus and a small swept radius. Empty sky has no contact effect.
+  const bladeRay = new T.Vector3()
+  function bladeContact(reach: number) {
+    const p = camera.position
+    const v = camera.getWorldDirection(bladeRay)
+    const steps = 9
+    for (let i = 1; i <= steps; i++) {
+      const distance = (i / steps) * reach
+      const x = p.x + v.x * distance, y = p.y + v.y * distance, z = p.z + v.z * distance
+      if (y < floor(x, z) + 0.09) return true
+      for (const b of world.obstacles) {
+        if (b.h + 0.08 < y || Math.abs(b.x - x) > (b.w + b.d) / 2 + 0.1) continue
+        if (contains(b, x, z, 0.09) && !contains(b, p.x, p.z)) return true
+      }
+    }
+    return false
+  }
+  // Keyboard repeat rates vary with the OS. Keep the original press and
+  // release times, including taps that both arrive in one display frame.
+  const jumpSources = new Set<'keyboard' | 'touch'>()
+  function holdJump(down: boolean, stamp = performance.now(), source: 'keyboard' | 'touch' = 'touch') {
+    if (!walker || !state.cs2 || !state.walking || state.paused || document.hidden) return
+    if (down && (path.length || state.auto)) stopRoute()
+    const wasHeld = jumpSources.size > 0
+    if (down) jumpSources.add(source)
+    else jumpSources.delete(source)
+    if (wasHeld !== !!jumpSources.size)
+      walker.motion.jump(down ? 'press' : 'release', Math.max(0, stamp - lastTime) / 1000)
+  }
+  function release() {
+    jumpSources.clear()
+    firing = undefined
+    walker?.match.cancelTrigger()
+    // A captured pointer can otherwise keep steering behind a modal.
+    mouse = tap = undefined
+    for (const id of touches.keys()) {
+      if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id)
+    }
+    touches.clear()
+    stopGrabbing()
+    keys.clear()
+    pedals.clear()
+    stick = [0, 0]
+    students?.stride.stop()
+    if (walker && state.walking) {
+      photo?.audio?.stop()
+      // A native file chooser can blur the window without closing the
+      // paused preview. Preserve the selected item and exact scrub time.
+      if (!state.paused || !walker.preview) walker.reset()
+      showPace()
+      dirty = true
+    }
+  }
+  function tactical(active: KitMode | false) {
+    if (!photo || !walker || !state.walking || walker.kit === active) return
+    release()
+    state.gearFailed = undefined
+    photo.setKit(active)
+    if (active === 'cs2' && photo.gearReady()) walker.match.play('draw')
+    showPace()
+    if (active) {
+      photo.audio?.select(active)
+      photo.audio?.unlock()
+    }
+    if (active && !photo.gearReady()) {
+      photo.loadGear(active).then(() => {
+        if (ac.signal.aborted || walker.kit !== active) return
+        if (active === 'cs2' && !walker.match.playing && !walker.preview) walker.match.play('draw')
+        showPace()
+        dirty = true
+      }).catch(error => {
+        if (ac.signal.aborted || walker.kit !== active) return
+        console.error(error)
+        tactical(false)
+        state.gearFailed = active
+      })
+    }
+  }
+  let previewChanged = false
+  function personalModels() {
+    if (!photo || !walker || !state.cs2 || !photo.gearReady()) return
+    const owner = photo
+    const player = walker
+    const previous = player.match.item
+    let listening = false
+    return {
+      current: previous,
+      get: owner.getProp,
+      prepare: owner.prepareProp,
+      clips: owner.presetClips,
+      uniforms: owner.uniforms,
+      previewSound(playing: boolean) {
+        if (!playing) owner.audio?.stopPreview()
+        else {
+          if (!listening) owner.audio?.unlock()
+          owner.audio?.preview(player.match)
+        }
+        listening = playing
+      },
+      set: owner.setProp,
+      sync: owner.syncMotions,
+      preview(item: Item, side: boolean, left: number, top: number, motion?: Motion, seconds = 0, variant = 0) {
+        if (ac.signal.aborted || !state.cs2) return
+        if (!player.preview || player.match.item !== item) player.reset()
+        player.match.item = item
+        player.preview = { left, top, side }
+        player.match.play(motion, variant)
+        player.match.seconds = seconds
+        owner.snapPose()
+        showPace()
+        previewChanged = true
+      },
+      finish() {
+        if (ac.signal.aborted || !state.cs2) return
+        previewChanged = false
+        owner.audio?.stopPreview()
+        player.reset()
+        if (player.match.item !== previous) player.match.last = previous
+        owner.snapPose()
+        showPace()
+        dirty = true
+      },
+    }
+  }
+  function toggleSound() {
+    if (state.tactical && photo?.audio) state.muted = photo.audio.toggle()
+  }
+  function footAction(action: FootAction, stamp = performance.now()) {
+    if (!walker || !state.walking || state.paused) return
+    if (state.cs2 && (action === 'inspect' || action === 'reload'))
+      walker.match.sampleInspectInput((Math.min(stamp, performance.now()) - lastTime) / 1000)
+    walker.action(action, performance.now())
+    showPace()
+    dirty = true
+  }
+  function park() {
+    release()
+    if (cart) {
+      car.stop()
+      cart.root.visible = false
+      cart.clear()
+    }
+    state.driving = false
+    state.speed = 0
+    state.braking = false
+  }
+  function drivingView(angle: number) {
+    if (!cart) return
+    cart.clear()
+    orbit = 0
+    followAngle = angle
+    camPitch = 0.495
+    arm = 14.6
+    coast = 0
+    lastLook = 0
+    cart.pose(car, 0)
+    state.speed = 0
+    state.braking = false
+    dirty = true
+  }
+  let walkDistance = 5.6
+  // A tall sign and the avatar's feet need to fit together in the
+  // arrival shot. Release the offset as the player moves or looks away.
+  let opening: { x: number; z: number; pitch: number; yaw: number; range: number; lift: number; minAspect: number } | undefined
+  function placeFriend(kind: Friend, facing: number, resetView: boolean) {
+    if (!students || !chase) return
+    // Move the rig first. A jump across campus has no intervening trajectory.
+    students.stride.reset(facing, kind)
+    students.follow(eye, 0)
+    const framing = chase.begin(camera, true, students.belly)
+    if (resetView) {
+      const arrival = view.companion
+      pitch = arrival?.tilt === undefined ? framing.pitch : arrival.tilt * rad
+      walkDistance = arrival?.distance ?? framing.distance
+      opening = arrival?.lift || arrival?.minAspect
+        ? {
+            x: eye[0], z: eye[1], pitch, yaw, range: walkDistance,
+            lift: (arrival.lift ?? 0) * rad,
+            minAspect: arrival.minAspect ?? 0,
+          }
+        : undefined
+    }
+  }
+  function chooseFriend(kind: Friend) {
+    if (!students || !chase || state.avatar === kind) return
+    // Keep the player's position, heading and route. Only the old rig,
+    // its contacts and the momentum of the follow camera need resetting.
+    const facing = state.avatar ? students.stride.facing : -yaw
+    release()
+    if (state.avatar) students.leave()
+    students.select(kind, true)
+    students.take()
+    placeFriend(kind, facing, !state.avatar)
+    state.avatar = kind
+    state.attack = undefined
+    state.airborne = state.sprinting = false
+    dirty = true
+  }
+  function drive(p?: View) {
+    if (!cart) return
+    tactical(false)
+    stopRoute()
+    release()
+    let parking: View['parking']
+    if (!p && state.walking) {
+      if (court && gym?.contains(...eye)) {
+        view = court
+        car.place(court.stand, pi / 2)
+      } else car.place(eye, yaw)
+    } else if (p || !state.overview) {
+      const stop = p ?? view
+      view = stop
+      parking = stop.parking
+      car.place(
+        stop.stand,
+        parking?.heading ??
+          Math.atan2((stop.lookAt ?? stop.at)[0] - stop.stand[0], stop.stand[1] - (stop.lookAt ?? stop.at)[1]),
+      )
+    } else {
+      view = places[city ? 1 : 2]
+      car.place(city?.driving.origin ?? plaza, city ? 0 : 0.47)
+    }
+    state.walking = false
+    state.overview = false
+    state.driving = true
+    cart.root.visible = true
+    drivingView(car.heading)
+    if (parking) {
+      orbit = parking.orbit
+      arm = parking.distance
+      camPitch = parking.pitch
+    }
+  }
+  function reset() {
+    if (!state.driving) return
+    release()
+    car.reset()
+    drivingView(car.heading)
+  }
+  function dismount() {
+    if (!state.driving) return
+    eye = [...car.pos]
+    yaw = car.heading
+    pitch = -0.045
+    view = nearest(eye)
+    park()
+    state.walking = true
+    dirty = true
+  }
+  function destination(p: View) {
+    if (soft && p.animatedWalk) {
+      if (camera.aspect < 0.84 && p.animatedWalk.portraitStand) return p.animatedWalk.portraitStand
+      return p.animatedWalk.stand ?? p.stand
+    }
+    return students && p.companion?.stand ? p.companion.stand : p.stand
+  }
+  function nearest([x, z]: XZ) {
+    if (court && gym?.contains(x, z)) return court
+    // The main-building and plaza viewpoints share the same forecourt.
+    const [a, b] = destination(view)
+    if (Math.hypot(x - a, z - b) < 4) return view
+    if (walkOrigin?.place === view && Math.hypot(x - walkOrigin.x, z - walkOrigin.z) < 4) return view
+    if (!city && Math.abs(x) <= 33 && z >= 36 && z <= 89) return places[2]
+    return places.reduce((best, p) =>
+      p.indoor && (z > 10 || Math.abs(x) > 10 || z < -8)
+        ? best
+        : Math.hypot(x - p.stand[0], z - p.stand[1]) < Math.hypot(x - best.stand[0], z - best.stand[1])
+          ? p
+          : best,
+    )
+  }
+  const { mesh: trail, draw: drawTrail } = waymarks((x, z) => surfaceHeight(x, z, !!photo))
+  scene.add(trail)
+  let eye: XZ = [0, 183],
+    focus: XZ = [0, 0],
+    yaw = 0,
+    pitch = 0.39,
+    dist = 140,
+    aim = 15
+  let view = places[0],
+    path: XZ[] = [],
+    dirty = true,
+    refocusLight = false,
+    settleLight = false,
+    lastTime = 0,
+    raf = 0,
+    oldShadow: XZ = [9999, 9999]
+  let stick: XZ = [0, 0]
+  let walkOrigin: { place: View; x: number; z: number } | undefined
+  let guidance: ReturnType<typeof routeGuide>
+  function updateGuidance() {
+    if (!guidance) return
+    const { arrow, text, street, progress } = guidance.next(eye, path.length)
+    state.progress = progress
+    state.nextTurn = arrow + ' ' + text
+    state.street = street
+  }
+  const keys = new Set<string>(),
+    touches = new Map<number, XZ>()
+  const map = mini.getContext('2d')!
+  function drawMap() {
+    const point = state.driving ? car.pos : state.walking ? eye : focus
+    const [x, z] = point
+    const zoom = 1.8
+    map.setTransform(1, 0, 0, 1, 0, 0)
+    map.fillStyle = '#a2b77b'
+    map.fillRect(0, 0, mini.width, mini.height)
+    map.translate(mini.width / 2, mini.height / 2)
+    map.scale(zoom, zoom)
+    map.translate(-x, -z)
+    map.drawImage(paths.map, left, top)
+    if (path.length) {
+      map.beginPath()
+      map.moveTo(...eye)
+      for (const p of path) map.lineTo(...p)
+      map.strokeStyle = '#07565a'
+      map.lineWidth = 4
+      map.stroke()
+      map.strokeStyle = '#42fbe6'
+      map.lineWidth = 2
+      map.stroke()
+    }
+    map.translate(x, z)
+    map.rotate(state.driving ? car.heading : yaw)
+    map.beginPath()
+    map.moveTo(0, -10)
+    map.lineTo(7, 8)
+    map.lineTo(0, 5)
+    map.lineTo(-7, 8)
+    map.closePath()
+    map.strokeStyle = 'white'
+    map.lineWidth = 2.5
+    map.stroke()
+    map.fillStyle = state.driving ? '#f05825' : '#024c54'
+    map.fill()
+  }
+  function draw() {
+    const [x, z] = state.driving ? car.pos : state.walking ? eye : focus
+    let avatarFov: number | undefined
+    if (state.driving && cart) {
+      const elevation = cart.root.position.y
+      const angle = followAngle + orbit
+      const length = arm + Math.min(3, Math.abs(car.speed) * 0.16)
+      const reach = length * Math.cos(camPitch)
+      const dx = -Math.sin(angle) * reach,
+        dz = Math.cos(angle) * reach
+      const dy = length * Math.sin(camPitch)
+      const t = car.cameraSpace(dx, dy, dz)
+      // Rise towards a top-down view when backing into a building.
+      camera.position.set(x + dx * t, elevation + 1 + dy + length * (1 - t) * 0.18, z + dz * t)
+      const look = Math.min(reach * 0.32, 1.45 + Math.abs(car.speed) * 0.132) * t
+      camera.lookAt(x + Math.sin(angle) * look, elevation + 1.04, z - Math.cos(angle) * look)
+    } else if (state.avatar) {
+      const ground = surfaceHeight(x, z, false)
+      const height = 1.06 + ground
+      world.grove?.subject.set(x, ground + 1.18, z)
+      avatarFov = chase?.set(camera, car, eye, height, yaw, pitch, walkDistance, reduced.matches)
+      if (opening) {
+        const amount = Math.max(
+          Math.hypot(x - opening.x, z - opening.z) / 4,
+          Math.abs(yaw - opening.yaw) / 0.87,
+          Math.abs(pitch - opening.pitch) / 0.46,
+          Math.abs(walkDistance - opening.range) / 4,
+        )
+        if (amount >= 1) opening = undefined
+        else {
+          const weight = 1 - T.MathUtils.smoothstep(amount, 0.04, 1)
+          camera.rotation.x += opening.lift * weight
+          const span = Math.max(1, opening.minAspect / camera.aspect)
+          if (avatarFov && span > 1) {
+            const fit = 2 * Math.atan(Math.tan(avatarFov * rad * 0.5) * span) / rad
+            avatarFov = T.MathUtils.lerp(avatarFov, Math.min(96, fit), weight)
+          }
+        }
+      }
+      students?.follow(eye, 0)
+    } else {
+      const radius = state.walking ? 0 : dist
+      const offset = radius * Math.cos(pitch)
+      const cx = x - Math.sin(yaw) * offset,
+        cz = z + Math.cos(yaw) * offset
+      const eyeLevel = state.cs2 ? 1.62 : 1.77
+      let y = state.walking
+        ? eyeLevel + (walker ? walker.ground(floor(x, z)) + walker.height : floor(x, z))
+        : aim + dist * Math.sin(pitch)
+      if (!state.walking && !state.overview && view.portraitLift)
+        y += view.portraitLift * (1 - T.MathUtils.smoothstep(camera.aspect, 0.55, 1.32))
+      const inCourt =
+        !!court &&
+        view.name === court.name &&
+        gym?.contains(x, z) &&
+        cx > 42.75 &&
+        cx < 107.25 &&
+        Math.abs(cz + 126) < 22 &&
+        y < 9
+      if (!state.walking && !inCourt) {
+        for (const block of world.blocks) {
+          if (contains(block, cx, cz, 1.6)) y = Math.max(y, block.h + 5)
+        }
+      }
+      camera.position.set(cx, soft ? Math.max(0.4, y) : y, cz)
+      const kick = state.cs2 && !reduced.matches && !walker?.preview ? walker?.match.punch : undefined
+      camera.rotation.set(
+        kick?.active ? clamp(-pitch + kick.pitch, -1.56, 1.56) : -pitch,
+        -yaw - (kick?.yaw ?? 0),
+        state.walking && walker ? walker.roll : 0,
+        'YXZ',
+      )
+    }
+    const y = camera.position.y
+    // Calibrated drone lenses only apply in orbit. Restore the campus-wide
+    // framing gradually as the viewer zooms out beyond the flight position.
+    const lens = view.fov ?? 44
+    const widen = clamp((dist / view.distance - 1) * 1.6, 0, 1)
+    // The match camera has a fixed vertical angle outdoors and indoors.
+    // The equipment is drawn through a separate, narrower lens.
+    const walkingLens = state.cs2 ? 74 : photo && !view.indoor && (!city || view.name === '钟楼') ? 61 : 67
+    const vertical = state.driving ? 41 : state.walking ? walkingLens : state.overview ? 44 : lens + (44 - lens) * widen
+    const lookingAround = !state.walking && !state.driving && !state.overview
+    const fitWidth = (lookingAround ? view.framingAspect ?? 1.32 : 1.32) / camera.aspect
+    // Keep the single portrait between the top switch and the play
+    // button on short screens. The chase and aerial lenses stay independent.
+    const fitHeight = lookingAround && view.framingAspect
+      ? .74 * lastHeight / Math.max(120, lastHeight - 194)
+      : 1
+    const halfHeight = Math.tan(rad * vertical / 2) * Math.max(1, fitWidth, fitHeight)
+    camera.fov = avatarFov ?? Math.min(soft && lookingAround ? 103 : 91, 2 * Math.atan(halfHeight) / rad)
+    if (walker && state.walking) {
+      const widen = reduced.matches ? 0 : walker.widen
+      camera.fov = (camera.fov + widen) * walker.zoom
+    }
+    // Increase depth precision for the nearly coplanar lake and roads from above.
+    const near = soft && (state.avatar || (!state.walking && !state.driving))
+      ? campusNear(camera, state.avatar ? chase!.depth : dist, floor(camera.position.x, camera.position.z))
+      : 0.18
+    camera.near = Math.max(near, (y - 50) * 0.05)
+    camera.far = state.driving ? 285 : state.walking ? 620 : 3800
+    sky.scale.setScalar(camera.far / 3000)
+    camera.updateProjectionMatrix()
+    sky.position.copy(camera.position)
+    const shadowSpan =
+      state.walking || state.driving || dist < 57
+        ? dist < 20 && !state.driving && !state.walking
+          ? 48
+          : 64
+        : 145
+    const changed = shadow.right !== shadowSpan
+    if (changed) {
+      shadow.left = shadow.bottom = -shadowSpan
+      shadow.right = shadow.top = shadowSpan
+      shadow.updateProjectionMatrix()
+    }
+    const updateShadow =
+      refocusLight || changed || Math.hypot(x - oldShadow[0], z - oldShadow[1]) > 19
+    if (updateShadow) {
+      // Meter the final shadows on arrival and after an orbit settles.
+      // Keep eye adaptation continuous while walking or driving.
+      if (refocusLight && !state.walking && !state.driving) photo?.resetExposure()
+      refocusLight = settleLight = false
+      oldShadow = [x, z]
+      sun.target.position.set(x, 0, z)
+      // Shift the cached sun map by whole texels in light space. A refresh
+      // after walking or stopping must keep the same samples on the ground.
+      const texel = (shadow.right - shadow.left) / sun.shadow.mapSize.x
+      for (const axis of [lightRight, lightUp]) {
+        const offset = sun.target.position.dot(axis)
+        sun.target.position.addScaledVector(axis, Math.round(offset / texel) * texel - offset)
+      }
+      sun.position.copy(sun.target.position).add(photo?.sunOffset ?? keyLight)
+      renderer.shadowMap.needsUpdate = true
+    }
+    if (fog) {
+      const aerial = T.MathUtils.smoothstep(Math.max(y * 2.5, dist), 48, 570)
+      if (state.driving) fog.density = 0.0088 * 0.86
+      else if (state.walking) fog.density = 0.0043 * 0.59
+      else if (city) fog.density = T.MathUtils.lerp(daylight ? 0.00181 : 0.00214, 0.00029, aerial) * 0.59
+      else fog.density = T.MathUtils.lerp(0.00069, 0.00051, aerial)
+      fog.color.set(
+        !city ? '#c4d7e7' : daylight ? '#dbe7ee' : state.driving || state.walking ? '#ffbea0' : '#ffd9bb',
+      )
+    }
+    if (state.driving) sight.set(x, 1, z)
+    else sight.set(0, -100, 0)
+    for (const batch of sprays) {
+      const sphere = batch.boundingSphere!
+      batch.visible = camera.position.distanceTo(sphere.center) < sphere.radius + 156
+    }
+    if (world.grove) {
+      if (state.driving && cart) world.grove.subject.set(x, cart.root.position.y + 1, z)
+      else if (!state.avatar) world.grove.subject.copy(sight)
+      world.grove.breeze.y = state.walking ? x : -2000
+      world.grove.breeze.z = state.walking ? z : -2000
+    }
+    if (students) {
+      camera.updateMatrixWorld()
+      students.animate(0, camera, reduced.matches)
+      students.reaction(camera, reduced.matches)
+    }
+    paving?.update(x, z, camera.position.y)
+    plants?.update(camera, state.driving)
+    water?.update(camera, updateShadow)
+    if (photo) photo.render(renderer, scene, camera, state.walking, state.walking ? water?.reflection() : undefined)
+    else if (finish) {
+      const shadowDistance = state.avatar
+        ? chase!.depth
+        : state.driving
+          ? arm
+          : state.walking
+            ? 19
+            : Math.max(3.1, dist)
+
+      try {
+        // Eye-level views see only one side of a street. In the high
+        // overview the whole block is visible, including its shadows.
+        detail?.cull(
+          camera,
+          renderer.shadowMap.needsUpdate ? sun : undefined,
+          state.overview ? 'plants' : 'all',
+        )
+        finish.render(scene, camera, shadowDistance, sun)
+      } finally {
+        detail?.restore()
+      }
+    } else renderer.render(scene, camera)
+    if (state.overview) {
+      const pins: Pin[] = [],
+        w = canvas.clientWidth,
+        h = canvas.clientHeight
+      for (const i of pinOrder) {
+        const place = places[i],
+          v = new T.Vector3(place.at[0], place.elevation, place.at[1]).project(camera)
+        const x = ((v.x + 1) * w) / 2,
+          y = ((1 - v.y) * h) / 2
+        if (
+          v.z > 1 ||
+          v.z < -1 ||
+          x < pinWidths[i] ||
+          x > w - pinWidths[i] ||
+          y < 76 ||
+          y > h - 103 ||
+          pins.some((p) => Math.abs(p.x - x) < p.halfWidth + pinWidths[i] && Math.abs(p.y - y) < 38)
+        )
+          continue
+        pins.push({ place, x, y, halfWidth: pinWidths[i] })
+      }
+      state.pins = pins
+    } else if (state.pins.length) state.pins = []
+
+    drawMap()
+    state.angle = Math.round((state.driving ? followAngle + orbit : yaw) / rad)
+    state.label = state.overview
+      ? '全校鸟瞰'
+      : state.walking || state.driving
+        ? nearest([x, z]).name
+        : view.name
+    state.inGym = state.walking && !!gym?.contains(x, z)
+    state.shuttle =
+      !!stopPoint &&
+      state.label === '校车站' &&
+      !state.driving &&
+      (!state.walking || Math.hypot(x - stopPoint[0], z - stopPoint[1]) < 9)
+    dirty = false
+  }
+  function stopRoute() {
+    state.route = ''
+    state.auto = false
+    state.progress = 0
+    state.nextTurn = state.street = ''
+    guidance = undefined
+    path = []
+    trail.count = 0
+    dirty = true
+  }
+  function see(p: View) {
+    if (students) return stand(p)
+    tactical(false)
+    if (photo) refocusLight = true
+    park()
+    stopRoute()
+    view = p
+    state.walking = false
+    state.overview = false
+    focus = [...p.at]
+    const frame = photo ? (p === places[0] ? photo.arrival : p) : p.animatedOrbit ?? p
+    yaw = -frame.angle * rad
+    pitch = frame.tilt * rad
+    aim = frame.elevation
+    dist = frame.distance
+    dirty = true
+  }
+  function overview() {
+    if (students) return
+    tactical(false)
+    if (photo) refocusLight = true
+    park()
+    stopRoute()
+    state.walking = false
+    state.overview = true
+    focus = city ? [10, -240] : [0, -212]
+    aim = 0
+    yaw = 0
+    pitch = 85 * rad
+    dist = city ? Math.max(520, 515 / camera.aspect) : canvas.clientWidth < 700 ? 850 : 1510
+    dirty = true
+  }
+  function stand(place: View, arrived = false) {
+    if (photo) refocusLight = true
+    const p = photo?.walkView(place, arrived) ?? place
+    const start = destination(p)
+    const frame = soft ? p.animatedWalk : undefined
+    walkOrigin = start === place.stand ? undefined : { place, x: start[0], z: start[1] }
+    park()
+    stopRoute()
+    view = place
+    state.walking = true
+    state.overview = false
+    eye = paths.nearest(start)
+    const target = (students ? p.companion?.lookAt : frame?.lookAt) ?? p.lookAt ?? p.at
+    yaw = Math.atan2(target[0] - eye[0], eye[1] - target[1])
+    if (students) {
+      if (state.avatar) placeFriend(state.avatar, -yaw, true)
+      dirty = true
+      return
+    }
+    pitch = p.indoor
+      ? 0.185
+      : -Math.atan2(
+          Math.max(0, (frame?.lookHeight ?? p.lookHeight ?? p.elevation) - 2),
+          Math.hypot(target[0] - eye[0], target[1] - eye[1]),
+        )
+    dirty = true
+  }
+  function navigate(p: View) {
+    if (state.driving) dismount()
+    if (!state.walking) stand(places[1])
+    if (walker) release()
+    stopRoute()
+    path = paths.route(eye, paths.nearest(destination(p))).slice(1)
+    if (!path.length) return
+    view = p
+    lastLook = -Infinity
+    state.route = p.name
+    guidance = routeGuide([eye, ...path], city?.campus)
+    updateGuidance()
+    state.auto = true
+    if (state.avatar) release()
+    else pitch = 0.025
+    drawTrail(path)
+    dirty = true
+  }
+  function walk(dx: number, dz: number) {
+    // Sample between frames as well, so running cannot skip narrow obstructions.
+    const n = Math.ceil(Math.hypot(dx, dz) * 3)
+    for (let j = 0; j < n; j++) {
+      if (paths.free(eye[0] + dx / n, eye[1])) eye[0] += dx / n
+      if (paths.free(eye[0], eye[1] + dz / n)) eye[1] += dz / n
+    }
+  }
+  function move(dx: number, dz: number) {
+    if (state.walking) {
+      if (path.length) stopRoute()
+      walk(dx, dz)
+    } else {
+      focus[0] = clamp(focus[0] + dx, -203, 225)
+      focus[1] = clamp(focus[1] + dz, city ? -412 : -713, city ? -65 : 198)
+    }
+    dirty = true
+  }
+  function autoMove(dt: number, time: number) {
+    let step = dt * (state.avatar ? 4.45 : 10)
+    while (path.length && step > 0) {
+      const dx = path[0][0] - eye[0],
+        dz = path[0][1] - eye[1]
+      const l = Math.hypot(dx, dz)
+      if (l > step) {
+        eye[0] += (step * dx) / l
+        eye[1] += (step * dz) / l
+        break
+      }
+      eye = path.shift()!
+      step -= l
+    }
+    if (path.length) {
+      trail.count = Math.min(trail.count, Math.ceil(path.length / 3))
+      const [x, z] = path[Math.min(path.length - 1, 6)]
+      const diff = Math.atan2(x - eye[0], eye[1] - z) - yaw
+      // Looking around during guidance must not cancel the route.
+      if (time - lastLook > 880)
+        yaw += Math.atan2(Math.sin(diff), Math.cos(diff)) * Math.min(1, dt * 5.2)
+      updateGuidance()
+    } else if (state.avatar) {
+      stopRoute()
+      students?.stride.stop()
+    } else stand(view, true)
+    dirty = true
+  }
+  function tick(t: number) {
+    const dt = Math.min((t - lastTime) * 0.001, 0.1)
+    let hands = false
+    lastTime = t
+    const held = (code: string) => (keys.has(code) ? 1 : 0)
+    const horizontal = held('KeyD') - held('KeyA')
+    const forward = held('KeyW') - held('KeyS') + held('ArrowUp') - held('ArrowDown')
+    const u = horizontal + stick[0],
+      v = forward - stick[1]
+    const rotate = held('ArrowRight') - held('ArrowLeft')
+    if (state.driving && cart) {
+      const turn = clamp(u + rotate + Number(pedals.has('right')) - Number(pedals.has('left')), -1, 1)
+      const gas = clamp(v + Number(pedals.has('go')) - Number(pedals.has('back')), -1, 1)
+      const brake = !!held('Space') || pedals.has('brake')
+      const boost = !!held('ShiftLeft') || !!held('ShiftRight')
+      if (
+        !state.paused &&
+        (gas ||
+          turn ||
+          brake ||
+          car.steer ||
+          car.speed ||
+          car.bump > 0.001 ||
+          cart.moving ||
+          coast > 0 ||
+          state.braking)
+      ) {
+        car.update(dt, { gas, turn, brake, boost })
+        if (car.speed || turn || gas) coast = 0.85
+        else coast = Math.max(0, coast - dt)
+        followAngle += shortest(car.heading - followAngle) * (1 - Math.exp(-dt * 4.3))
+        if (Math.abs(car.speed) > 0.2 && touches.size === 0 && t - lastLook > 880) orbit *= Math.exp(-dt * 3.7)
+        state.speed = Math.round(car.speed * 3.6)
+        state.braking = car.braking
+        cart.pose(car, dt)
+        dirty = true
+      }
+    } else if (!state.paused) {
+      if (rotate) {
+        yaw += rotate * dt * 1.64
+        state.auto = false
+        dirty = true
+      }
+      if (state.avatar && students && chase) {
+        if (mouseDownAt !== undefined && t - mouseDownAt > 145) {
+          mouseDownAt = tap = undefined
+          grab(true, 'mouse')
+        }
+        const input = avatarInput(
+          horizontal,
+          forward,
+          stick,
+          yaw,
+          keys.has('ShiftLeft') || keys.has('ShiftRight'),
+          students.stride.walkSpeed,
+        )
+        if (input[0] || input[1]) {
+          if (path.length) stopRoute()
+          state.auto = false
+        }
+        if (state.auto) {
+          autoMove(dt, t)
+          students.follow(eye, dt)
+        } else if (students.walk(eye, input, dt)) dirty = true
+        if (state.grabbing && !students.grabbing) stopGrabbing()
+        state.holding = students.holding
+        state.anchored = students.anchored
+        const motion = students.motion()
+        state.attack = motion?.attack
+        state.airborne = motion?.air
+        state.sprinting = students.sprinting
+        if (!state.holding && chargeAt !== undefined) {
+          chargeAt = undefined
+          chargeSource = undefined
+          state.charging = false
+        }
+        if (chase.advance(students.stride, dt, reduced.matches, motion?.elevation)) dirty = true
+      } else if (walker && state.walking) {
+        if (path.length && (horizontal || forward || Math.hypot(...stick) > .08)) stopRoute()
+        if (state.auto) autoMove(dt, t)
+        const changed = walker.update(dt, {
+          side: u, forward: v, yaw, guided: state.auto, reduced: reduced.matches,
+          run: keys.has('ShiftLeft') || keys.has('ShiftRight') || (!state.cs2 && Math.hypot(...stick) > .94),
+          crouching: keys.has('ControlLeft') || keys.has('ControlRight'),
+          manualHop: state.manualHop,
+          touches: bladeContact,
+        }, eye, canWalk, floor)
+        if (changed) {
+          // The paved main square in ground.ts, including the fountain court.
+          const tile = !city && Math.abs(eye[0]) <= 33 && eye[1] >= 10 && eye[1] <= 91
+          photo?.audio?.update(walker, tile)
+          showPace()
+          if (changed === 'hands') hands = true
+          else dirty = true
+        }
+      } else if (u || v) {
+        const step =
+          ((state.walking ? 5 : dist * 0.46) *
+            dt *
+            (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 2.3 : 1)) /
+          Math.max(1, Math.hypot(u, v))
+        move((Math.cos(yaw) * u + Math.sin(yaw) * v) * step, (Math.sin(yaw) * u - Math.cos(yaw) * v) * step)
+      } else if (state.auto) autoMove(dt, t)
+    }
+    // Culling changes the set of shadow casters as the lens moves.
+    // Refresh once with the final framing, before ambient animation can
+    // mark a stationary view dirty. Preset jumps already refresh in draw.
+    if (photo) {
+      if (state.walking && photo.lightingChanged()) dirty = true
+      if (settleLight && !dirty) {
+        refocusLight = true
+        dirty = true
+      }
+      settleLight = dirty && !refocusLight
+    }
+    if (!document.hidden && town?.refresh?.()) dirty = true
+    if (!state.paused && !reduced.matches && !document.hidden) {
+      const visible = water?.animate(dt) ?? town?.animate?.(dt, camera)
+      if (world.grove) world.grove.breeze.x += dt
+      const fountain = jets?.(dt, camera)
+      const playing = students?.animate(dt, camera)
+      const ambience = photo?.animate()
+      if ((playing || visible || fountain || ambience || plants) && t - lastWater >= 1000 / 24) dirty = true
+    }
+    if (!state.paused && students?.reaction(camera, reduced.matches)) dirty = true
+    const adapting = photo && !state.paused && !document.hidden && photo.adapt(dt)
+    if (dirty || water?.pending) {
+      lastWater = t
+      draw()
+      previewChanged = false
+    } else if (photo && state.tactical && !document.hidden &&
+      (previewChanged || (!state.paused && (hands || photo.settling())))) {
+      // Only the first-person layer changes when scrubbing a local clip.
+      photo.redrawHands(renderer, camera)
+      previewChanged = false
+    } else if (adapting) {
+      // A stationary lens can finish adapting from the cached colour/depth.
+      photo.recompose(renderer)
+    }
+    raf = requestAnimationFrame(tick)
+  }
+  let lastWidth = 0,
+    lastHeight = 0
+  function resize() {
+    const w = canvas.clientWidth,
+      h = canvas.clientHeight
+    if (!w || !h) return
+    const ratio = Math.min(window.devicePixelRatio, 1.75, 2100 / w)
+    // The observer also fires after the initial explicit resize.
+    if (w === lastWidth && h === lastHeight && ratio === renderer.getPixelRatio()) return
+    lastWidth = w
+    lastHeight = h
+    camera.aspect = w / h
+    renderer.setPixelRatio(ratio)
+    renderer.setSize(w, h, false)
+    dirty = true
+  }
+  function zoom(scale: number) {
+    if (state.driving) {
+      arm = clamp(arm * scale, 7.4, 38)
+      dirty = true
+      return
+    }
+    if (state.avatar && chase) {
+      walkDistance = chase.clampDistance(walkDistance * scale)
+      dirty = true
+      return
+    }
+    if (state.walking) {
+      move(Math.sin(yaw) * (1 - scale) * 6, -Math.cos(yaw) * (1 - scale) * 6)
+      return
+    }
+    dist = clamp(dist * scale, Math.min(view.distance * 0.45, 22), 1650)
+    state.overview = dist > (city ? 390 : 550)
+    dirty = true
+  }
+  let tap: XZ | undefined
+  let mouse: XZ | undefined
+  const canWalk = (x: number, z: number) => paths.free(x, z)
+  const directLook = () => !state.paused && freeView(state) &&
+    (!photo || (state.tactical && document.pointerLockElement === canvas))
+  function down(e: PointerEvent) {
+    if (state.paused) return
+    const selecting = students && !touches.size && e.button === 0 && e.pointerType !== 'mouse'
+    tap = selecting ? [e.clientX, e.clientY] : undefined
+    if (e.pointerType === 'mouse' && directLook()) {
+      if (state.avatar && e.button === 0) mouseDownAt = performance.now()
+      // Pointer Lock owns the mouse. Capturing it as a drag as well would
+      // cancel a held grab when the browser grants the lock.
+      mouse = [e.clientX, e.clientY]
+      return
+    }
+    touches.set(e.pointerId, [e.clientX, e.clientY])
+    canvas.setPointerCapture(e.pointerId)
+  }
+  function turn(dx: number, dy: number, pan: boolean, direct: boolean) {
+    if (!dx && !dy) return
+    if (state.driving) {
+      orbit = shortest(orbit + dx * 0.006)
+      camPitch = clamp(camPitch + dy * 0.005, 0.12, 1.44)
+      lastLook = performance.now()
+    } else if (!state.walking && pan) {
+      move(
+        (-dx * Math.cos(yaw) + dy * Math.sin(yaw)) * dist * 0.001,
+        (-dx * Math.sin(yaw) - dy * Math.cos(yaw)) * dist * 0.001,
+      )
+    } else if (state.walking) {
+      // Looking right turns the view right. Touch still drags the scenery.
+      const fps = state.tactical && walker
+      const rate = fps ? (direct ? .0026 : .0041) * fps.zoom : .005
+      yaw += (direct || fps ? dx : -dx) * rate
+      pitch = clamp(pitch + dy * (fps ? rate : .004), state.avatar ? -0.08 : -1.38, 1.31)
+      walker?.look(dx, dy)
+      if (direct) lastLook = performance.now()
+      else state.auto = false
+    } else {
+      yaw += dx * 0.005
+      pitch = clamp(pitch + dy * 0.004, 0.075, 1.55)
+    }
+    dirty = true
+  }
+  function look(e: MouseEvent, dx: number, dy: number) {
+    turn(dx, dy, e.buttons === 2 || (e.shiftKey && !!e.buttons), true)
+  }
+  function pointerMove(e: PointerEvent) {
+    if (state.paused) return
+    if (tap && Math.hypot(e.clientX - tap[0], e.clientY - tap[1]) > 6) tap = undefined
+    if (e.pointerType === 'mouse' && directLook()) {
+      if (document.pointerLockElement === canvas) return
+      // Use absolute deltas before the first gesture and in embedded
+      // browsers without pointer lock. Re-entering starts a fresh sample.
+      if (mouse) {
+        look(e, e.clientX - mouse[0], e.clientY - mouse[1])
+        mouse[0] = e.clientX
+        mouse[1] = e.clientY
+      } else mouse = [e.clientX, e.clientY]
+      return
+    }
+    mouse = undefined
+    const pos = touches.get(e.pointerId)
+    if (!pos) return
+    if (touches.size === 2 && !state.tactical) {
+      const other = Array.from(touches.values()).find((p) => p !== pos)!
+      zoom(
+        Math.hypot(pos[0] - other[0], pos[1] - other[1]) /
+          Math.max(2, Math.hypot(e.clientX - other[0], e.clientY - other[1])),
+      )
+    } else {
+      turn(e.clientX - pos[0], e.clientY - pos[1], e.buttons === 2 || e.shiftKey, false)
+    }
+    touches.set(e.pointerId, [e.clientX, e.clientY])
+  }
+  const ac = new AbortController(),
+    opts = { signal: ac.signal }
+  if (photo) {
+    const unlock = () => {
+      if (state.tactical && !state.paused) photo.audio?.unlock()
+    }
+    for (const event of ['pointerdown', 'pointerup', 'keydown']) {
+      window.addEventListener(event, unlock, { ...opts, capture: true })
+    }
+  }
+  canvas.addEventListener('pointerdown', down, opts)
+  canvas.addEventListener('pointermove', pointerMove, opts)
+  canvas.addEventListener('pointerleave', () => { mouse = undefined }, opts)
+  document.addEventListener('pointerlockchange', () => {
+    mouse = undefined
+    if ((firing === 'mouse' || firing === 'secondary') && document.pointerLockElement !== canvas) {
+      firing = undefined
+      walker?.match.cancelTrigger()
+    }
+  }, opts)
+  canvas.addEventListener('mousemove', (e) => {
+    if (document.pointerLockElement !== canvas || !directLook()) return
+    look(e, e.movementX, e.movementY)
+  }, opts)
+  canvas.addEventListener(
+    'pointerup',
+    (e) => {
+      const start = tap
+      tap = undefined
+      if (!start || !students || state.paused || Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 6) return
+      const rect = canvas.getBoundingClientRect()
+      const point = new T.Vector2(
+        (2 * (e.clientX - rect.left)) / rect.width - 1,
+        1 - (2 * (e.clientY - rect.top)) / rect.height,
+      )
+      if (students.greet(point, camera)) dirty = true
+    },
+    opts,
+  )
+  // Pointer events only report the first button down and the last up.
+  // The right button must also work while the left one is still held.
+  canvas.addEventListener('mousedown', (e) => {
+    // The unlocked first click belongs to pointer lock, not to the trigger.
+    if (state.cs2 && e.button === 0 && document.pointerLockElement === canvas) {
+      e.preventDefault()
+      trigger(true, 'mouse')
+      return
+    }
+    if (state.tactical && !state.paused && e.button === 2) {
+      e.preventDefault()
+      if (state.cs2 && walker?.match.melee) trigger(true, 'secondary', true)
+      else if (state.cs2) footAction('inspect')
+      else walker?.focus(true)
+      return
+    }
+    if (!state.avatar || state.paused) return
+    // Some browsers send only mouse events under lock. A compatibility
+    // mousedown generated after a touchscreen tap must not start an attack.
+    if (e.button === 0 && document.pointerLockElement === canvas) mouseDownAt ??= performance.now()
+    if (e.button === 1 || e.button === 2) {
+      tap = mouseDownAt = undefined
+      e.preventDefault()
+      if (e.button === 1) attack('headbutt')
+      else if (students?.holding) charge('mouse')
+      else attack('kick')
+    }
+  }, opts)
+  window.addEventListener('mouseup', (e) => {
+    if (e.button === 0 && firing === 'mouse') trigger(false, 'mouse')
+    if (e.button === 2 && firing === 'secondary') trigger(false, 'secondary')
+    if (state.tactical && e.button === 2) walker?.focus(false)
+    if (e.button === 2 && chargeSource === 'mouse') toss()
+    if (e.button === 0) {
+      if (mouseDownAt !== undefined && !students?.grabbing && performance.now() - mouseDownAt <= 145) attack('punch')
+      mouseDownAt = undefined
+      grab(false, 'mouse')
+    }
+  }, opts)
+  canvas.addEventListener('lostpointercapture', (e) => {
+    touches.delete(e.pointerId)
+    if (e.pointerType === 'mouse') {
+      mouseDownAt = undefined
+      grab(false, 'mouse')
+    }
+  }, opts)
+  canvas.addEventListener('pointercancel', e => {
+    if (e.pointerType === 'mouse' && (firing === 'mouse' || firing === 'secondary')) {
+      firing = undefined
+      walker?.match.cancelTrigger()
+    }
+    stopGrabbing()
+  }, opts)
+  canvas.addEventListener('auxclick', (e) => {
+    if (state.avatar) e.preventDefault()
+  }, opts)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) release()
+  }, opts)
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault(), opts)
+  let lastWheel = -Infinity
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault()
+      if (state.paused) return
+      if (state.tactical) {
+        // A trackpad flick can send inertial ticks for longer than a swap.
+        if (!e.ctrlKey && e.deltaY) {
+          if (state.cs2 && state.wheelJump && e.deltaY > 0) {
+            if (path.length || state.auto) stopRoute()
+            walker?.motion.jump('tap', Math.max(0, e.timeStamp - lastTime) / 1000)
+            return
+          }
+          if (e.timeStamp - lastWheel > 150) footAction(state.cs2 ? (e.deltaY > 0 ? 'next' : 'previous') : 'swap')
+          lastWheel = e.timeStamp
+        }
+        return
+      }
+      zoom(Math.exp(clamp(e.deltaY, -120, 120) * 0.0018))
+    },
+    { ...opts, passive: false },
+  )
+  function trick(action: 'jump' | 'roll' | 'drop') {
+    if (!state.avatar || state.paused) return
+    if (action === 'drop') state.auto = false
+    students?.trick(action)
+    if (!students?.grabbing) stopGrabbing()
+  }
+  function attack(action: Attack) {
+    if (!state.avatar || state.paused || !students || chargeAt !== undefined) return
+    if (path.length || state.auto) stopRoute()
+    if (action === 'punch' && students.holding) toss(.9)
+    else if (students.attack(action)) dirty = true
+  }
+  const matchKeys: Record<string, FootAction> = {
+    KeyC: 'crouch', KeyQ: 'swap', KeyR: 'reload',
+    Digit1: belt[0], Digit2: belt[1], Digit3: belt[2],
+  }
+  const footKeys: Record<string, FootAction> = {
+    ShiftLeft: 'run', ShiftRight: 'run', KeyC: 'slide', KeyF: 'inspect', KeyI: 'inspect',
+    KeyQ: 'swap', Digit1: 'HK416', Digit2: 'MP9',
+  }
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (
+        state.paused ||
+        e.defaultPrevented ||
+        e.altKey ||
+        e.metaKey ||
+        (e.ctrlKey && !(state.cs2 && /^(Control(Left|Right)|Key[WASDFIRJKQ]|Digit[1-3]|Space)$/.test(e.code))) ||
+        e.target instanceof HTMLInputElement ||
+        document.querySelector('.tour [role=dialog]')
+      )
+        return
+      if (walker && state.walking) {
+        if (e.code === 'Space') {
+          if (e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible')) return
+          e.preventDefault()
+          if (!e.repeat) {
+            if (state.cs2) holdJump(true, e.timeStamp, 'keyboard')
+            else footAction('jump')
+          }
+          return
+        }
+        if (state.cs2 && (e.code === 'KeyF' || e.code === 'KeyI')) {
+          e.preventDefault()
+          if (!e.repeat) holdInspect(true, e.timeStamp)
+          return
+        }
+        if (state.cs2 && (e.code === 'KeyJ' || (state.melee && e.code === 'KeyK'))) {
+          e.preventDefault()
+          if (!e.repeat) {
+            if (e.code === 'KeyK') trigger(true, 'alternate', true)
+            else trigger(true, 'keyboard')
+          }
+          return
+        }
+        if (state.cs2 && e.ctrlKey) e.preventDefault()
+        const action = state.tactical && (state.cs2 ? matchKeys : footKeys)[e.code]
+        if (action && !e.repeat) footAction(action, e.timeStamp)
+      }
+      if (state.avatar && ['KeyI', 'KeyJ', 'KeyK', 'KeyL'].includes(e.code)) {
+        e.preventDefault()
+        if (!e.repeat) {
+          if (e.code === 'KeyI') grab(true, 'keyboard')
+          else if (e.code === 'KeyJ' && students?.holding) charge('keyboard')
+          else attack(e.code === 'KeyJ' ? 'punch' : e.code === 'KeyK' ? 'kick' : 'headbutt')
+        }
+        return
+      }
+      if (
+        state.avatar &&
+        (e.code === 'Space' || e.code === 'KeyF' || e.code === 'KeyQ') &&
+        !(e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible') && e.code === 'Space')
+      ) {
+        e.preventDefault()
+        if (!e.repeat) trick(e.code === 'Space' ? 'jump' : e.code === 'KeyQ' ? 'drop' : 'roll')
+        return
+      }
+      if (state.driving && e.code === 'KeyR' && !e.repeat) reset()
+      if (e.code.startsWith('Arrow') || (state.driving && e.code === 'Space')) e.preventDefault()
+      keys.add(e.code)
+    },
+    opts,
+  )
+  window.addEventListener('keyup', (e) => {
+    keys.delete(e.code)
+    if (e.code === 'Space') holdJump(false, e.timeStamp, 'keyboard')
+    if (e.code === 'KeyJ' && firing === 'keyboard') trigger(false, 'keyboard')
+    if (e.code === 'KeyK' && firing === 'alternate') trigger(false, 'alternate')
+    if (e.code === 'KeyF' || e.code === 'KeyI') holdInspect(false, e.timeStamp)
+    if (e.code === 'KeyI') grab(false, 'keyboard')
+    if (e.code === 'KeyJ' && chargeSource === 'keyboard') toss()
+  }, opts)
+  window.addEventListener(
+    'blur',
+    () => {
+      release()
+      if (state.driving && cart) {
+        car.stop()
+        cart.pose(car, 0)
+        state.speed = 0
+        state.braking = false
+        dirty = true
+      }
+      state.auto = false
+    },
+    opts,
+  )
+  const resizer = new ResizeObserver(resize)
+  resizer.observe(canvas)
+  resize()
+  // Apply a shuttle transfer or deep link before the first reflection,
+  // sun shadow and colour passes. Overview needs the measured aspect.
+  const { place, mode, preset, actor } = arrival ?? {}
+  if (students && chase) {
+    // Old mode links still identify the right landmark. An explicit
+    // character or a former portrait link also selects its partner.
+    const landscape = place ? undefined : plants?.arrival(preset)
+    stand(landscape ?? place ?? places[0])
+    const partner = encounters.find(e => e.solo && e.solo === (actor ?? preset))
+    chooseFriend(partner?.solo ?? 'nemo')
+    if (landscape) {
+      pitch = landscape.tilt * rad
+      walkDistance = landscape.distance
+    }
+    if (mode === 'orbit' && place?.name === nemoView.name &&
+      (preset === 'grab-head' || preset === 'grab-feet' ||
+        preset === 'attack' || preset === 'attack-run' || preset === 'attack-ball')) {
+      const head = preset === 'grab-head'
+      const combat = preset !== 'grab-head' && preset !== 'grab-feet'
+      students.practice(eye, combat ? preset : head ? 'head' : 'feet')
+      chase.begin(camera, true, students.belly)
+      // Hold both players in view for the lift or recoil. Start the
+      // longer approach behind the player so W runs straight at the mark.
+      const portrait = camera.aspect < .83
+      if (preset === 'attack-ball') {
+        yaw = portrait ? .32 : .79
+        pitch = .39
+        walkDistance = portrait ? 13 : 10.85
+      } else if (combat) {
+        yaw = preset === 'attack-run' ? 0 : portrait ? .65 : 1.18
+        pitch = preset === 'attack-run' ? .39 : portrait ? .35 : .26
+        walkDistance = portrait ? 11.9 : canvas.clientHeight <= 420 ? 10.6 : 8.55
+      } else {
+        yaw = (portrait ? .69 : 1.23) - (head ? 0 : pi)
+        pitch = portrait ? .38 : .28
+        walkDistance = portrait ? 12.4 : head ? 9 : 10.4
+      }
+    }
+  } else {
+    if (mode === 'overview') overview()
+    else if (place && mode === 'drive') drive(place)
+    else if ((mode === 'cod' || mode === 'cs2') && walker) {
+      stand(place ? gym?.arrival(place, preset ?? null) ?? place : places[0])
+      tactical(mode)
+    } else if (place && (mode === 'walk' || (place.indoor && mode === null)))
+      stand(gym?.arrival(place, preset ?? null) ?? place)
+    else if (place) see(photo?.viewpoint(place, preset ?? null) ?? place)
+    else see(places[0])
+  }
+  draw()
+  raf = requestAnimationFrame(tick)
+  return {
+    see,
+    tactical,
+    footAction,
+    holdJump,
+    holdInspect,
+    trigger,
+    personalModels,
+    toggleSound,
+    chooseFriend,
+    grab,
+    toss,
+    attack,
+    trick,
+    stand,
+    navigate,
+    overview,
+    zoom,
+    stopRoute,
+    drive,
+    dismount,
+    reset,
+    release,
+    visitGym() {
+      if (court && gym) stand(state.inGym ? court : gym.arrival(court, 'inside'))
+    },
+    pedal(action: string, down: boolean) {
+      if (down) pedals.add(action)
+      else pedals.delete(action)
+    },
+    plan() {
+      const position = state.driving ? car.pos : state.walking ? eye : null
+      const origin = position ?? paths.nearest(places[1].stand)
+      return {
+        blocks: world.blocks,
+        companion: !!students,
+        places,
+        campus: city?.campus,
+        trees,
+        position,
+        heading: state.driving ? car.heading : yaw,
+        preview: (p: View) => paths.route(origin, paths.nearest(destination(p))),
+      }
+    },
+    current: () => (state.driving ? nearest(car.pos) : view),
+    faceNorth() {
+      if (state.driving) {
+        orbit = shortest(-followAngle)
+        lastLook = performance.now()
+      }
+      yaw = 0
+      dirty = true
+    },
+    steer(x: number, y: number) {
+      stick = [x, y]
+    },
+    dispose() {
+      cancelAnimationFrame(raf)
+      ac.abort()
+      resizer.disconnect()
+      water?.dispose()
+      photo?.dispose()
+      finish?.dispose()
+      plants?.dispose()
+      paving?.dispose()
+      meadow?.dispose()
+      world.dispose()
+      sun.shadow.dispose()
+      renderer.dispose()
+    },
+  }
+}

@@ -1,0 +1,43 @@
+{
+  "name": "tjfsuis",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc -b && vite build",
+    "preview": "vite preview",
+    "build:viewmodels": "node scripts/pack-viewmodels.mjs",
+    "build:trees": "node scripts/grow-trees.mjs",
+    "build:facades": "node scripts/binhai-photo-atlas.cjs",
+    "test:water": "node scripts/runGolden.mjs",
+    "test:first-person": "node scripts/runGolden.mjs --first-person",
+    "test:campus": "node scripts/runGolden.mjs --campus",
+    "build:samples": "node scripts/build-samples.mjs"
+  },
+  "dependencies": {
+    "delaunator": "^5.1.0",
+    "three": "^0.180.0",
+    "vue": "^3.5.39",
+    "vue-router": "^4.6.4"
+  },
+  "devDependencies": {
+    "@dgreenheck/ez-tree": "1.1.0",
+    "@types/node": "^24.13.2",
+    "@types/three": "^0.180.0",
+    "@vitejs/plugin-vue": "^6.0.7",
+    "@vue/tsconfig": "^0.9.1",
+    "meshoptimizer": "0.22.0",
+    "playwright": "1.66.1",
+    "typescript": "~6.0.2",
+    "vite": "^8.1.1",
+    "vue-tsc": "^3.3.5"
+  },
+  "license": "MIT",
+  "description": "天津外国语大学双校区漫游 · Canvas 2D 与 Three.js",
+  "homepage": "https://tjfsu.is/game/3d?map=binhai&mode=walk",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Miaozeqiu/tjfsuis.git"
+  }
+}

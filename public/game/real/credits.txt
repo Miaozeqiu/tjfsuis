@@ -1,0 +1,68 @@
+天津外国语大学 · 实景漫游
+
+校园影像
+
+滨海校区
+《翠屏夕照-天外纯享版》中的主楼南立面，取自项目提供的航拍第 2880 帧，用于主楼窗格和屋顶檐边。主楼翼楼瓦面与弧形屋顶涂层取自同一组航拍的西向画面（A08），已做透视校正。原影像版权归其权利人所有。
+《航拍天津外国语大学（滨海校区）》中的图书馆画面，来自项目提供的航拍视频。窗格和山墙圆窗取自这段影像，树冠纹理取自同一视频中映清湖与荷塘之间的树带。体育场草皮的磨损分布来自同一航拍中的球场画面（B08）。原影像版权归其权利人所有。
+
+网球馆金属屋面取自滨海航拍（B07），室内场地纹理取自滨海外事学院校园风景（P24）。原影像版权归其权利人所有。
+https://bhws.tjfsu.edu.cn/xygk_xxfj.jsp
+
+两座食堂的屋面取色自滨海校区航拍（B08）。西看台饮品窗口局部参考 2019 年《天外 · 自习攻略》中的实拍，原影像版权归其权利人所有。
+https://www.sohu.com/a/341057512_171322
+配送车外形参考天津外国语大学发布的滨海校区智能快递车照片。公开版车身、取件屏幕和餐饮窗口字样由项目绘制。
+https://www.tjfsu.edu.cn/2024/0908/c16a8322/page.htm
+
+主楼、翼楼和东侧教学区的立面来自天津外国语大学招生宣传片和滨外校园风景，图书馆北立面来自滨海校区航拍。局部经过透视校正和分区拼接。
+https://www.tjfsu.edu.cn/2024/0618/c19a99/page.htm
+https://bhws.tjfsu.edu.cn/xygk_xxfj.jsp
+
+远景枝叶采样自校友返校照片、国际关系学院校园实拍及临潮湖周边照片。原影像版权归各自权利人所有。
+https://bhws.tjfsu.edu.cn/p.jsp?id=5302&type=4
+https://guoguan.tjfsu.edu.cn/xygk/xyjj.htm
+https://you.ctrip.com/travels/154/3977896.html
+
+树木几何和近景枝叶
+EZ-Tree 1.1.0 · Daniel Greenheck · MIT，许可全文见 ez-tree-license.txt
+https://github.com/dgreenheck/ez-tree
+
+马场道校区
+《工商学院教学楼2》 · TJArchi-Studio
+https://commons.wikimedia.org/wiki/File:工商学院教学楼2.jpg
+照片以及取自照片的窗户和空调外机贴图以 CC BY-SA 2.0 许可提供。
+https://creativecommons.org/licenses/by-sa/2.0/
+原图保留，游戏中对局部做了透视校正、裁切和光照混合。
+
+环境和建筑通用材质
+
+court-north、court-south、court-east、court-west 为滨海虚拟校园四向环境反射图。
+brick-color、brick-normal、brick-arm、brick-height 取自下列红砖材质，trim-normal 取自抹灰材质。
+
+天空、树叶和各类表面来自 Poly Haven，采用 CC0 许可。
+https://polyhaven.com/license
+
+天空     https://polyhaven.com/a/kloppenheim_06
+红砖     https://polyhaven.com/a/red_brick_03
+墙面     https://polyhaven.com/a/brick_wall_003
+抹灰     https://polyhaven.com/a/grey_plaster_02
+瓦片     https://polyhaven.com/a/clay_roof_tiles
+路面     https://polyhaven.com/a/asphalt_02
+步道     https://polyhaven.com/a/concrete_pavers_02
+铺地     https://polyhaven.com/a/concrete_pavement
+草地     https://polyhaven.com/a/leafy_grass
+树皮     https://polyhaven.com/a/bark_platanus
+图书馆前乔木、树皮与复叶  Rico Cilliers · https://polyhaven.com/a/jacaranda_tree
+树穴与落叶  Rob Tuytel · https://polyhaven.com/a/brown_mud_leaves_01
+南门中文字形  Ma Shan Zheng · https://github.com/google/fonts/tree/main/ofl/mashanzheng · mashanzheng-OFL.txt
+南门英文字形  Libre Caslon Text · https://github.com/google/fonts/tree/main/ofl/librecaslontext · librecaslontext-OFL.txt
+滨海场景切换缩略图参考 P36 · 天津外国语大学国际关系学院 · https://guoguan.tjfsu.edu.cn/xygk/xyjj.htm
+
+第一人称示例
+
+演示道具由项目的几何图元构建。蝴蝶刀、手套、袖口、腕表和纹样由本项目制作。脚步与环境动作声使用生成音频剪辑混合。
+织物与皮革  Poly Haven · CC0
+https://polyhaven.com/a/denim_fabric_03
+https://polyhaven.com/a/brown_leather
+
+站点可能另配人物、装备、皮肤、动作与录音。本仓库未收录 Counter-Strike 2 游戏文件或 Blendkit 商业模型。

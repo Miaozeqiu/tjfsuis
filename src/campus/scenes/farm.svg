@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 40" shape-rendering="crispEdges">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#369ae9"/><stop offset=".65" stop-color="#abeffd"/>
+    </linearGradient>
+    <g id="flower">
+      <path fill="#39713a" d="M1 1h1v4H1zM0 3h3v1H0z"/>
+      <path fill="#fff6b7" d="M1 0h1v3H1zM0 1h3v1H0z"/>
+      <path fill="#ff961e" d="M1 1h1v1H1z"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h64v40H0z"/>
+  <path fill="#fff692" d="M30 3h4v1h1v1h1v4h-1v1h-1v1h-4v-1h-1V9h-1V5h1V4h1z"/>
+  <path fill="#fffde0" d="M30 4h4v1h1v3h-1v1h-4V8h-1V5h1z"/>
+  <path fill="#fffde9" d="M0 9h4V7h3V5h6v1h2v2h4V7h4v2h2v1H0zM39 6h4V4h4V2h6v1h2v2h5v2H39z"/>
+  <path fill="#6794ce" d="M0 15h28v-1h3v-2h3v-1h3v2h3v2h8v-3h4v-2h5v2h3v2h4v11H0z"/>
+  <path fill="#367f77" d="M0 15h5v2h5v3h17v-2h8v-2h5v3h14v-3h10v11H0z"/>
+  <path fill="#6daf40" d="M0 22h9v2h17v-3h7v-2h6v2h17v-2h8v13H0z"/>
+  <path fill="#abda46" d="M0 28h9v-1h17v-2h14v2h24v13H0z"/>
+  <path fill="#ffce63" d="M14 26h6v3h5v2h4v1h8v3h-7v1h-7v2h-4v2H6v-2h4v-2h6v-2h6v-2h-3v-2h-5z"/>
+  <path fill="#e4973a" d="M12 29h7v1h-7zM23 34h3v1h-3zM14 38h3v1h-3zM29 32h2v1h-2z"/>
+  <!-- The red barn, hayloft and crossed wooden doors. -->
+  <path fill="#572c28" d="M5 28V18H3v-2h2v-2h2v-2h2v-2h3V8h16v2h2v3h2v3h2v3h-2v8H21v1z"/>
+  <path fill="#b53225" d="M6 17h15v10H6zM9 14h9v3H9zM12 11h4v3h-4z"/>
+  <path fill="#f46438" d="M7 18h2v8H7zM18 18h2v7h-2zM9 15h8v1H9z"/>
+  <path fill="#994131" d="M22 18h9v8h-9z"/>
+  <path fill="#53304a" d="M15 9h12v2h2v3h2v3H20v-3h-2v-2h-2z"/>
+  <path fill="#8c5460" d="M16 9h11v1H16zM18 11h10v1H18zM20 14h10v1H20z"/>
+  <path fill="#ffde8e" d="M5 16h2v-2h2v-2h2v-2h2V9h2v1h2v2h2v2h2v2h2v2h-3v-2h-2v-2h-2v-2h-4v2h-2v2H8v2H5zM6 18h1v9H6zM20 18h1v9h-1zM10 18h8v9h-8zM24 19h5v5h-5z"/>
+  <path fill="#633031" d="M11 19h6v8h-6zM13 14h2v2h-2zM25 20h3v3h-3z"/>
+  <path fill="#efa655" d="M11 20h1v1h1v1h2v-1h1v-1h1v2h-1v1h-1v1h1v1h1v1h-2v-1h-2v1h-2v-1h1v-1h1v-1h-1v-1h-1z"/>
+  <!-- Orchard and meadow. -->
+  <path fill="#755032" d="M57 15h4v16h-4zM0 24h5v2H0zM1 22h2v8H1z"/>
+  <path fill="#286044" d="M54 10h2V8h7v2h1v13H53v-2h-2v-8h3z"/>
+  <path fill="#5cab2d" d="M56 9h7v2h1v8h-4v2h-5v-1h-3v-6h2v-3h2z"/>
+  <path fill="#a7d332" d="M57 9h5v2h-3v2h-3v2h-3v-3h2v-2h2zM61 16h3v2h-3z"/>
+  <path fill="#fc5535" d="M56 15h2v2h-2zM61 12h2v2h-2z"/>
+  <path fill="#6aa632" d="M0 31h3v2h5v2h5v1H9v2H6v2H0zM22 39h5v-2h5v-2h20v-2h6v-3h6v10H22z"/>
+  <path fill="#538c2d" d="M32 33h5v-1h14v1h4v2H32z"/>
+  <!-- White hen. -->
+  <path fill="#a3471b" d="M38 29h2v4h1v1h-5v-1h2zM45 30h2v3h2v1h-6v-1h2z"/>
+  <path fill="#5e2922" d="M34 22v-5h1v-2h2v-2h5v1h2v2h1v4h2v1h2v-2h2v-2h3v2h1v4h-1v4h-2v2h-2v2h-4v1h-7v-1h-3v-2h-2v-3h-1v-3z"/>
+  <path fill="#ffd287" d="M35 23v-6h1v-1h2v-2h3v1h2v2h1v4h2v1h4v-2h2v-2h1v2h1v2h-1v4h-2v2h-2v2h-4v1h-5v-1h-3v-2h-2z"/>
+  <path fill="#fff9df" d="M35 19v-2h2v-2h5v1h1v5h2v1h5v-2h2v-1h1v3h-2v2h2v1h-3v2h-2v1h-3v1h-6v-1h-2v-2h-2z"/>
+  <path fill="#ac2725" d="M34 15v-3h2v-2h3v1h1V9h3v3h1v3h-3v-1h-4v1zM34 22h3v3h-1v1h-3v-3h1z"/>
+  <path fill="#ff5531" d="M35 14v-2h2v-1h1v2h2v-1h1v-2h1v3h1v1h-2v-1h-4v1zM34 23h2v2h-2z"/>
+  <path fill="#903523" d="M31 20h2v-1h3v4h-5z"/>
+  <path fill="#ffb31f" d="M32 20h3v2h-4v-1h1z"/>
+  <path fill="#402128" d="M37 17h3v4h-3z"/><path fill="#fff" d="M37 17h1v1h-1z"/>
+  <path fill="#fea178" d="M39 21h3v1h-3z"/>
+  <path fill="#e3a974" d="M41 24h1v2h4v-1h2v-1h1v2h-1v1h-6v-1h-1z"/>
+  <use href="#flower" x="4" y="30"/><use href="#flower" x="8" y="28"/>
+  <use href="#flower" x="27" y="34"/><use href="#flower" x="55" y="31"/>
+  <use href="#flower" x="60" y="28"/><use href="#flower" x="51" y="35"/>
+</svg>

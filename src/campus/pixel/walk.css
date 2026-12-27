@@ -1,0 +1,315 @@
+@font-face {
+  font-family: 'Campus Pixel';
+  src: url('./walk-pixel.woff2') format('woff2');
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+.pixel-walk {
+  --ink: #4b2719;
+  --rim: #7c4026;
+  --paper: #ffda8d;
+  --pixel: 'Campus Pixel', var(--font-sans);
+  --edge: 18px;
+  --top: max(var(--edge), env(safe-area-inset-top));
+  --bottom: max(var(--edge), env(safe-area-inset-bottom));
+  --left: max(var(--edge), env(safe-area-inset-left));
+  --right: max(var(--edge), env(safe-area-inset-right));
+  --slot: 66px;
+  font: 16px/1.3 var(--pixel);
+  color: var(--ink);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-text-size-adjust: 100%;
+}
+.pixel-walk .stage {
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  position: relative;
+  overflow: hidden;
+  background: #283e28;
+  isolation: isolate;
+}
+.pixel-walk .screen {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  touch-action: manipulation;
+}
+:where(.pixel-walk) :where(button, select, a, label) {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+:where(.pixel-walk) :where(button) {
+  font: inherit;
+  color: inherit;
+  appearance: none;
+  border: none;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+.pixel-walk :is(button, select, a, input):focus-visible {
+  outline: 3px solid #156e87;
+  outline-offset: -3px;
+}
+.pixel-walk kbd {
+  font: bold 12px/1.25 monospace;
+  display: inline-block;
+  padding: 0 4px;
+  background: #fff1bd;
+  color: var(--ink);
+  border: 1px solid #995a32;
+  border-bottom-width: 3px;
+  border-radius: 3px;
+}
+.pixel-walk .wood {
+  color: var(--ink);
+  background-color: #df893e;
+  background-image: repeating-linear-gradient(to bottom, #ffbd5c66 0 2px, transparent 2px 6px, #ad552830 6px 8px, transparent 8px 14px);
+  border: 3px solid #532917;
+  border-radius: 5px;
+  box-shadow: inset 0 3px #ffda78, inset 3px 0 #f8a549, inset 0 -3px #a14f29,
+    inset -3px 0 #c96a30, 0 3px #633620, 0 6px #3f201b50;
+}
+.pixel-walk dialog {
+  font: inherit;
+  margin: auto;
+  max-width: calc(100vw - 20px);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.pixel-walk dialog::backdrop { background: #20131698; }
+.pixel-walk .close-key {
+  margin-left: auto;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  background: #cd4929;
+  border: solid 2px var(--ink);
+  color: #fff1bb;
+  border-radius: 4px;
+  box-shadow: inset 0 3px #ff9460, inset 0 -3px #953124, 0 2px #ad6331;
+}
+.pixel-walk .close-key svg { width: 20px; height: 20px; }
+.pixel-walk .calendar {
+  position: absolute;
+  right: var(--right);
+  top: var(--top);
+}
+.pixel-walk .notice {
+  margin: 0;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  padding: 20px;
+  translate: -50% -50%;
+  text-align: center;
+}
+.pixel-walk .road-info {
+  position: absolute;
+  left: var(--left);
+  top: var(--top);
+  max-width: min(315px, 100% - var(--left) - var(--right) - 226px);
+  padding: 7px 11px;
+  font: 14px/1.6 var(--font-sans);
+  background: var(--paper);
+  pointer-events: none;
+}
+.pixel-walk .road-info button {
+  float: right;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  margin: -6px -8px 0 3px;
+  pointer-events: auto;
+}
+.pixel-walk .road-info svg { width: 18px; height: 18px; }
+.pixel-walk .road-info b { font: 16px/1.5 var(--pixel); }
+.pixel-walk .road-info span, .pixel-walk .road-info strong { display: block; }
+.pixel-walk .road-info strong { color: #70311a; }
+.pixel-walk .minimap {
+  position: absolute;
+  bottom: var(--bottom);
+  left: var(--left);
+  padding: 4px;
+}
+.pixel-walk .minimap canvas { display: block; width: 112px; height: 112px; border: 2px solid var(--rim); }
+.pixel-walk .minimap span {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: #40251bcc;
+  color: #fff4c7;
+  font-size: 12px;
+  padding: 2px 5px;
+}
+.pixel-walk .walk-dock {
+  position: absolute;
+  left: 50%;
+  bottom: var(--bottom);
+  translate: -50%;
+  max-width: calc(100% - var(--left) - var(--right));
+  width: max-content;
+}
+.pixel-walk .toolbelt {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, var(--slot));
+  gap: 4px;
+  padding: 6px;
+}
+.pixel-walk .toolbelt > button {
+  position: relative;
+  height: calc(var(--slot) + 2px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding-bottom: 3px;
+  background: #f8c572;
+  border: 2px solid #864222;
+  border-radius: 3px;
+  box-shadow: inset 0 3px #ffe393, inset 0 -3px #d59349, inset 2px 0 #ffd879,
+    inset -2px 0 #e9ac5c, 0 2px #ffbb55;
+  white-space: nowrap;
+  font: 14px/1.1 var(--pixel);
+}
+.pixel-walk .toolbelt svg { display: block; width: 40px; height: 40px; }
+.pixel-walk .toolbelt > .action {
+  background: #ffe5a1;
+  border-color: #9e301b;
+  box-shadow: 0 0 0 3px #c9391a, inset 0 0 0 2px #ff7432, inset 0 4px #fffcce,
+    inset 0 -4px #ffba4e;
+  color: #74260e;
+}
+.pixel-walk .note {
+  position: absolute;
+  left: 50%;
+  translate: -50%;
+  width: max-content;
+  max-width: min(480px, 86vw);
+  margin: 0;
+  padding: 7px 12px;
+  border: 2px solid var(--ink);
+  border-radius: 3px;
+  box-shadow: inset 0 2px #fff3b9, inset 0 -2px #dda054, 0 3px #47241a99;
+  background: var(--paper);
+  color: var(--ink);
+  text-align: center;
+  white-space: normal;
+}
+.pixel-walk .action-hint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  bottom: calc(100% + 23px);
+  font: 16px/1.3 var(--pixel);
+  max-width: calc(100vw - var(--slot) - 32px);
+}
+.pixel-walk .action-hint::before {
+  content: '';
+  position: absolute;
+  width: 2px;
+  height: 2px;
+  bottom: 0;
+  left: calc(50% - 1px);
+  background: #dda054;
+  box-shadow: 0 2px #dda054, 2px 2px #dda054, -2px 2px #dda054, 4px 2px #dda054, -4px 2px #dda054,
+    0 4px #dda054, 2px 4px #dda054, -2px 4px #dda054, 4px 4px var(--ink), -4px 4px var(--ink),
+    0 6px #dda054, 2px 6px var(--ink), -2px 6px var(--ink), 0 8px var(--ink);
+}
+.pixel-walk .status {
+  bottom: calc(100% + 10px);
+  pointer-events: none;
+  font: 15px/1.6 var(--font-sans);
+  text-wrap: pretty;
+}
+.pixel-walk .lifted .walk-dock { top: var(--top); bottom: auto; }
+.pixel-walk .lifted .action-hint { bottom: auto; top: calc(100% + 23px); }
+.pixel-walk .lifted .action-hint::before { top: 0; transform: rotate(180deg); }
+.pixel-walk .lifted .status { bottom: auto; top: calc(100% + 10px); }
+.pixel-walk .faded:not(:focus-within):not(:hover) { opacity: .45; }
+@media (hover: hover) and (pointer: fine) {
+  .pixel-walk :is(.toolbelt, .walk-menu, .calendar) button:hover { filter: brightness(1.1); }
+  .pixel-walk .calendar button:hover { background-color: #ffe9aa; }
+  .pixel-walk .toolbelt > button:hover { background: #ffe9a0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pixel-walk :is(.toolbelt, .walk-menu, .calendar) button { transition: scale .1s ease-out; }
+  .pixel-walk :is(.toolbelt, .walk-menu, .calendar) button:active { scale: .96; }
+}
+@media (max-width: 1070px) {
+  .pixel-walk .lifted .walk-dock { top: calc(var(--top) + 134px); }
+}
+@media (max-width: 720px), (max-height: 510px) {
+  .pixel-walk { --edge: 10px; --slot: clamp(46px, 14vw, 56px); }
+  .pixel-walk .toolbelt { gap: 3px; padding: 5px; }
+  .pixel-walk .toolbelt svg { width: 30px; height: 30px; }
+  .pixel-walk .toolbelt > button { height: 57px; font-size: 13px; }
+  .pixel-walk .action-hint { font-size: 14px; padding: 6px 9px; }
+  .pixel-walk .status { font-size: 13px; }
+  .pixel-walk .road-info {
+    max-width: calc(100% - var(--left) - var(--right) - 178px);
+    font-size: 12px;
+    line-height: 1.4;
+    padding: 5px 7px;
+  }
+  .pixel-walk .road-info b { font-size: 14px; }
+  .pixel-walk .road-info button { margin-right: -6px; width: 30px; height: 30px; }
+  .pixel-walk .lifted .walk-dock { top: calc(var(--top) + 109px); }
+  .pixel-walk .minimap canvas { width: 78px; height: 78px; }
+}
+@media (max-width: 790px) {
+  .pixel-walk .minimap { bottom: calc(var(--bottom) + 136px); }
+}
+@media (max-width: 790px), (max-height: 480px) {
+  .pixel-walk .minimap:has(+ .walk-dock .status) { display: none; }
+}
+@media (pointer: coarse) {
+  .pixel-walk .action-hint kbd { display: none; }
+}
+@media (max-height: 480px) and (min-width: 470px) {
+  .pixel-walk { --slot: 47px; }
+  .pixel-walk .toolbelt > button { height: 50px; font-size: 12px; }
+  .pixel-walk .toolbelt svg { width: 26px; height: 26px; }
+  /* On short landscape screens there is room for the landmark at the
+     opposite corner from the clock. Leave the ground under the player clear. */
+  .pixel-walk .stage .walk-dock {
+    inset: 0;
+    max-width: none;
+    width: auto;
+    translate: none;
+    display: flex;
+    justify-content: center;
+    align-items: flex-end;
+    padding: var(--top) var(--right) var(--bottom) var(--left);
+    pointer-events: none;
+  }
+  .pixel-walk .stage.lifted .walk-dock { justify-content: flex-start; align-items: flex-start; }
+  .pixel-walk .toolbelt { pointer-events: auto; width: max-content; }
+  .pixel-walk .toolbelt > .action { position: static; scale: none; filter: none; }
+  .pixel-walk .action-hint {
+    left: var(--left);
+    top: var(--top);
+    translate: none;
+    bottom: auto;
+    font-size: 14px;
+    pointer-events: auto;
+  }
+  .pixel-walk .action-hint::before { display: none; }
+  .pixel-walk .lifted :is(.road-info, .action-hint) { top: calc(var(--top) + 78px); }
+  .pixel-walk .stage .minimap { bottom: var(--bottom); }
+  .pixel-walk .status { bottom: calc(var(--bottom) + 76px); max-width: min(390px, 92vw); }
+  .pixel-walk .lifted .status { top: calc(var(--top) + 78px); left: var(--left); translate: none; }
+}
+@media (max-height: 480px) and (min-width: 470px) and (max-width: 529px) {
+  .pixel-walk { --slot: 42px; }
+  .pixel-walk .minimap canvas { width: 54px; height: 54px; }
+}

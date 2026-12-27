@@ -1,0 +1,40 @@
+﻿编号,来源类别,文章或子版本日期,版本,界面,官方可核实内容,适用范围或研究建议,来源标题,来源页面,关联图片
+E01,官方客服,2025-05-08,FAQ,本地组队,组队界面或有空位的房间支持用 LB 与 RB 或 L1 与 R1 同按加入，再按可移除。新玩家手柄在开局前不能接管导航，菜单由一号玩家控制。,快速游戏经典、SMASH、赛车及平台分屏上限存在差异。两张图为上下拼接的引导海报，红框由教程添加。,How do I play local split-screen with multiple players?,https://wp-support.partyanimals.com/2025/05/08/how-do-i-play-local-split-screen-with-multiple-players/,W001、W002
+E02,官方客服,2023-08-22,FAQ,匹配与房间,快速匹配完成后有地图投票。自定义房间则容纳玩家、观众与 AI，可切队。房主掌握地图、人数等设置。,这是入口分流证据，不证明每种后续玩法都有地图投票。,Quick Match FAQ,https://wp-support.partyanimals.com/2023/08/22/quick-match-faq/,
+E03,官方客服,2023-08-22,FAQ,房间设置,房间设置可切友伤规则。截图中关闭友伤以否定式标签搭配 OFF／ON，生命和耐力上限用百分比下拉选择。,在这张房间设置图里，底部依次为取消、重置和应用。白色粗框跨出面板，是说明图标记。,Custom Game FAQ,https://wp-support.partyanimals.com/2023/08/22/custom-game-faq/,W221
+E04,官方客服,2023-09-15,FAQ,装扮及好友,主界面更衣室提示新装扮，打开后对应角色带发光标记。主界面右下好友入口可转到添加标签。,同文手柄按键说法与 1.3.0.0 正式补丁冲突，勿以这篇旧文认定当前手柄功能。,Game Feature FAQ,https://wp-support.partyanimals.com/2023/09/15/game-feature-faq/,W081–W083 为旧设置图
+E05,官方客服,2023-09-15,FAQ,查找好友,好友列表的搜索与加好友流程有独立入口，公开说明提示按玩家 ID 核对。,截图剪裁到局部，不能从尺寸推断全屏布局。,Why can’t I find my friend through in-game searching?,https://wp-support.partyanimals.com/2023/09/15/why-cant-i-find-my-friend-through-in-game-searching/,W071、W072
+E06,官方客服,2023-08-22,FAQ,商店与兑换,商店入口位于左下，进入后从右上兑换。空输入与已填入时黄底仍在，文字明度不同。礼包中已拥有的部分扣减价格，全部拥有时不可再买。,两个入口示意分别有字和无字，未给出切换条件。兑换状态图也不能证明服务器校验。,Item Shop FAQ,https://wp-support.partyanimals.com/2023/08/22/item-shop-faq/,W381–W385
+E07,官方客服,2023-08-22,FAQ,举报路径,人物名牌可通向档案与举报。快速匹配中也可从 ESC 进入玩家信息、选名牌举报。房间列表另有举报房间。,动作菜单白边放大框为引导标注。英文说明中的 W367 含中英文混排，勿当语言切换规范。,How to report other players?,https://wp-support.partyanimals.com/2023/08/22/how-to-report-other-players/,W363–W369
+E08,官方客服,2023-09-15,FAQ,反馈,旧版设置页内的反馈操作打开中央浮层，后方设置页变暗且可辨。,后续设置菜单改版，图示只用于研究层次。,How to report a bug in-game?,https://wp-support.partyanimals.com/2023/09/15/how-to-report-a-bug-in-game/,W101、W102
+E09,官方客服,2023-08-22,FAQ,服务器选择,旧版账户与网络设置可打开服务器选择对话框，显示区域及延迟。,正文路径和历史界面相互对照，不能替代现版实测。,Party Animals Servers,https://wp-support.partyanimals.com/2023/08/22/party-animals-regional-servers/,W181、W182
+E10,Steam 正式公告,2023-10-02,1.1.0.0,局内菜单,快速匹配 ESC 增加玩家信息，可加好友、看资料及举报。,与官方举报 FAQ 的局内路线相互印证。,Patch Notes 1.1.0.0,https://store.steampowered.com/news/app/1260320/view/3729600409843311284,
+E11,Steam 正式公告,2023-10-12,1.1.2.0,设备图形,加入 PlayStation 和 Switch Pro 手柄对应按键图形。,控制器适配不能推出该平台有独立客户端。,Patch Notes 1.1.2.0,https://store.steampowered.com/news/app/1260320/view/3755497375176493967,
+E12,Steam 正式公告,2023-10-26,1.2.0.0,更衣室,部分装扮可从更衣室跳转到解锁成就。扭蛋信息页可区分已获装扮。,已获、可解锁、已装备各有不同语义。,Halloween Event + Patch Notes 1.2.0.0,https://store.steampowered.com/news/app/1260320/view/3719469846522753332,
+E13,Steam 正式公告,2023-11-16,1.2.3.0,消费确认,商店购买与扭蛋加入二次确认。,此处的适用对象是消费，不能推广到每个黄色按钮。,Patch Notes 1.2.3.0,https://store.steampowered.com/news/app/1260320/view/5851926267989414229,
+E14,Steam 正式公告,2023-12-04,1.3.0.0,手柄与交易,恢复手柄方向键操作 UI，优化手柄按键说话，菜单加音频按键提示。特定货币兑换增加二次确认。,客服旧文称手柄没有按键说话，补丁提供了反例。,Patch Notes 1.3.0.0,https://store.steampowered.com/news/app/1260320/view/3874847209551513849,
+E15,Steam 正式公告,2023-12-29,1.3.4.0,启动页,标题页服务器选择增加上次选择过的服务器标记。,不要把历史选择标签读成当前选中。,Patch Notes 1.3.4.0,https://store.steampowered.com/news/app/1260320/view/3908626109438060526,
+E16,Steam 正式公告,2024-02-08,1.5.0.0,主菜单,春节期间替换主界面沙发上的角色及背景音乐。,主题和角色属于活动变量。,Patch Notes 1.5.0.0,https://store.steampowered.com/news/app/1260320/view/4050493936620754215,
+E17,Steam 正式公告,2024-03-21,1.5.4.0,房间列表,房间排序与筛选保留到返回主菜单或进入快速匹配。,列表状态的存续边界不等于创建房间时的持久偏好。,Patch Notes 1.5.4.0,https://store.steampowered.com/news/app/1260320/view/4128184830655512734,
+E18,Steam 正式公告,2024-06-06,1.6.6.0,更衣室,收藏角色移到列表最左，Steam 云端存档加入控制设置与收藏。,列表顺序可随个人操作变化。,"Ver 1.6 Updates (07/12/2024, Patch 1.6.12.0)",https://store.steampowered.com/news/app/1260320/view/4209252794950951741,
+E19,Steam 正式公告,2024-06-14,1.6.7.0,叠层,修复底部菜单挡住弹出菜单的情况。,用作遮挡回归测试，不能反推图层编号。,"Ver 1.6 Updates (07/12/2024, Patch 1.6.12.0)",https://store.steampowered.com/news/app/1260320/view/4209252794950951741,
+E20,Steam 正式公告,2024-07-25,1.7.2.0,语言,修复若干本地化文字越过 UI 边界的问题。,要做多语言压力测试，不能从英文截图推精确中文字号。,"Ver 1.7 Updates (09/12/2024, Patch 1.7.8.0)",https://store.steampowered.com/news/app/1260320/view/4366887026454198072,
+E21,Steam 正式公告,2024-10-18,1.8.5.0,商店,增设精选、装扮、赛车标签，切换卡丁车时自动复位朝向。,说明预览对象有独立状态。,"Ver 1.8 Updates (12/12/2024, Patch 1.8.15.0)",https://store.steampowered.com/news/app/1260320/view/4691151273080922321,
+E22,Steam 正式公告,2024-10-31,1.8.8.0,主菜单,扩大推荐商品翻页按钮的悬停范围，改善商店赛车切换表现。,图形的可见边缘不能作为命中区域实测。,"Ver 1.8 Updates (12/12/2024, Patch 1.8.15.0)",https://store.steampowered.com/news/app/1260320/view/4691151273080922321,
+E23,Steam 正式公告,2024-12-19,1.9.0.0,拍照模式,通过 ESC 左下相机进入，当时排除赛车和任务关。,例外与范围随后有调整。,Patch Notes 1.9.0.0,https://store.steampowered.com/news/app/1260320/view/498308273994203317,
+E24,Steam 正式公告,2025-02-14,1.10.4.0,确认与动效,冬季小屋延长时间改成长按确认。危机模式长文本取消逐字显示，直接显示全文。,两条分别适用于指定玩法。长按、逐字动效没有通用时长依据。,"Ver 1.10 Updates (03/20/2025, Patch 1.10.9.0)",https://store.steampowered.com/news/app/1260320/view/508444538590724888,
+E25,Steam 正式公告,2025-02-27,1.10.6.0,查找房间,自动找房遇到满员会继续搜索，取消了该处的打断式弹窗。,作用于自动找房，不能推广到所有错误。,"Ver 1.10 Updates (03/20/2025, Patch 1.10.9.0)",https://store.steampowered.com/news/app/1260320/view/508444538590724888,
+E26,Steam 正式公告,2025-03-13,1.10.8.0,房间语言,列表语言筛选改为多选。建房时的语言标签持久记忆，支持云保存。,区分多选筛选和建房偏好。,"Ver 1.10 Updates (03/20/2025, Patch 1.10.9.0)",https://store.steampowered.com/news/app/1260320/view/508444538590724888,
+E27,Steam 正式公告,2025-04-17,1.11.3.0,对局状态条,角色被击晕时左上耐力条原位切换为恢复条，清空后逐步填满，满时醒来。连续操作可加速恢复。,一个位置可随状态改变含义，恢复进度不能由固定时间模拟。,"Ver 1.11 Updates (06/19/2025, Patch 1.11.13.0)",https://store.steampowered.com/news/app/1260320/view/498317776823255311,
+E28,Steam 正式公告,2025-05-09,1.11.6.0,地图投票,修复主机端经典快速匹配地图选择缺少勾记的问题。,地图选中有图形反馈，不可仅靠变色判断。,"Ver 1.11 Updates (06/19/2025, Patch 1.11.13.0)",https://store.steampowered.com/news/app/1260320/view/498317776823255311,
+E29,Steam 正式公告,2025-05-15,1.11.7.0,组队,快速匹配预备大厅可使用 ESC 菜单。,旧截图中没有入口，不代表后续仍缺失。,"Ver 1.11 Updates (06/19/2025, Patch 1.11.13.0)",https://store.steampowered.com/news/app/1260320/view/498317776823255311,
+E30,Steam 正式公告,2025-06-19,1.11.13.0,匹配失败,修复快速匹配失败后计时 UI 残留的问题。,取消、失败和成功都要核验计时状态收回。,"Ver 1.11 Updates (06/19/2025, Patch 1.11.13.0)",https://store.steampowered.com/news/app/1260320/view/498317776823255311,
+E31,Steam 正式公告,2025-06-26,1.12.0.0,设置,控制项改键分类支持折叠，自定义房的筛选和查找也有改动。,补丁后还有一次设置重设计。,Patch Notes 1.12.0.0,https://store.steampowered.com/news/app/1260320/view/498325386812195179,
+E32,Steam 正式公告,2025-07-24,1.12.4.0,匹配与浏览,开始快速匹配后模式选择区仍显示。鼠标悬停可看完整折扣任务。拍照模式进入时 UI 默认隐藏。,可见不等于仍可编辑。悬停不能推断手柄触发方式。,"Ver 1.12 Updates (09/04/2025, Patch 1.12.8.0)",https://store.steampowered.com/news/app/1260320/view/498325386812195350,
+E33,Steam 正式公告,2025-08-07,1.12.6.0,聊天,快速组队与自定义大厅加入局内风格消息浮窗，邀请好友面板的右键菜单可发消息。,同一视觉反馈跨多个场景复用。,"Ver 1.12 Updates (09/04/2025, Patch 1.12.8.0)",https://store.steampowered.com/news/app/1260320/view/498325386812195350,
+E34,Steam 正式公告,2025-08-28,1.12.7.0,公告与结算,游戏内公告可直达商店标签、分区或单件。快速匹配结算名牌的右键菜单可与非好友组队。,商店有深层入口，结算画面仍可操作。,"Ver 1.12 Updates (09/04/2025, Patch 1.12.8.0)",https://store.steampowered.com/news/app/1260320/view/498325386812195350,
+E35,Steam 正式公告,2025-11-20,1.13.7.0,观战,观战视角新增使用投掷物的按键提示。,单独看参赛玩家截图不足以定义观战 HUD。,"Ver 1.13 Updates (2025/11/28, Patch 1.13.9.0)",https://store.steampowered.com/news/app/1260320/view/520851629825589374,
+E36,Steam 正式公告,2025-11-27,1.13.8.0,观战,观战切换投掷物时，底部按键提示保持不变。,稳定提示区与变化物品区应分别审查。,"Ver 1.13 Updates (2025/11/28, Patch 1.13.9.0)",https://store.steampowered.com/news/app/1260320/view/520851629825589374,
+E37,Steam 正式公告,2026-07-15,1.16.1.0,输入设备,修复手柄操作中残留键鼠提示。赛车快速赛结算右上提示当场所得齿轮。,输入源改变时必须检查全局提示。,"Ver 1.16 Updates (2026/8/27, Patch 1.16.4.0)",https://store.steampowered.com/news/app/1260320/view/710028996470900386,
+E38,Steam 正式公告,2026-08-27,1.16.4.0,组队,快速匹配预备大厅新增更衣室和车库捷径。,不能根据最早主屏图断言只能从主菜单进入。,"Ver 1.16 Updates (2026/8/27, Patch 1.16.4.0)",https://store.steampowered.com/news/app/1260320/view/710028996470900386,
+E39,Steam 正式公告,2026-12-22,1.18.0.0,版本边界,角色头顶聊天输入框由 3D 改 2D。重做设置、活动公告、变声器界面，调整计分板、右上结算通知和补丁说明布局。,公告可证明改版，未给出每个新控件的参数。标题为 1.18.0.0，日期取正文 1.18.0 小节。,Patch Notes 1.18.0.0,https://store.steampowered.com/news/app/1260320/view/762960796751757813,

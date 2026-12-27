@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>校园漫游 · 天津外国语大学</title>
+  <meta name="description" content="从滨海主楼和马场道钟楼出发，选择像素、动漫或实景漫游。翻阅场景与界面手册，试用画面取样、控件对比和明信片工坊。">
+  <meta name="theme-color" content="#f8f6ee">
+  <meta property="og:title" content="天津外国语大学 · 校园漫游">
+  <meta property="og:image" content="https://miaozeqiu.github.io/tjfsuis/preview/binhai.jpg">
+  <link rel="icon" href="preview/tower.svg">
+  <link rel="stylesheet" href="preview/tour.css">
+  <script defer src="preview/tour.js"></script>
+</head>
+<body>
+  <header class="wrap">
+    <a class="identity" href="./"><img src="preview/tower.svg" width="40" height="40" alt="">天津外国语大学</a>
+    <nav aria-label="站点导航">
+      <a href="#books">设计手册</a><a href="#tools">工具</a>
+      <a class="repo" href="https://github.com/Miaozeqiu/tjfsuis">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
+  </header>
+  <main>
+    <section class="wrap tour" aria-labelledby="title">
+      <div class="heading">
+        <p class="eyebrow">Tianjin <i></i> Campus tour</p>
+        <h1 id="title">校园漫游</h1>
+      </div>
+      <div class="campus" role="group" aria-label="选择校区">
+        <button type="button" data-area="binhai" aria-pressed="true">滨海校区</button>
+        <button type="button" data-area="machangdao" aria-pressed="false">马场道校区</button>
+      </div>
+      <figure class="postcard">
+        <a id="photo-link" href="https://tjfsu.is/game/3d?map=binhai&amp;mode=walk">
+          <img id="hero" width="1536" height="960" fetchpriority="high" src="preview/binhai.jpg" alt="进入滨海主楼前的动漫场景">
+        </a>
+        <figcaption><span id="place">滨海校区 · 主楼</span><span class="number" id="number">01 / 06</span></figcaption>
+      </figure>
+      <div class="modes" role="group" aria-label="选择场景">
+        <button type="button" data-scene="cartoon" aria-pressed="true"><img src="preview/binhai.jpg" width="120" height="68" alt="">动漫 3D</button>
+        <button type="button" data-scene="pixel" aria-pressed="false"><img src="preview/binhai-pixel.jpg" width="120" height="68" alt="">像素 2D</button>
+        <button type="button" data-scene="real" aria-pressed="false"><img src="preview/binhai-real.jpg" width="120" height="68" alt="">实景 3D</button>
+      </div>
+      <div class="start">
+        <p aria-live="polite" id="description">和校园伙伴一起穿过喷泉广场，沿映清湖走到教学楼。</p>
+        <a id="enter" class="primary" href="https://tjfsu.is/game/3d?map=binhai&amp;mode=walk">开始漫游 <span aria-hidden="true">⟶</span></a>
+      </div>
+      <noscript><a href="https://github.com/Miaozeqiu/tjfsuis#在线预览">查看全部六个场景入口</a></noscript>
+    </section>
+    <section class="library" id="books" aria-labelledby="book-title">
+      <div class="wrap">
+        <div class="section-head">
+          <h2 id="book-title">设计手册</h2>
+          <a href="https://github.com/Miaozeqiu/tjfsuis/tree/main/docs/party-animals">校园设计规范 <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="books">
+          <article>
+            <a class="cover" href="party-animals/reference/scene/场景美术生产规范与精修经验.pdf">
+              <img loading="lazy" src="party-animals/images/lake.jpg" alt="" width="1280" height="800">
+              <div><small>01　/　PDF · 36 页</small><h3>场景美术</h3><p>从远处的轮廓到眼前的材质，分解灯光、表面与投影。</p></div>
+            </a>
+            <a class="chapter" href="https://github.com/Miaozeqiu/tjfsuis/blob/main/docs/party-animals/scene.md">查看校园场景实例 <span aria-hidden="true">↗</span></a>
+          </article>
+          <article>
+            <a class="cover" href="party-animals/reference/ui/猛兽派对UI研究与制作规范.pdf">
+              <img loading="lazy" src="party-animals/images/gate-menu.png" alt="" width="448" height="399">
+              <div><small>02　/　PDF · 36 页</small><h3>界面与交互</h3><p>从按键的高光和暗边，到手柄、键鼠和触屏的操作反馈。</p></div>
+            </a>
+            <a class="chapter" href="https://github.com/Miaozeqiu/tjfsuis/blob/main/docs/party-animals/ui.md">查看校园界面实例 <span aria-hidden="true">↗</span></a>
+          </article>
+        </div>
+      </div>
+    </section>
+    <section id="tools" class="wrap tools" aria-labelledby="tool-title">
+      <div class="section-head">
+        <h2 id="tool-title">设计工具</h2>
+        <a href="https://github.com/Miaozeqiu/tjfsuis/tree/main/docs/party-animals/reference">研究资料与取样表 <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="exercises">
+        <a href="party-animals/reference/scene/画面取样与审片.html">
+          <img loading="lazy" src="party-animals/images/scene-review.jpg" alt="">
+          <h3>画面取样与审片</h3><p>在同一位置框选两幅画面，对照亮度和饱和度。</p>
+        </a>
+        <a href="party-animals/reference/ui/控件复核台.html#v31">
+          <img loading="lazy" src="party-animals/images/controls.jpg" alt="">
+          <h3>控件复核台</h3><p>切换原寸图和差异图，放大查看字形、边缘和投影。</p>
+        </a>
+        <a href="party-animals/reference/ui/明信片工坊.html">
+          <img loading="lazy" src="party-animals/images/postcard.jpg" alt="">
+          <h3>明信片工坊</h3><p>调整相纸、边框和邮戳，写下题字，保存一张明信片。</p>
+        </a>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap"><span>天津外国语大学 · 校园漫游</span><a href="https://github.com/Miaozeqiu/tjfsuis/blob/main/THIRD_PARTY.md">素材与授权</a></footer>
+</body>
+</html>

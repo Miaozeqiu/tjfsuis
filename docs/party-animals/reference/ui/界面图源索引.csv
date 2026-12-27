@@ -1,0 +1,110 @@
+﻿图号,主题,分组,来源类别,宽 px,高 px,观察与限制,图源页面
+A01,房间规则,开发展示,DEV LOG 02,1366,768,左侧是规则名称，右端开关和百分比通过浅色底行连接。底部黑带是图注。,https://steamcommunity.com/games/1260320/announcements/detail/3319730991323784713
+A02,通用与隐私,开发展示,DEV LOG 07,984,1035,聚焦隐私选项的画面。切勿把裁幅宽度当作屏幕宽度。,https://store.steampowered.com/news/app/1260320/view/3665417864020053813
+A03,分队房间,开发展示,DEV LOG 02,1366,768,分队槽按列排布，房间操作位于面板上边缘。,https://steamcommunity.com/games/1260320/announcements/detail/3319730991323784713
+A04,中文预备大厅,菜单与组队,官方论坛玩家帖,1440,749,扁长画面中，开局动作位于沙发左边。不能据裁图推断全屏底栏。,https://forum-china.partyanimals.com/d/10324-xiang-yao-zi-ding-yi-sha-fa-xiao-dong-wu
+A05,评测选角,菜单与组队,Windows Central 评测,2048,1152,中央下沿为取消准备，不能把按钮文案反读成准备。,https://www.windowscentral.com/gaming/party-animals-review
+A06,庭院对局,菜单与组队,3 楼猫攻略,1920,1080,看顶部计分与左上角个人状态。右上第三方录制提示排除。,https://game.3loumao.org/53786222
+A07,中文语音浮层,菜单与组队,3 楼猫攻略,1728,972,右下角展开语音设置。上层菜单与入口并存。,https://game.3loumao.org/165708632
+A08,中文主菜单局部,菜单与组队,官方论坛玩家帖,1440,726,可比标题分组与沙发位置，缺失下缘，谨慎推断。,https://forum-china.partyanimals.com/d/10324-xiang-yao-zi-ding-yi-sha-fa-xiao-dong-wu
+A09,房间查找,开发展示,DEV LOG 02,1366,768,右侧大板承载同构行，上方工具栏作用于全表。,https://steamcommunity.com/games/1260320/announcements/detail/3319730991323784713
+A10,好友抽屉,开发展示,DEV LOG 02,1366,768,左侧大号英文是开发展示标题，不能当成游戏控件。,https://steamcommunity.com/games/1260320/announcements/detail/3319730991323784713
+A11,会话,开发展示,DEV LOG 02,1366,768,会话窗位于侧边，自己的消息与对方分居两侧。,https://steamcommunity.com/games/1260320/announcements/detail/3319730991323784713
+A12,英文主菜单,菜单与组队,Thumb Culture 评测,2560,1440,左边第一项有底、箭头和深字。底部横条连接账户与商店。,https://www.thumbculture.co.uk/party-animals-pc-review
+A13,英文预备大厅,菜单与组队,官方公告插图,2228,1289,快速开局与邀请共用左侧牌面，下方模式入口横排。,https://steamcommunity.com/games/1260320/announcements/detail/4691151273072400029
+W001,本地加入示意一,客服示意,官方客服 · 2025 年页面,1024,1024,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2025/05/08/how-do-i-play-local-split-screen-with-multiple-players/
+W002,本地加入示意二,客服示意,官方客服 · 2025 年页面,1024,1024,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2025/05/08/how-do-i-play-local-split-screen-with-multiple-players/
+W071,添加好友,客服示意,官方客服 · 2023 年页面,331,510,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/09/15/why-cant-i-find-my-friend-through-in-game-searching/
+W072,资料卡,客服示意,官方客服 · 2023 年页面,519,547,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/09/15/why-cant-i-find-my-friend-through-in-game-searching/
+W081,麦克风,客服示意,官方客服 · 2023 年页面,800,544,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/09/15/game-feature-faq/
+W082,通话范围,客服示意,官方客服 · 2023 年页面,800,544,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/09/15/game-feature-faq/
+W083,语音快捷键,客服示意,官方客服 · 2023 年页面,800,544,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/09/15/game-feature-faq/
+W101,问题反馈入口,客服示意,官方客服 · 2023 年页面,800,544,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/09/15/how-to-report-a-bug-in-game/
+W102,反馈弹窗,客服示意,官方客服 · 2023 年页面,800,544,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/09/15/how-to-report-a-bug-in-game/
+W121,网络设置,客服示意,官方客服 · 2023 年页面,800,538,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/09/15/experiencing-poor-network-conditions-and-constant-lag/
+W181,区域选择入口,客服示意,官方客服 · 2023 年页面,800,544,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/party-animals-regional-servers/
+W182,区域选择列表,客服示意,官方客服 · 2023 年页面,800,544,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/party-animals-regional-servers/
+W221,自定义规则,客服示意,官方客服 · 2023 年页面,539,591,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/custom-game-faq/
+W271,主菜单焦点,客服示意,官方客服 · 2023 年页面,276,233,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/what-should-i-do-if-the-game-is-lagging/
+W272,图形设置,客服示意,官方客服 · 2023 年页面,800,538,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/what-should-i-do-if-the-game-is-lagging/
+W273,画质预设,客服示意,官方客服 · 2023 年页面,800,544,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/what-should-i-do-if-the-game-is-lagging/
+W276,分辨率选单,客服示意,官方客服 · 2023 年页面,800,536,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/what-should-i-do-if-the-game-is-lagging/
+W293,显示异常,客服示意,官方客服 · 2023 年页面,800,536,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/what-should-i-do-if-i-encounter-abnormal-game-display/
+W363,用户菜单,客服示意,官方客服 · 2023 年页面,236,222,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/how-to-report-other-players/
+W364,档案操作,客服示意,官方客服 · 2023 年页面,539,565,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/how-to-report-other-players/
+W365,举报玩家,客服示意,官方客服 · 2023 年页面,370,496,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/how-to-report-other-players/
+W366,退出菜单,客服示意,官方客服 · 2023 年页面,1024,540,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/how-to-report-other-players/
+W367,玩家信息,客服示意,官方客服 · 2023 年页面,1024,629,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/how-to-report-other-players/
+W368,房间操作,客服示意,官方客服 · 2023 年页面,762,558,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/how-to-report-other-players/
+W369,举报房间,客服示意,官方客服 · 2023 年页面,370,496,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/how-to-report-other-players/
+W381,商店文字入口,客服示意,官方客服 · 2023 年页面,223,109,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/item-shop-faq/
+W382,商店图形入口,客服示意,官方客服 · 2023 年页面,209,109,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/item-shop-faq/
+W383,商店顶栏,客服示意,官方客服 · 2023 年页面,1181,268,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/item-shop-faq/
+W384,空兑换码,客服示意,官方客服 · 2023 年页面,504,226,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/item-shop-faq/
+W385,已输入兑换码,客服示意,官方客服 · 2023 年页面,504,226,只读图中可见状态。教程叠加的粗白框、红圈和局部放大不能当作游戏焦点。,https://wp-support.partyanimals.com/2023/08/22/item-shop-faq/
+C126,节日首页,主菜单与社交,Steam 玩家截图,1600,900,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3862622213
+C602,会话侧栏,主菜单与社交,Steam 玩家截图,1920,1080,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3496275184
+C133,节日运营位,主菜单与社交,Steam 玩家截图,1360,768,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3862449661
+C148,玩家信息,主菜单与社交,Steam 玩家截图,2560,1440,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3862311093
+C225,更衣室动作,换装与商店,Steam 玩家截图,3840,2160,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3861657883
+C246,中文装扮,换装与商店,Steam 玩家截图,1920,1080,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3861605447
+C553,节日商店,换装与商店,Steam 玩家截图,2560,1440,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3390634218
+C348,扭蛋入口,换装与商店,Steam 玩家截图,2560,1440,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3859475515
+C318,扭蛋出口,换装与商店,Steam 玩家截图,2560,1440,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3860369616
+C390,物件格,换装与商店,Steam 玩家截图,1280,720,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3858673584
+C049,获得物品,换装与商店,Steam 玩家截图,1920,1080,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3863411241
+C050,收到礼物,换装与商店,Steam 玩家截图,1920,1080,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3863411143
+C260,更新日志,活动与拍照,Steam 玩家截图,1920,1080,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3861511110
+C264,活动总览,活动与拍照,Steam 玩家截图,1920,1080,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3861511062
+C265,另一活动,活动与拍照,Steam 玩家截图,1920,1080,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3861511047
+C003,拍照提示,活动与拍照,Steam 玩家截图,1920,1080,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3864169033
+C234,相片预览,活动与拍照,Steam 玩家截图,1920,1080,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3861610469
+C281,手柄选角,选择与投票,Steam 玩家截图,1920,1080,更衣室让队伍站成一排。倒计时悬在上沿，白色签条反向贴到底沿承载 A / UNREADY。左下以摇杆提示选角，右下以肩键提示换装。头像行的黄圈、角色头上的勾与 YOU 分别标出选择、准备和本人。,https://steamcommunity.com/sharedfiles/filedetails/?id=3861163360
+C515,键鼠选角,选择与投票,Steam 玩家截图,1920,1080,顶沿计时、中央队伍、头像行与底沿动作落点均保留。键位换成 A / D、空格形状和 W / S。角色头顶表情与左侧表情记录可以同时出现。,https://steamcommunity.com/sharedfiles/filedetails/?id=3855582305
+C298,地图投票,选择与投票,Steam 玩家截图,1920,1080,深灰黑板上横排三张白边相片，左右卡轻微倾斜，中卡端正。上方是白色问题与黄色倒计时。卡下左侧为蓝色地图名，右侧是票数。三票卡的胶带出现“即将开始”，票数为零的卡仍保留可见数字。,https://steamcommunity.com/sharedfiles/filedetails/?id=3860902161
+C513,技能选择,选择与投票,Steam 玩家截图,1920,1080,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3855593660
+C309,工厂计分,对局与观战,Steam 玩家截图,1920,1080,左上以黄圈包住本地头像，顶中出现短深色横条。VS 隔开两侧小图形，中央争夺区域保留给角色。红蓝姓名标签通过颜色与场上位置关联，右侧另有带方向的小标识。,https://steamcommunity.com/sharedfiles/filedetails/?id=3860677361
+C270,潜艇玩家,对局与观战,Steam 玩家截图,1920,1080,左上本人头像与顶中两条深色队伍行并存。每行把数字、头像、队名和 3 枚亮暗不同的冠形槽排在一起。左边缘另列多条小表情记录。镜头内本人有 YOU 标签，表情在角色上方直接显示。,https://steamcommunity.com/sharedfiles/filedetails/?id=3861393576
+C122,进球提示,对局与观战,Steam 玩家截图,1600,900,场景仍可辨，画面中部出现一行浅色粗圆 GOAL!。比分条和头像仍在上方可见。事件直接压在场景上，无独立白底弹窗、确认键或关掉图标。,https://steamcommunity.com/sharedfiles/filedetails/?id=3862622422
+C114,比分提示,对局与观战,Steam 玩家截图,1600,900,暗下来的赛场中间用超大浅色数字显示双方 5 比 5。顶中仍是较小的 VS 计分条。局时数字与事件大字可以同时存在，没有把全场动作区永久挪给计分表。,https://steamcommunity.com/sharedfiles/filedetails/?id=3862639750
+C224,竞速,对局与观战,Steam 玩家截图,2560,1440,赛道与车身占住画面中间。左上放双圆形道具位，右上放大名次，左下是金币数，右下是圈数。名次与圈数都用白色粗字加明暗边缘，未用常规对局的顶中 VS 条。,https://steamcommunity.com/sharedfiles/filedetails/?id=3861667196
+C125,雪地赛车,对局与观战,Steam 玩家截图,1600,900,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3862622256
+C025,擂台,对局与观战,Steam 玩家截图,2560,1440,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3863652808
+C495,牌桌,对局与观战,Steam 玩家截图,1600,900,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3856547831
+C364,赛果横幅,结算与奖励,Steam 玩家截图,1920,1080,胜利横幅以斜放黄底白字出现在下半部。场景和顶中简表仍在，左边展开四组队伍。各组使用队色条、冠形进度和浅色成员行。本人另带 YOU 标识，冠形在场地中也能看到。,https://steamcommunity.com/sharedfiles/filedetails/?id=3859214692
+C296,奖励结算,结算与奖励,Steam 玩家截图,1920,1080,橙黄背景上，左半部白边照片用一条胶带固定，日期写在下边。右侧奖励进度位于两列同场成员条之上，右上另有等级奖励浮层。底部深色栏放离队与等待两项。,https://steamcommunity.com/sharedfiles/filedetails/?id=3860904497
+C065,竞速名次,结算与奖励,Steam 玩家截图,1920,1080,左侧是深底竖榜，前三行分别用金、银、铜色，其他名次用灰行。右侧仍可看见赛车和角色，右上黄色面板展示成长与进度。底部深条把结束和再玩两个动作并置。,https://steamcommunity.com/sharedfiles/filedetails/?id=3863049518
+C445,深色赛果,结算与奖励,Steam 玩家截图,2560,1440,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3857586799
+C353,夺冠,结算与奖励,Steam 玩家截图,1920,1080,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3859214907
+C117,纪念合影,结算与奖励,Steam 玩家截图,1600,900,独立画面。不能从上传时间或相邻编号推断程序版本和播放顺序。,https://steamcommunity.com/sharedfiles/filedetails/?id=3862631564
+M38,断桥观战,对局与观战,攻略配图,3456,1944,顶部仍有队伍信息，画面中有白色圆准星。下沿正中深色面板包含三种物件、代价、资源刻度与白色“观战点 1”条。底条两侧可见肩键提示，第一物件和金色边缘一起突出。,https://www.vgover.com/news/59039
+Z001,本地加入示意一,中文客服示意,中文官方客服,1024,1024,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2025/05/08/%e5%a6%82%e4%bd%95%e5%a4%9a%e4%ba%ba%e5%90%8c%e5%b1%8f%e6%b8%b8%e6%88%8f%ef%bc%9f/
+Z002,本地加入示意二,中文客服示意,中文官方客服,1024,1024,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2025/05/08/%e5%a6%82%e4%bd%95%e5%a4%9a%e4%ba%ba%e5%90%8c%e5%b1%8f%e6%b8%b8%e6%88%8f%ef%bc%9f/
+Z081,添加好友 · 中文,中文客服示意,中文官方客服,331,510,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/09/15/%e4%b8%ba%e4%bd%95%e6%90%9c%e7%b4%a2%e4%b8%8d%e5%88%b0%e5%a5%bd%e5%8f%8b%ef%bc%9f/
+Z082,资料卡 · 中文,中文客服示意,中文官方客服,519,547,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/09/15/%e4%b8%ba%e4%bd%95%e6%90%9c%e7%b4%a2%e4%b8%8d%e5%88%b0%e5%a5%bd%e5%8f%8b%ef%bc%9f/
+Z091,麦克风 · 中文,中文客服示意,中文官方客服,800,544,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/09/15/%e6%b8%b8%e6%88%8f%e5%8a%9f%e8%83%bd%e5%b8%b8%e8%a7%81%e9%97%ae%e7%ad%94/
+Z092,通话范围 · 中文,中文客服示意,中文官方客服,800,544,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/09/15/%e6%b8%b8%e6%88%8f%e5%8a%9f%e8%83%bd%e5%b8%b8%e8%a7%81%e9%97%ae%e7%ad%94/
+Z093,语音快捷键 · 中文,中文客服示意,中文官方客服,800,544,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/09/15/%e6%b8%b8%e6%88%8f%e5%8a%9f%e8%83%bd%e5%b8%b8%e8%a7%81%e9%97%ae%e7%ad%94/
+Z101,问题反馈入口 · 中文,中文客服示意,中文官方客服,800,544,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/09/15/%e6%b8%b8%e6%88%8f%e5%86%85%e9%81%87%e5%88%b0-bug-%e5%a6%82%e4%bd%95%e6%8f%90%e4%ba%a4%ef%bc%9f/
+Z102,反馈弹窗 · 中文,中文客服示意,中文官方客服,800,544,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/09/15/%e6%b8%b8%e6%88%8f%e5%86%85%e9%81%87%e5%88%b0-bug-%e5%a6%82%e4%bd%95%e6%8f%90%e4%ba%a4%ef%bc%9f/
+Z121,网络设置 · 中文,中文客服示意,中文官方客服,800,538,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/09/15/%e7%bd%91%e7%bb%9c%e6%83%85%e5%86%b5%e4%b8%8d%e5%a5%bd%ef%bc%8c%e4%b8%80%e7%9b%b4%e5%8d%a1%e9%a1%bf%e6%80%8e%e4%b9%88%e5%8a%9e%ef%bc%9f/
+Z171,区域选择入口 · 中文,中文客服示意,中文官方客服,800,544,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e7%8c%9b%e5%85%bd%e6%b4%be%e5%af%b9%e5%8c%ba%e6%9c%8d/
+Z172,区域选择列表 · 中文,中文客服示意,中文官方客服,800,544,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e7%8c%9b%e5%85%bd%e6%b4%be%e5%af%b9%e5%8c%ba%e6%9c%8d/
+Z221,自定义规则 · 中文,中文客服示意,中文官方客服,539,591,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e8%87%aa%e5%ae%9a%e4%b9%89%e6%88%bf%e9%97%b4%e5%b8%b8%e8%a7%81%e9%97%ae%e7%ad%94/
+Z201,主菜单焦点 · 中文,中文客服示意,中文官方客服,276,233,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e5%9c%a8%e6%b8%b8%e6%88%8f%e4%b8%ad%e7%94%bb%e9%9d%a2%e5%8d%a1%e9%a1%bf%e6%80%8e%e4%b9%88%e5%8a%9e%ef%bc%9f/
+Z202,图形设置 · 中文,中文客服示意,中文官方客服,800,538,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e5%9c%a8%e6%b8%b8%e6%88%8f%e4%b8%ad%e7%94%bb%e9%9d%a2%e5%8d%a1%e9%a1%bf%e6%80%8e%e4%b9%88%e5%8a%9e%ef%bc%9f/
+Z203,画质预设 · 中文,中文客服示意,中文官方客服,800,544,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e5%9c%a8%e6%b8%b8%e6%88%8f%e4%b8%ad%e7%94%bb%e9%9d%a2%e5%8d%a1%e9%a1%bf%e6%80%8e%e4%b9%88%e5%8a%9e%ef%bc%9f/
+Z206,分辨率选单 · 中文,中文客服示意,中文官方客服,800,540,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e5%9c%a8%e6%b8%b8%e6%88%8f%e4%b8%ad%e7%94%bb%e9%9d%a2%e5%8d%a1%e9%a1%bf%e6%80%8e%e4%b9%88%e5%8a%9e%ef%bc%9f/
+Z283,显示异常 · 中文,中文客服示意,中文官方客服,800,541,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e6%b8%b8%e6%88%8f%e7%94%bb%e9%9d%a2%e6%98%be%e7%a4%ba%e5%bc%82%e5%b8%b8%e6%80%8e%e4%b9%88%e5%8a%9e/
+Z323,用户菜单 · 中文,中文客服示意,中文官方客服,236,222,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e5%a6%82%e4%bd%95%e4%b8%be%e6%8a%a5%e5%85%b6%e4%bb%96%e7%8e%a9%e5%ae%b6%ef%bc%9f/
+Z324,档案操作 · 中文,中文客服示意,中文官方客服,539,565,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e5%a6%82%e4%bd%95%e4%b8%be%e6%8a%a5%e5%85%b6%e4%bb%96%e7%8e%a9%e5%ae%b6%ef%bc%9f/
+Z325,举报玩家 · 中文,中文客服示意,中文官方客服,370,496,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e5%a6%82%e4%bd%95%e4%b8%be%e6%8a%a5%e5%85%b6%e4%bb%96%e7%8e%a9%e5%ae%b6%ef%bc%9f/
+Z326,退出菜单 · 中文,中文客服示意,中文官方客服,1024,540,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e5%a6%82%e4%bd%95%e4%b8%be%e6%8a%a5%e5%85%b6%e4%bb%96%e7%8e%a9%e5%ae%b6%ef%bc%9f/
+Z327,玩家信息 · 中文,中文客服示意,中文官方客服,1024,629,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e5%a6%82%e4%bd%95%e4%b8%be%e6%8a%a5%e5%85%b6%e4%bb%96%e7%8e%a9%e5%ae%b6%ef%bc%9f/
+Z328,房间操作 · 中文,中文客服示意,中文官方客服,762,558,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e5%a6%82%e4%bd%95%e4%b8%be%e6%8a%a5%e5%85%b6%e4%bb%96%e7%8e%a9%e5%ae%b6%ef%bc%9f/
+Z329,举报房间 · 中文,中文客服示意,中文官方客服,370,496,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e5%a6%82%e4%bd%95%e4%b8%be%e6%8a%a5%e5%85%b6%e4%bb%96%e7%8e%a9%e5%ae%b6%ef%bc%9f/
+Z381,商店文字入口 · 中文,中文客服示意,中文官方客服,209,109,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e7%8c%9b%e5%85%bd%e5%95%86%e5%ba%97%e5%b8%b8%e8%a7%81%e9%97%ae%e7%ad%94/
+Z382,商店图形入口 · 中文,中文客服示意,中文官方客服,209,109,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e7%8c%9b%e5%85%bd%e5%95%86%e5%ba%97%e5%b8%b8%e8%a7%81%e9%97%ae%e7%ad%94/
+Z383,商店顶栏 · 中文,中文客服示意,中文官方客服,1156,236,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e7%8c%9b%e5%85%bd%e5%95%86%e5%ba%97%e5%b8%b8%e8%a7%81%e9%97%ae%e7%ad%94/
+Z384,空兑换码 · 中文,中文客服示意,中文官方客服,504,226,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e7%8c%9b%e5%85%bd%e5%95%86%e5%ba%97%e5%b8%b8%e8%a7%81%e9%97%ae%e7%ad%94/
+Z385,已输入兑换码 · 中文,中文客服示意,中文官方客服,504,226,教程示意图。只读可见状态，标注及裁边不计作游戏控件。,https://wp-support.partyanimals.cn/2023/08/22/%e7%8c%9b%e5%85%bd%e5%95%86%e5%ba%97%e5%b8%b8%e8%a7%81%e9%97%ae%e7%ad%94/
