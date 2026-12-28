@@ -2,7 +2,7 @@
 
 **[进入校园](https://tjfsu.is/game/3d?map=binhai&mode=walk)**　·　[场景预览与在线工具](https://miaozeqiu.github.io/tjfsuis/)　·　[设计规范](docs/party-animals/README.md)　·　[本地运行](#本地运行)　·　[素材与授权](THIRD_PARTY.md)
 
-从滨海主楼前的喷泉出发，沿映清湖走到教学楼，或去马场道钟楼下看看。两个校区都能在像素地图、动漫 3D 和实景 3D 之间切换。
+从滨海主楼前的喷泉出发，沿映清湖走到教学楼。在线漫游目前开放滨海校区，可随时切换像素、动漫和实景三种场景。
 
 [![滨海主楼前的校园伙伴，点击进入动漫 3D](docs/preview/binhai.jpg)](https://tjfsu.is/game/3d?map=binhai&mode=walk)
 
@@ -11,7 +11,6 @@
 | 校区 | 像素 2D | 动漫 3D | 实景 3D |
 | --- | --- | --- | --- |
 | 滨海 | [主楼与映清湖](https://tjfsu.is/game?map=binhai&at=主楼) | [主楼前的校园伙伴](https://tjfsu.is/game/3d?map=binhai&mode=walk) | [阅新广场](https://tjfsu.is/game/3d?map=binhai&at=阅新广场&mode=walk&scene=real) |
-| 马场道 | [钟楼周边](https://tjfsu.is/game?map=machangdao&at=钟楼) | [钟楼前的步道](https://tjfsu.is/game/3d?map=machangdao&at=钟楼&mode=walk) | [钟楼立面](https://tjfsu.is/game/3d?map=machangdao&at=钟楼&mode=walk&scene=real) |
 
 用 **WASD** 移动，**M** 看地图，**Esc** 打开菜单。在滨海动漫场景按 **B** 切换伙伴，在像素地图按 **E** 查看地点或打卡。触屏设备可使用画面里的操作按钮。
 

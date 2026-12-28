@@ -30,7 +30,7 @@ nav a:hover, .section-head a:hover, .chapter:hover, .exercises a:hover h3, foote
   display: grid;
   grid-template-columns: minmax(300px, 32%) 1fr;
   column-gap: clamp(42px, 6vw, 94px);
-  grid-template-areas: "heading photo" "campus photo" "modes photo" "start photo";
+  grid-template-areas: "heading photo" "modes photo" "start photo";
   align-content: center;
   padding-block: clamp(52px, 5vw, 84px) clamp(60px, 6.5vw, 106px);
 }
@@ -40,10 +40,6 @@ nav a:hover, .section-head a:hover, .chapter:hover, .exercises a:hover h3, foote
 .eyebrow i { width: 44px; height: 2px; background: currentColor }
 h1, h2, h3 { font-family: "Songti SC", STSong, SimSun, serif; font-weight: 900; line-height: 1.22 }
 h1 { font-size: clamp(64px, 6vw, 84px); letter-spacing: .035em; margin: 11px 0 0 -.04em; white-space: nowrap }
-.campus { grid-area: campus; display: flex; gap: 34px; border-bottom: 1px solid var(--line); align-self: end; margin-top: 20px }
-.campus button { font-size: 18px; padding: 6px 0 10px; color: var(--sub); font-weight: 600; position: relative }
-.campus [aria-pressed=true] { color: var(--accent) }
-.campus [aria-pressed=true]::after { content:""; position: absolute; inset: auto 0 -1px; height: 3px; background: currentColor }
 .modes { grid-area: modes; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 13px; margin-top: 21px }
 .modes button { font-size: 14px; font-weight: 600; align-self: start; letter-spacing: .02em }
 .modes img { width: 100%; aspect-ratio: 1.8; object-fit: cover; border-radius: 5px; margin: 0 0 7px; opacity: .83 }
@@ -116,13 +112,11 @@ footer { padding-block: 23px 33px; border-top: 1px solid var(--line); color: var
   .repo { padding-left: 0; border: 0 }
   .identity { font-size: 17px; letter-spacing: .02em; gap: 9px }
   .identity img { width: 33px }
-  .tour { grid-template-columns: 100%; grid-template-areas: "heading" "campus" "photo" "modes" "start"; padding-block: 30px 38px }
+  .tour { grid-template-columns: 100%; grid-template-areas: "heading" "photo" "modes" "start"; padding-block: 30px 38px }
   .heading { display: flex; justify-content: space-between; align-items: center; flex-direction: row-reverse }
   h1 { font-size: 50px; margin: 0 }
-  .eyebrow { font-size: 10px; flex-direction: column; gap: 2px; align-items: end; letter-spacing: .08em }
+  .eyebrow { font-size: 11px; flex-direction: column; gap: 2px; align-items: end; letter-spacing: .08em }
   .eyebrow i { width: 70px; height: 1px }
-  .campus { margin-top: 11px; gap: 25px }
-  .campus button { font-size: 16px; padding: 5px 0 8px }
   .postcard { margin: 28px 2px 7px; transform: rotate(.75deg) }
   figcaption { font-size: 13px; padding: 8px 3px 9px }
   .start p { min-height: auto; font-size: 15px }
