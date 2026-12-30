@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { basin, shadeAt } from '../campus/boyu'
+import { basin, detailedStones, shadeAt } from '../campus/boyu'
 import type { Model, XYZ } from '../binhai3d/model'
 
 // P16. Segment the coping with radial joints, keeping the outer tread
@@ -57,31 +57,17 @@ export function stonePool(m: Model) {
       }
     }
   }
-  course(x, z, r - 0.042, r + 0.47, -0.065, 0.263, '#766f67', 96)
+  course(x, z, r - 0.042, r + 0.47, -0.41, 0.263, '#766f67', 96)
   course(x, z, r - 0.076, r + 0.52, 0.255, 0.373, '#beb3a0', 96)
   course(x, z, r + 0.52, r + 0.91, 0.009, 0.062, '#807c73', 96)
   const ends = (i: number) => (i + 4) % 24 < 8
   course(x, z, 10.13, 10.49, 0, 0.384, '#887e72', 96, ends)
   course(x, z, 10.06, 10.57, 0.384, 0.48, '#b7afa3', 96, ends)
 
-  // Smooth, spaced arcs traced from the pool photograph. Keep clear of
-  // the rim and avoid intersecting stone caps where two paths converge.
-  const placed: { u: number; v: number }[] = []
-  function arc(a: number, b: number, pathRadius: number, start: number, end: number, n: number) {
-    for (let i = 0; i <= n; i++) {
-      const t = start + ((end - start) * i) / n
-      const u = a + pathRadius * Math.sin(t),
-        v = b + pathRadius * Math.cos(t)
-      if (Math.hypot(u, v) > r - 0.43 || placed.some((p) => Math.hypot(u - p.u, v - p.v) < 0.69)) continue
-      placed.push({ u, v })
-      const radius = 0.305 + 0.014 * Math.cos(37 * i)
-      course(x + u, z + v, 0.003, radius, -0.056, 0.183, '#615953', 16)
-      course(x + u, z + v, 0, radius + 0.027, 0.176, 0.249, '#a59987', 16)
-    }
+  for (const { x, z, r } of detailedStones) {
+    course(x, z, 0.003, r, -0.41, 0.183, '#615953', 16)
+    course(x, z, 0, r + 0.027, 0.176, 0.249, '#a59987', 16)
   }
-  arc(1.34, 2.46, 3.73, -0.58, 4.33, 22)
-  arc(1.34, 2.46, 2.05, -0.22, 4.31, 11)
-  arc(-5.06, -5, 5.19, -0.59, 1.73, 11)
 
   for (let i = 0; i <= 60; i += 6) {
     for (const v of [-1.58, 1.58]) {

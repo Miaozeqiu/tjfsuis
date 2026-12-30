@@ -490,7 +490,7 @@ export function hallFronts(scene: T.Scene, maps: Record<string, T.Texture>, mirr
     }
     scene.add(mesh)
   }
-  const entry = doors.glass.mesh(glass(maps, mirror, false, true), 'auditorium-doors')
+  const entry = doors.glass.mesh(glass(maps, mirror, 'clear'), 'auditorium-doors')
   entry.castShadow = false
   mirror.add(entry.geometry)
   scene.add(entry)

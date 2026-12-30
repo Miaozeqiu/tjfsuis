@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { assetUrl } from '../assetUrl'
-import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
-import { buildCampus, campuses, isCampus, type Point, type Spot } from '../campus/maps'
+import { computed, onMounted, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue'
+import { campusFor } from '../campus/access'
+import { buildCampus, campuses, type Point, type Spot } from '../campus/maps'
 import { tourName, resolvePlace } from '../campus/views'
 import PixelIcon from '../campus/pixel/PixelIcon.vue'
 import PixelClock from '../campus/pixel/PixelClock.vue'
@@ -14,8 +15,6 @@ import { shadeCampus } from '../campus/lighting'
 import { campusArt } from '../campus/render'
 import { studentSprite } from '../campus/pixel/student'
 import {
-  fetchGameMap,
-  listPlayableMaps,
   resolveAssetUrl,
   type DayNightTile,
   type GameMapData,
@@ -25,7 +24,6 @@ import {
   type MapWarp,
   type MapNoSpawn,
   type SeasonalForageEntry,
-  type PlayableMapInfo,
 } from '../api'
 import {
   GROUND_BORDER,
@@ -154,9 +152,9 @@ const loadError = ref('')
 const sceneLabel = ref('')
 const sceneKey = ref('')
 const pixelPack = import.meta.env.VITE_PIXEL_PACK === '1'
-const requestedMap = new URLSearchParams(window.location.search).get('map') || 'machangdao'
-const wantMap = isCampus(requestedMap) || pixelPack ? requestedMap : 'machangdao'
-const campus = isCampus(wantMap) ? buildCampus(wantMap) : null
+const wantMap = campusFor(new URLSearchParams(window.location.search).get('map'))
+const campus = buildCampus(wantMap)
+const playableMaps = campuses.filter(({ mapKey }) => campusFor(mapKey) === mapKey)
 let art: ReturnType<typeof campusArt> | undefined
 let artKey = ''
 let route: Point[] = []
@@ -184,7 +182,7 @@ function tourLink(real: boolean) {
   return {
     path: '/game/3d',
     query: {
-      map: machang ? 'machangdao' : undefined,
+      map: wantMap,
       at: machang ? name : campus && name ? tourName(name) : undefined,
       scene: real ? 'real' : undefined,
     },
@@ -385,9 +383,6 @@ const assets = {
 
 /** Sheet-authored building sprites for the active custom map. */
 let customStructureImages: Record<string, HTMLImageElement | null> = {}
-
-const playableMaps = ref<PlayableMapInfo[]>([...campuses])
-const currentMapKey = ref('farm')
 
 function baseOutdoors() {
   const preferred = baseSheetForTileset(mapTileset, mapSeason)
@@ -590,7 +585,6 @@ function applyRemoteMap(data: GameMapData) {
   mapTileset = parseTilesetKey(data.tilesetKey)
   sceneKey.value = data.mapKey || ''
   sceneLabel.value = data.label || data.mapKey || ''
-  currentMapKey.value = data.mapKey || currentMapKey.value || 'farm'
   if (data.ground?.length) {
     ground = data.ground.map((row) => row.map((g) => migrateGroundId(g)))
     front = ensureMapLayer(
@@ -1013,7 +1007,7 @@ function clickGround(e: MouseEvent) {
     y = Math.floor(py / TILE)
   const prop = art?.hit(px / ZOOM, py / ZOOM)
   const spot = campus.spots.find(
-    (s) => prop && (s.name === prop.name || (prop.kind === 'bus' && s.destination)),
+    (s) => prop && (s.name === prop.name || (prop.kind === 'bus' && s.name === '校车站')),
   )
   goTo(spot ?? { x, y })
 }
@@ -1206,6 +1200,7 @@ function draw(ctx: CanvasRenderingContext2D) {
 
   const now = performance.now()
   if (campus && artKey !== mapSeason + timeOfDay.value) {
+    art?.dispose()
     art = campusArt(campus, mapSeason, timeOfDay.value, {
       outdoors: baseOutdoors(),
       flooring: assets.flooring,
@@ -1473,7 +1468,7 @@ function showStatus(msg: string, ms = 2800) {
 }
 
 function switchPlayMap(mapKey: string) {
-  if (!mapKey || mapKey === currentMapKey.value) return
+  if (mapKey === wantMap || campusFor(mapKey) !== mapKey) return
   window.location.href = `/game?map=${encodeURIComponent(mapKey)}`
 }
 
@@ -1746,9 +1741,10 @@ function onWindowBlur() {
   player.running = false
 }
 
+const debugHost = window as Window & { __tjfsu?: unknown }
 /** Agent / playwright-cli hook for inspecting and driving the walk scene. */
 function publishDebugApi() {
-  ;(window as unknown as { __tjfsu?: unknown }).__tjfsu = {
+  debugHost.__tjfsu = {
     getState: () => ({
       timeOfDay: timeOfDay.value,
       weather: weather.value,
@@ -1831,74 +1827,33 @@ function publishDebugApi() {
   }
 }
 
-// Only external maps use the optional collection of tile and character sheets.
-// The campus paths build their own surfaces and sprites without a server.
-async function loadMapPack() {
-  void listPlayableMaps().then((maps) => {
-    playableMaps.value = [...campuses, ...maps.filter((m) => !isCampus(m.mapKey))]
+// Only load the terrain and props that the campus renderer uses. In
+// particular, no map catalogue, beach, island or custom farm is needed.
+async function loadCampusSheets() {
+  const outdoors = ['spring_outdoors', 'summer_outdoors', 'fall_outdoors', 'winter_outdoors'] as const
+  const props = ['bushes', 'tree1', 'tree2', 'tree3', 'craftables'] as const
+  const [flooring, rain, snow, sconceLight, indoorWindowLight, base, pants, shirts, hair, shadow, cursors] =
+    await Promise.all([
+      loadImage('/game/flooring.png'),
+      loadImage('/game/rain.png?v=64x32'),
+      loadImage('/game/snow.png'),
+      loadImage('/game/lighting/sconceLight.png'),
+      loadImage('/game/lighting/indoorWindowLight.png'),
+      loadImage('/game/farmer/farmer_base.png'),
+      loadImage('/game/farmer/pants.png'),
+      loadImage('/game/farmer/shirts.png'),
+      loadImage('/game/farmer/hairstyles.png'),
+      loadImage('/game/shadow.png'),
+      loadImage('/game/Cursors.png'),
+      loadTilesetAnnotation('spring_outdoors'),
+      ...outdoors.map(async (key) => { assets.mapSheets[key] = await loadImage(MAP_SHEETS[key].src) }),
+      ...props.map(async (key) => { assets.sheets[key] = await loadImage(SHEET_SRC[key]) }),
+    ])
+  Object.assign(assets, {
+    flooring, rain, snow, player: base, shadow, cursors,
+    lightTextures: { sconceLight, indoorWindowLight },
+    farmerSheets: { base, pants, shirts, hair },
   })
-  const mapEntries = Object.entries(MAP_SHEETS) as [MapSheetKey, (typeof MAP_SHEETS)[MapSheetKey]][]
-  const sheetEntries = Object.entries(SHEET_SRC) as [SheetKey, string][]
-  await Promise.all([
-    loadTilesetAnnotation('spring_beach'),
-    loadTilesetAnnotation('spring_outdoors'),
-    loadTilesetAnnotation('spring_outdoors2'),
-    loadTilesetAnnotation('spring_outdoors_extra'),
-    loadTilesetAnnotation('spring_shadows'),
-  ])
-  const loaded = await Promise.all([
-    ...mapEntries.map(([, meta]) => loadImage(meta.src)),
-    loadImage('/game/flooring.png'),
-    loadImage('/game/hoeDirt.png'),
-    loadImage('/game/hoeDirtSnow.png'),
-    loadImage('/game/water_overlay.png'),
-    loadImage('/game/rain.png?v=64x32'),
-    loadImage('/game/snow.png'),
-    loadImage('/game/lighting/sconceLight.png'),
-    loadImage('/game/lighting/indoorWindowLight.png'),
-    loadImage('/game/farmer/farmer_base.png'),
-    loadImage('/game/farmer/pants.png'),
-    loadImage('/game/farmer/shirts.png'),
-    loadImage('/game/farmer/hairstyles.png'),
-    loadImage('/game/shadow.png'),
-    loadImage('/game/critters.png'),
-    loadImage('/game/Cursors.png'),
-    campus?.data ?? fetchGameMap(wantMap),
-    ...sheetEntries.map(([, src]) => loadImage(src)),
-  ])
-  const maps: Partial<Record<MapSheetKey, HTMLImageElement>> = {}
-  mapEntries.forEach(([key], i) => {
-    maps[key] = loaded[i] as HTMLImageElement
-  })
-  assets.mapSheets = maps
-  const mapCount = mapEntries.length
-  assets.flooring = loaded[mapCount] as HTMLImageElement
-  assets.hoeDirt = loaded[mapCount + 1] as HTMLImageElement
-  assets.hoeDirtSnow = loaded[mapCount + 2] as HTMLImageElement
-  assets.waterOverlay = loaded[mapCount + 3] as HTMLImageElement
-  assets.rain = loaded[mapCount + 4] as HTMLImageElement
-  assets.snow = loaded[mapCount + 5] as HTMLImageElement
-  assets.lightTextures = {
-    sconceLight: loaded[mapCount + 6] as HTMLImageElement,
-    indoorWindowLight: loaded[mapCount + 7] as HTMLImageElement,
-  }
-  assets.farmerSheets = {
-    base: loaded[mapCount + 8] as HTMLImageElement,
-    pants: loaded[mapCount + 9] as HTMLImageElement,
-    shirts: loaded[mapCount + 10] as HTMLImageElement,
-    hair: loaded[mapCount + 11] as HTMLImageElement,
-  }
-  assets.player = loaded[mapCount + 8] as HTMLImageElement
-  assets.shadow = loaded[mapCount + 12] as HTMLImageElement
-  assets.critters = loaded[mapCount + 13] as HTMLImageElement
-  assets.cursors = loaded[mapCount + 14] as HTMLImageElement
-  const remote = loaded[mapCount + 15] as Awaited<ReturnType<typeof fetchGameMap>>
-  const sheets: Partial<Record<SheetKey, HTMLImageElement>> = {}
-  sheetEntries.forEach(([key], i) => {
-    sheets[key] = loaded[mapCount + 16 + i] as HTMLImageElement
-  })
-  assets.sheets = sheets
-  return remote
 }
 
 onMounted(async () => {
@@ -1915,15 +1870,11 @@ onMounted(async () => {
   syncClockUi()
   publishDebugApi()
   try {
-    const remote: Awaited<ReturnType<typeof fetchGameMap>> = campus && !pixelPack ? campus.data : await loadMapPack()
-    if (remote && (remote.ground?.length || remote.tiles?.length)) {
-      mapSeason = parseMapSeason(remote.season)
-      await applyMapBundle(remote.bundle)
-      applyRemoteMap(remote)
-    } else {
-      buildDefaultMap()
-      syncBeachObjectSheet()
-    }
+    if (pixelPack) await loadCampusSheets()
+    const data: GameMapData = campus.data
+    await applyMapBundle(data.bundle)
+    if (!canvasRef.value) return
+    applyRemoteMap(data)
     document.title = (sceneLabel.value || '校园漫游') + ' · 天津外国语大学'
     resizeView()
     ready.value = true
@@ -1955,7 +1906,12 @@ onMounted(async () => {
   raf = requestAnimationFrame(loop)
 })
 
-onUnmounted(() => {
+onBeforeUnmount(() => {
+  // Don't keep the pixel renderer or its backing stores alive during 3D startup.
+  delete debugHost.__tjfsu
+  art?.dispose()
+  art = undefined
+  if (canvasRef.value) canvasRef.value.width = 0
   sizeObserver?.disconnect()
   cancelAnimationFrame(raf)
   window.removeEventListener('keydown', onKeyDown)
@@ -2053,7 +2009,7 @@ onUnmounted(() => {
       @close="closePanel" @favorite="toggleFavorite" @travel="goTo" @start-at="startAt"
     />
     <WalkMenu v-else-if="panel === 'menu' || panel === 'scenes'"
-      :panel="panel" :campus="!!campus" :places="playableMaps" :current="currentMapKey"
+      :panel="panel" :campus="!!campus" :places="playableMaps" :current="wantMap"
       :links="{ cartoon: tourLink(false), real: tourLink(true) }"
       :location="nearby?.name || street" :bridge="isBeachMapKey(sceneKey) ? bridgeLabel : ''"
       v-model:mini="showMini" v-model:pinned="pinBar"

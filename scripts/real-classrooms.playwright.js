@@ -86,23 +86,39 @@
       ]
       let panes = 0,
         entries = 0,
+        landings = 0,
         arcs = 0,
         curved = 0,
         inspected = 0
       const ray = new T.Raycaster()
       ray.far = 1.05
       const v = new T.Vector3()
+      const sideRooms = [0, 0]
       for (const mesh of [...glass, third]) {
-        const { position, normal, room } = mesh.geometry.attributes
+        const { position, normal, room, paneRoom } = mesh.geometry.attributes
+        if (!mesh.material.uniforms.roomAtlas?.value || !paneRoom || paneRoom.count !== room.count)
+          throw Error('Missing classroom window bindings')
         for (let i = 0; i < position.count; i += 4) {
+          const teaching = room.getW(i) >= 0 && room.getX(i) >= 1.24 && room.getY(i) >= 1.64
+          if (teaching !== (paneRoom.getZ(i) > 0) || paneRoom.getW(i) >= 2)
+            throw Error('Classroom sheet assigned to wrong opening ' + [mesh.name, i])
           const mid = new T.Vector3()
             .fromBufferAttribute(position, i)
             .lerp(v.fromBufferAttribute(position, i + 2), 0.5)
           const n = new T.Vector3().fromBufferAttribute(normal, i)
           const thirdWing = mesh === third
+          if (!thirdWing && paneRoom.getZ(i) > 0) {
+            if (Math.abs(Math.abs(mid.x - 82) - 9.569) < 0.01 && mid.z < -26 && mid.z > -68) sideRooms[0]++
+            if (Math.abs(mid.x - 146.096) < 0.01 && mid.z < 0 && mid.z > -42) sideRooms[1]++
+          }
           if (thirdWing && mid.z > 20) throw Error('Arched glazing on second college')
           if (!thirdWing && Math.abs(n.x * n.z) > 0.001) curved++
-          if (room.getW(i) < 0) {
+          if (room.getW(i) === -7) {
+            if (paneRoom.getZ(i) || Math.abs(room.getX(i) - 1.72) > 0.001)
+              throw Error('Furnished teaching wing end ' + mid.toArray())
+            landings++
+          }
+          if (room.getW(i) === -1) {
             const dir = new T.Vector3(n.z, 0, -n.x)
             for (const y of [0.37, 1.5, 2.94]) {
               ray.set(
@@ -147,6 +163,8 @@
       }
       if (entries !== 6 || arcs !== 8 || curved !== 36 || inspected < 175 || panes < 900)
         throw Error(JSON.stringify({ panes, arcs, curved, inspected, entries }))
+      if (landings !== 32) throw Error('Teaching wing end windows ' + landings)
+      if (sideRooms.some(count => count !== 48)) throw Error('Missing third building windows ' + sideRooms)
       const camera = new T.PerspectiveCamera()
       camera.position.set(-115, 3, 81)
       photo.windows.school.update(camera)
@@ -154,7 +172,7 @@
       camera.position.set(0, 12, -510)
       photo.windows.school.update(camera)
       if (parts('details').some((o) => o.visible)) throw Error('Remote sashes not culled')
-      return { panes, arcs, curved, inspected, entries, clerestory, deck }
+      return { panes, arcs, curved, inspected, entries, landings, clerestory, sideRooms, deck }
     } finally {
       model.dispose()
       photo.dispose()

@@ -1,3 +1,5 @@
+import { machangdaoOpen } from '../campus/access'
+import { drawingRatio } from '../real3d/mobile'
 import { mapLandmark } from './lettering'
 import type { campusVegetation } from './campusVegetation'
 import { freeView } from './mouseLook'
@@ -96,6 +98,48 @@ export type TownScene = {
   height: typeof binhaiHeight
   driving: DrivingArea
 }
+
+// The map tools and desktop entry build synchronously. A handset can yield
+// the same work between phases, before allocating its WebGL drawing buffer.
+function* assemble(world: Model, city?: TownScene) {
+  const town = city?.build(world)
+  if (!town) {
+    buildAxis(world)
+    buildings(world)
+    yield .74
+  }
+  const nav = town?.nav ?? ground(world)
+  yield .76
+  const trees = town?.trees ?? garden(world, nav)
+  yield .78
+  const paths = new Paths(world, nav)
+  world.finish()
+  yield .79
+  return { world, nav, trees, paths, town }
+}
+
+export async function prepareCampus(
+  city: TownScene | undefined,
+  photo: PhotoScene,
+  signal: AbortSignal,
+  report: (progress: number) => void,
+) {
+  const world = new Model(true, photo.windows, false, photo.budget)
+  const work = assemble(world, city)
+  try {
+    for (;;) {
+      await new Promise(requestAnimationFrame)
+      signal.throwIfAborted()
+      const step = work.next()
+      if (step.done) return step.value
+      report(step.value)
+    }
+  } catch (error) {
+    world.dispose()
+    throw error
+  }
+}
+
 export function start(
   canvas: HTMLCanvasElement,
   mini: HTMLCanvasElement,
@@ -105,11 +149,15 @@ export function start(
   photo?: PhotoScene,
   arrival?: { place?: View | null; mode: string | null; preset: string | null; actor?: string | null },
   vegetation?: typeof campusVegetation,
+  prepared?: Awaited<ReturnType<typeof prepareCampus>>,
 ) {
-  const places = city?.places ?? binhaiPlaces
+  const places = city?.places ?? photo?.places ?? binhaiPlaces
   const pinOrder = city
     ? [...places.keys()]
     : [0, 4, 11, 8, 43, 44, 12, 13, 5, 6, 7, 10, 1, 17, 29, 30, 15, 16, 31]
+  if (!city && photo) {
+    for (let i = binhaiPlaces.length; i < places.length; i++) pinOrder.push(i)
+  }
   // Don't let a long parking label displace the name of its building.
   if (city && !photo) {
     const parking = (i: number) => Number(places[i].name.includes('停车'))
@@ -132,14 +180,14 @@ export function start(
   })
   const gym = photo?.windows.gym
   const court = gym ? places.find((p) => p.name === '网球馆') : undefined
-  const stopPoint = places.find((p) => p.name === '校车站')?.stand
-  const world = new Model(daylight, photo?.windows, soft)
+  const stopPoint = machangdaoOpen ? places.find((p) => p.name === '校车站')?.stand : undefined
+  const world = prepared?.world ?? new Model(daylight, photo?.windows, soft, photo?.budget)
   const scene = world.scene
   const camera = new T.PerspectiveCamera(48, 1, 0.18, 3800)
   const sun = new T.DirectionalLight(daylight ? '#fff3df' : '#ffdda2', daylight ? 2.76 : 3.24)
   sun.position.copy(photo?.sunOffset ?? keyLight)
   sun.castShadow = true
-  sun.shadow.mapSize.setScalar(Math.min(renderer.capabilities.maxTextureSize, 3072))
+  sun.shadow.mapSize.setScalar(Math.min(renderer.capabilities.maxTextureSize, photo?.budget?.shadow ?? 3072))
   const shadow = sun.shadow.camera
   shadow.left = -145
   shadow.right = 145
@@ -200,16 +248,13 @@ export function start(
   )
   sky.renderOrder = 1
   scene.add(sky)
-  function buildBinhai() {
-    buildAxis(world)
-    buildings(world)
-    const nav = ground(world)
-    return { nav, trees: garden(world, nav) }
+  if (!prepared) {
+    const work = assemble(world, city)
+    let step = work.next()
+    while (!step.done) step = work.next()
+    prepared = step.value
   }
-  const town = city?.build(world)
-  const { nav, trees } = town ?? buildBinhai()
-  const paths = new Paths(world, nav)
-  world.finish()
+  const { nav, trees, paths, town } = prepared
   const sight = atmosphere(scene)
   const meadow = soft ? soften(scene, sun, fill, daylight) : undefined
   const plants = soft ? vegetation?.(world, nav, renderer, city?.height) : undefined
@@ -220,8 +265,10 @@ export function start(
   const jets = students ? squareJets(scene) : undefined
   const chase = students ? new Chase() : undefined
   photo?.apply(scene, sky, sun, fill, world.blocks)
-  const water = city ? undefined : addWater(scene, !!photo)
+  const water = city ? undefined : addWater(scene, !!photo, sky, !!photo?.budget)
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+  const centre = new T.Vector2()
+  let waterShot: object | undefined
   let lastWater = 0
   const sprays = scene.children.filter((obj): obj is T.InstancedMesh => obj.userData.sprays)
   // Follow the actual lobby walls and columns through the doorway. Its
@@ -232,7 +279,7 @@ export function start(
       ? streetCameraBlocks(world.obstacles)
       : world.blocks
   const car = new Driving(paths, cameraBlocks, city?.driving, !!photo)
-  const cart = students ? undefined : makeCart(scene, city?.height, !!photo, world.reflection)
+  const cart = students ? undefined : makeCart(scene, city?.height, !!photo, world.reflection, photo?.vehicle)
   const finish = soft ? miniature(renderer, scene) : undefined
   let orbit = 0,
     arm = 14.6,
@@ -824,8 +871,23 @@ export function start(
     paving?.update(x, z, camera.position.y)
     plants?.update(camera, state.driving)
     water?.update(camera, updateShadow)
-    if (photo) photo.render(renderer, scene, camera, state.walking, state.walking ? water?.reflection() : undefined)
-    else if (finish) {
+    if (photo) {
+      // Sample the same lens (including view kick) as the impact pass.
+      // Only a new discharge can disturb the water, never an empty click
+      // or an animation preview.
+      const shot = state.cs2 && !walker?.preview ? walker?.match.shot : undefined
+      camera.userData.waterDistance = undefined
+      if (shot && shot !== waterShot && !shot.dry && !state.paused && water?.nearby) {
+        const range = water.effects?.impact(camera, centre, reduced.matches ? 0.44 : 1.16)
+        if (range) camera.userData.waterDistance = range * (1 - 0.025 / camera.position.y)
+      }
+      waterShot = shot
+      // Only the survey camera crosses the upper crown on a long orbit.
+      camera.userData.orbitDistance = lookingAround && !city ? dist : 0
+      const rippling = !!water?.effects?.active && water.nearby && !state.paused && !document.hidden && !reduced.matches
+      const preparing = photo.render(renderer, scene, camera, state.walking, water?.reflection(), true, rippling)
+      if (preparing) return preparing
+    } else if (finish) {
       const shadowDistance = state.avatar
         ? chase!.depth
         : state.driving
@@ -1111,6 +1173,7 @@ export function start(
           const tile = !city && Math.abs(eye[0]) <= 33 && eye[1] >= 10 && eye[1] <= 91
           photo?.audio?.update(walker, tile)
           showPace()
+          if (state.cs2 && walker.match.shot !== waterShot && water?.nearby) dirty = true
           if (changed === 'hands') hands = true
           else dirty = true
         }
@@ -1135,17 +1198,19 @@ export function start(
       settleLight = dirty && !refocusLight
     }
     if (!document.hidden && town?.refresh?.()) dirty = true
+    if (!state.paused && !document.hidden && water?.effects?.advance(dt)) dirty = true
     if (!state.paused && !reduced.matches && !document.hidden) {
       const visible = water?.animate(dt) ?? town?.animate?.(dt, camera)
       if (world.grove) world.grove.breeze.x += dt
       const fountain = jets?.(dt, camera)
       const playing = students?.animate(dt, camera)
       const ambience = photo?.animate()
-      if ((playing || visible || fountain || ambience || plants) && t - lastWater >= 1000 / 24) dirty = true
+      const interval = visible && photo ? 1000 / 30 - 0.7 : 1000 / 24
+      if ((playing || visible || fountain || ambience || plants) && t - lastWater >= interval) dirty = true
     }
     if (!state.paused && students?.reaction(camera, reduced.matches)) dirty = true
     const adapting = photo && !state.paused && !document.hidden && photo.adapt(dt)
-    if (dirty || water?.pending) {
+    if (dirty || water?.pending || photo?.pending()) {
       lastWater = t
       draw()
       previewChanged = false
@@ -1166,15 +1231,21 @@ export function start(
     const w = canvas.clientWidth,
       h = canvas.clientHeight
     if (!w || !h) return
-    const ratio = Math.min(window.devicePixelRatio, 1.75, 2100 / w)
+    const ratio = drawingRatio(w, h, photo?.budget)
     // The observer also fires after the initial explicit resize.
     if (w === lastWidth && h === lastHeight && ratio === renderer.getPixelRatio()) return
     lastWidth = w
     lastHeight = h
     camera.aspect = w / h
-    renderer.setPixelRatio(ratio)
-    renderer.setSize(w, h, false)
+    renderer.setDrawingBufferSize(w, h, ratio)
     dirty = true
+  }
+  // Several eye-level photographs look up into the trees. Keep dragging
+  // from that elevation instead of snapping to the aerial orbit on first
+  // contact. A longer arm must still stay clear of the ground.
+  function orbitFloor() {
+    if (!photo || city || state.overview) return .075
+    return Math.min(.075, Math.asin(clamp((1.05 - aim) / Math.max(.1, dist), -.6, 1)))
   }
   function zoom(scale: number) {
     if (state.driving) {
@@ -1193,6 +1264,7 @@ export function start(
     }
     dist = clamp(dist * scale, Math.min(view.distance * 0.45, 22), 1650)
     state.overview = dist > (city ? 390 : 550)
+    if (photo && !city) pitch = Math.max(pitch, orbitFloor())
     dirty = true
   }
   let tap: XZ | undefined
@@ -1202,7 +1274,10 @@ export function start(
     (!photo || (state.tactical && document.pointerLockElement === canvas))
   function down(e: PointerEvent) {
     if (state.paused) return
-    const selecting = students && !touches.size && e.button === 0 && e.pointerType !== 'mouse'
+    const selecting = !touches.size && e.button === 0 && (
+      (students && e.pointerType !== 'mouse') ||
+      (water?.effects && water.nearby && !state.tactical && !state.driving)
+    )
     tap = selecting ? [e.clientX, e.clientY] : undefined
     if (e.pointerType === 'mouse' && directLook()) {
       if (state.avatar && e.button === 0) mouseDownAt = performance.now()
@@ -1236,7 +1311,7 @@ export function start(
       else state.auto = false
     } else {
       yaw += dx * 0.005
-      pitch = clamp(pitch + dy * 0.004, 0.075, 1.55)
+      pitch = clamp(pitch + dy * 0.004, orbitFloor(), 1.55)
     }
     dirty = true
   }
@@ -1300,13 +1375,15 @@ export function start(
     (e) => {
       const start = tap
       tap = undefined
-      if (!start || !students || state.paused || Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 6) return
+      if (!start || state.paused || Math.hypot(e.clientX - start[0], e.clientY - start[1]) > 6) return
       const rect = canvas.getBoundingClientRect()
       const point = new T.Vector2(
         (2 * (e.clientX - rect.left)) / rect.width - 1,
         1 - (2 * (e.clientY - rect.top)) / rect.height,
       )
-      if (students.greet(point, camera)) dirty = true
+      if (students?.greet(point, camera)) dirty = true
+      else if (!state.tactical && !state.driving &&
+        water?.effects?.impact(camera, point, reduced.matches ? 0.44 : 0.88)) dirty = true
     },
     opts,
   )
@@ -1357,6 +1434,7 @@ export function start(
     }
   }, opts)
   canvas.addEventListener('pointercancel', e => {
+    tap = undefined
     if (e.pointerType === 'mouse' && (firing === 'mouse' || firing === 'secondary')) {
       firing = undefined
       walker?.match.cancelTrigger()
@@ -1544,18 +1622,25 @@ export function start(
     }
   } else {
     if (mode === 'overview') overview()
-    else if (place && mode === 'drive') drive(place)
+    else if (mode === 'drive') drive(place ?? places[0])
     else if ((mode === 'cod' || mode === 'cs2') && walker) {
       stand(place ? gym?.arrival(place, preset ?? null) ?? place : places[0])
       tactical(mode)
-    } else if (place && (mode === 'walk' || (place.indoor && mode === null)))
-      stand(gym?.arrival(place, preset ?? null) ?? place)
-    else if (place) see(photo?.viewpoint(place, preset ?? null) ?? place)
+    } else if (mode === 'walk' || (place?.indoor && mode === null)) {
+      const entryView = place ?? places[0]
+      stand(gym?.arrival(entryView, preset ?? null) ?? entryView)
+    } else if (place) see(photo?.viewpoint(place, preset ?? null) ?? place)
     else see(places[0])
   }
-  draw()
-  raf = requestAnimationFrame(tick)
+  const preparing = draw()
+  const ready = preparing?.then(() => {
+    if (ac.signal.aborted) return
+    draw()
+    raf = requestAnimationFrame(tick)
+  })
+  if (!preparing) raf = requestAnimationFrame(tick)
   return {
+    ready,
     see,
     tactical,
     footAction,
@@ -1624,6 +1709,9 @@ export function start(
       world.dispose()
       sun.shadow.dispose()
       renderer.dispose()
+      // This canvas is leaving the page. Release the mobile context before
+      // another campus allocates its own drawing buffer.
+      if (photo?.budget && !renderer.getContext().isContextLost()) renderer.forceContextLoss()
     },
   }
 }

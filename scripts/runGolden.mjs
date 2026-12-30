@@ -31,9 +31,35 @@ const firstPerson = process.argv.includes('--first-person')
       'real-local-props',
     ]
   : []
-const fixtures = process.argv.includes('--campus')
-  ? ['pixel-ui', 'binhai-menu', 'binhai-map', 'machang-map', 'campus-fittings', 'campus-lobby', 'real-water']
-  : firstPerson.length ? firstPerson : ['real-water']
+const defaults = process.argv.includes('--campus')
+  ? ['campus-entry', 'pixel-ui', 'binhai-menu', 'binhai-map', 'campus-ui', 'campus-fittings', 'campus-lobby', 'real-water']
+  : firstPerson.length ? firstPerson : ['real-water', 'real-water-optics', 'real-water-input']
+const mobile = process.argv.includes('--mobile')
+const fixtures = mobile ? ['real-mobile', 'real-mobile-recovery', 'real-mobile-low'] : process.argv.includes('--landscape')
+  ? [
+      'real-landscape',
+      'real-lawn',
+      'real-hedges',
+      'real-foliage',
+      'real-canopy',
+      'real-sycamore',
+      'real-grove-light',
+      'real-reconstruction',
+      'real-motion-layers',
+      'real-interiors',
+      'real-visibility',
+      'real-grove',
+      'real-paving',
+      'real-ground-finish',
+      'real-square',
+      'real-entrance',
+      'real-matte',
+      'real-finish',
+      'real-light-atlas',
+      'real-daylight',
+      'real-3d',
+    ]
+  : defaults
 const vite = await createServer({
   server: { host: '127.0.0.1', port: 0, strictPort: false, open: false, hmr: false, watch: null },
 })
@@ -47,7 +73,16 @@ try {
   for (const name of fixtures) {
     const fixture = new URL(`./${name}.playwright.js`, import.meta.url)
     const check = runInThisContext(await readFile(fixture, 'utf8'), { filename: fixture.pathname })
-    const page = await browser.newPage({ locale: 'zh-CN', serviceWorkers: 'block' })
+    const page = await browser.newPage({
+      locale: 'zh-CN',
+      serviceWorkers: 'block',
+      ...(mobile && {
+        isMobile: true,
+        hasTouch: true,
+        viewport: { width: 874, height: 402 },
+        deviceScaleFactor: 3,
+      }),
+    })
     try {
       // Start each fixture on the right origin without booting an extra campus.
       await page.route('**/__graphics_check', route =>

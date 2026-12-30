@@ -9,6 +9,7 @@ function hoop(m: Model, x: number, z: number, dx: number, dz: number) {
   }
   const green = '#207567'
   m.obstacles.push({ x, z, w: dx ? 1.57 : 1, d: dx ? 1 : 1.57, h: 3.4 })
+  if (m.finishMaps?.basketball) return m.finishMaps.basketball.hoop(x, z, yaw)
   beam(0, 0.23, -0.14, 1, 0.46, 1.49, green)
   beam(0, 1.73, -0.23, 0.28, 2.99, 0.32, green)
   beam(0, 3.29, 0.65, 0.19, 0.18, 1.96, green)
@@ -103,7 +104,8 @@ export function basketball(m: Model, c: CanvasRenderingContext2D) {
     c.stroke()
     for (let i = 0; i < lot.slots; i++) {
       const x = bayX(i + 0.5)
-      for (const side of [-1, 1]) m.box(x + side * 0.55, 0.06, a + d * 0.128, 0.68, 0.12, 0.15, '#403d37')
+      if (m.finishMaps?.basketball) m.finishMaps.basketball.stop(x, a + d * 0.128)
+      else for (const side of [-1, 1]) m.box(x + side * 0.55, 0.06, a + d * 0.128, 0.68, 0.12, 0.15, '#403d37')
     }
   }
   for (const [j, i, paint] of parked) saloon(m, bayX(i + 0.5), bayZ(j), paint, !!(j % 2))

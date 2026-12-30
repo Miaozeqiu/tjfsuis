@@ -1,6 +1,8 @@
+import type { MobileBudget } from './mobile'
 import * as T from 'three'
 import type { TreeSite } from '../binhai3d/scenery'
 import { libraryTrees } from '../binhai3d/details'
+import { markLeafDepth } from './treeShade'
 
 type Maps = Record<string, T.Texture>
 const V = T.Vector3
@@ -32,12 +34,16 @@ function frond() {
   return g
 }
 
-function foliage(maps: Maps, wind: T.IUniform<number>) {
+function foliage(maps: Maps, wind: T.IUniform<number>, sun: T.IUniform<T.Vector2>) {
   const mask = { map: maps.leaves, alphaMap: maps.alpha, alphaTest: 0.385, side: T.DoubleSide }
   const leaf = new T.MeshStandardMaterial({
     ...mask,
     alphaToCoverage: true,
-    roughness: 0.79,
+    normalMap: maps.leavesNormal ?? null,
+    normalScale: new T.Vector2(0.83, 0.83),
+    roughnessMap: maps.leavesArm ?? null,
+    aoMap: maps.leavesArm ?? null,
+    roughness: maps.leavesArm ? 1 : 0.79,
     envMapIntensity: 0.24,
   })
   const depth = new T.MeshDepthMaterial({ ...mask, depthPacking: T.RGBADepthPacking })
@@ -54,9 +60,13 @@ function foliage(maps: Maps, wind: T.IUniform<number>) {
       shader.vertexShader =
         'varying float clusterRank;uniform float leafTime;\n' +
         shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n' + bend)
-      if (mat === depth) return
+      if (mat === depth) {
+        shader.fragmentShader = markLeafDepth(shader.fragmentShader)
+        return
+      }
+      shader.uniforms.canopySun = sun
       shader.fragmentShader =
-        'varying float clusterRank;\n' +
+        'uniform vec2 canopySun; varying float clusterRank;\n' +
         shader.fragmentShader
           .replace(
             '#include <alphamap_fragment>',
@@ -76,6 +86,13 @@ function foliage(maps: Maps, wind: T.IUniform<number>) {
    `,
           )
           .replace(
+            '#include <roughnessmap_fragment>',
+            `
+            #include <roughnessmap_fragment>
+            roughnessFactor=mix(roughnessFactor,.86,smoothstep(5.,48.,footprint));
+          `,
+          )
+          .replace(
             '#include <lights_fragment_begin>',
             `
     #include <lights_fragment_begin>
@@ -84,6 +101,10 @@ function foliage(maps: Maps, wind: T.IUniform<number>) {
       float through=max(0.,-dot(normal,directLight.direction));
       float forward=pow(max(0.,dot(-geometryViewDir,directLight.direction)),4.);
       reflectedLight.directDiffuse+=directLight.color*diffuseColor.rgb*vec3(1.07,1.,.59)*(.048+through*(.24+.32*forward));
+      #ifdef LEAF_TRANSMISSION
+        reflectedLight.directDiffuse+=directionalLights[0].color*diffuseColor.rgb*vec3(1.01,1.,.63)
+          *leafFlux*(.046+.053*through+.078*forward);
+      #endif
     #endif
    `,
           )
@@ -92,13 +113,22 @@ function foliage(maps: Maps, wind: T.IUniform<number>) {
   return { leaf, depth }
 }
 
-export function libraryGrove(scene: T.Scene, maps: Maps, model: T.Group) {
+export function libraryGrove(
+  scene: T.Scene,
+  maps: Maps,
+  model: T.Group,
+  sun = { value: new T.Vector2(1, 910) },
+  budget?: MobileBudget,
+) {
   const wind = { value: 0 }
   const bark = new T.MeshStandardMaterial({
     map: maps.jacaranda,
     normalMap: maps.jacarandaNormal,
     normalScale: new T.Vector2(0.86, 0.86),
-    roughness: 0.92,
+    roughnessMap: maps.jacarandaArm ?? null,
+    aoMap: maps.jacarandaArm ?? null,
+    aoMapIntensity: 0.69,
+    roughness: maps.jacarandaArm ? 1 : 0.92,
     envMapIntensity: 0.35,
   })
   // The street clearance stretches the lower trunk. Recover bark scale
@@ -106,6 +136,7 @@ export function libraryGrove(scene: T.Scene, maps: Maps, model: T.Group) {
   bark.onBeforeCompile = (shader) => {
     shader.uniforms.grain = { value: maps.bark }
     shader.uniforms.grainNormal = { value: maps.barkNormal }
+    shader.uniforms.grainArm = { value: maps.barkArm ?? maps.jacarandaArm }
     shader.vertexShader =
       'varying vec3 localStem; varying vec3 localAxis;\n' +
       shader.vertexShader.replace(
@@ -113,7 +144,7 @@ export function libraryGrove(scene: T.Scene, maps: Maps, model: T.Group) {
         '#include <begin_vertex>\n localStem=position;localAxis=normal;',
       )
     shader.fragmentShader =
-      'varying vec3 localStem; varying vec3 localAxis; uniform mat3 normalMatrix;uniform sampler2D grain;uniform sampler2D grainNormal;\n' +
+      'varying vec3 localStem; varying vec3 localAxis; uniform mat3 normalMatrix;uniform sampler2D grain,grainNormal,grainArm;\n' +
       shader.fragmentShader
         .replace(
           '#include <map_fragment>',
@@ -129,37 +160,72 @@ export function libraryGrove(scene: T.Scene, maps: Maps, model: T.Group) {
   `,
         )
         .replace(
+          '#include <roughnessmap_fragment>',
+          `
+          #include <roughnessmap_fragment>
+          #ifdef USE_ROUGHNESSMAP
+            vec2 grainRG=mix(texture2D(grainArm,stemUV.xy).rg,texture2D(grainArm,stemUV.zy).rg,w);
+            roughnessFactor=mix(roughnessFactor,grainRG.g,lowStem);
+          #endif
+        `,
+        )
+        .replace(
+          '#include <aomap_fragment>',
+          T.ShaderChunk.aomap_fragment.replace(
+            'texture2D( aoMap, vAoMapUv ).r',
+            'mix(texture2D(aoMap,vAoMapUv).r,grainRG.r,lowStem)',
+          ),
+        )
+        .replace(
           '#include <normal_fragment_maps>',
           `
     #include <normal_fragment_maps>
-    vec2 relief=mix(texture2D(grainNormal,stemUV.xy).xy,texture2D(grainNormal,stemUV.zy).xy,w)*2.-1.;
-    vec3 bump=vec3(relief.x*(1.-w),relief.y,relief.x*w);
-    normal=normalize(normal+.76*lowStem*normalMatrix*bump);
+    vec2 xy=texture2D(grainNormal,stemUV.xy).xy*2.-1.;
+    vec2 zy=texture2D(grainNormal,stemUV.zy).xy*2.-1.;
+    vec3 bump=mix(vec3(xy,0.),vec3(0.,zy.yx),w);
+    vec3 N=normalize(localAxis);
+    bump-=N*dot(N,bump);
+    vec3 stemNormal=normalize(normalMatrix*(N+.93*bump));
+    normal=normalize(mix(normal,stemNormal,.86*lowStem));
   `,
         )
   }
   const branch = new T.MeshStandardMaterial({
-    map: maps.bark,
-    color: 0xbaa992,
-    roughness: 0.91,
+    map: maps.limbs ?? maps.bark,
+    // Match the branch scan to the cooler trunk, including their different
+    // mean ambient occlusion. Keep the measured variation within each map.
+    color: maps.limbs ? new T.Color(0.85, 1.03, 1.16) : 0xbaa992,
+    normalMap: maps.limbsNormal ?? maps.barkNormal,
+    normalScale: new T.Vector2(0.84, 0.84),
+    roughnessMap: maps.limbsArm ?? null,
+    aoMap: maps.limbsArm ?? null,
+    roughness: maps.limbsArm ? 1 : 0.91,
     envMapIntensity: 0.32,
   })
-  const { leaf, depth } = foliage(maps, wind)
+  const { leaf, depth } = foliage(maps, wind, sun)
+  for (const mat of [bark, branch, leaf]) mat.userData.grove = true
   const blade = frond()
   const geometry = (name: string) => (model.getObjectByName(name) as T.Mesh).geometry
   const { position, normal, _axis, _exposure } = geometry('sockets').attributes
   const sites: TreeSite[] = []
-  // Only four landmark trees. Keep the exact same sockets, stems and shadow
-  // geometry all the way to the skyline, including in reflected camera views.
+  // Use a stable subset of the sockets on phones, including in mirrors and
+  // the shadow pass. Broaden each frond to keep the canopy closed.
+  const stride = budget?.lite ? 3 : budget ? 2 : 1
   for (const [i, [x, z, scale, angle]] of libraryTrees.entries()) {
     const inward = new V(-Math.sign(x) * Math.max(0, Math.abs(x) - 40.85), 0, -78.55 - z)
     const cap = (inward.length() - 0.55) / scale
     inward.normalize().applyAxisAngle(new V(0, 1, 0), -angle)
-    function prune(p: T.Vector3) {
+    // Along the wall normal, the clearance warp scales a tangent by
+    // sech² and a surface normal by its reciprocal. Keep both in the
+    // same frame as the branch after the crown is fitted to the wall.
+    function prune(p: T.Vector3, n: T.Vector3, tangent?: T.Vector3) {
       const d = p.dot(inward)
-      if (d > cap * 0.46)
-        p.addScaledVector(inward, cap * 0.46 + cap * 0.54 * Math.tanh((d / cap - 0.46) / 0.54) - d)
-      return p
+      if (d <= cap * 0.46) return
+      const w = Math.tanh((d / cap - 0.46) / 0.54)
+      p.addScaledVector(inward, cap * 0.46 + cap * 0.54 * w - d)
+      const scale = Math.max(0.001, 1 - w * w)
+      n.addScaledVector(inward, n.dot(inward) * (1 / scale - 1)).normalize()
+      if (tangent) tangent.addScaledVector(inward, tangent.dot(inward) * (scale - 1))
     }
     const p = new V(),
       axis = new V(),
@@ -167,10 +233,12 @@ export function libraryGrove(scene: T.Scene, maps: Maps, model: T.Group) {
       up = new V()
     function wood(name: string, mat: T.Material) {
       const g = geometry(name).clone(),
-        v = g.getAttribute('position')
+        v = g.getAttribute('position'),
+        n = g.getAttribute('normal')
       for (let j = 0; j < v.count; j++) {
-        prune(p.fromBufferAttribute(v, j))
+        prune(p.fromBufferAttribute(v, j), up.fromBufferAttribute(n, j))
         v.setXYZ(j, p.x, p.y, p.z)
+        n.setXYZ(j, up.x, up.y, up.z)
       }
       const m = new T.Mesh(g, mat)
       m.castShadow = m.receiveShadow = true
@@ -178,28 +246,28 @@ export function libraryGrove(scene: T.Scene, maps: Maps, model: T.Group) {
     }
     const tree = wood('trunk', bark)
     const arms = wood('limbs', branch)
-    const crown = new T.InstancedMesh(blade, leaf, position.count)
+    const crown = new T.InstancedMesh(blade, leaf, Math.ceil(position.count / stride))
     const matrix = new T.Matrix4(),
       tint = new T.Color(),
       size = new V()
-    for (let k = 0; k < position.count; k++) {
-      prune(p.fromBufferAttribute(position, k))
+    for (let k = 0; k < position.count; k += stride) {
       axis.fromBufferAttribute(_axis, k)
-      const l = axis.length() * 0.85
+      const l = axis.length() * 0.85 * Math.sqrt(stride)
+      prune(p.fromBufferAttribute(position, k), up.fromBufferAttribute(normal, k), axis)
       axis.normalize()
-      up.fromBufferAttribute(normal, k).applyAxisAngle(axis, 0.58 * Math.sin(3.724 * k))
+      up.applyAxisAngle(axis, 0.58 * Math.sin(3.724 * k))
       across.crossVectors(axis, up).normalize()
       up.crossVectors(across, axis)
       matrix
         .makeBasis(across, axis, up)
         .scale(size.set(l * 0.89, l, l))
         .setPosition(p)
-      crown.setMatrixAt(k, matrix)
+      crown.setMatrixAt(k / stride, matrix)
       const warm = 0.5 + 0.5 * Math.sin(k * 62.74 + angle)
       tint
         .setRGB(1.01 + 0.41 * warm, 1.15 + 0.16 * warm, 1.17 - 0.27 * warm)
         .multiplyScalar(0.22 + 0.89 * _exposure.getX(k))
-      crown.setColorAt(k, tint)
+      crown.setColorAt(k / stride, tint)
     }
     crown.castShadow = crown.receiveShadow = true
     crown.customDepthMaterial = depth

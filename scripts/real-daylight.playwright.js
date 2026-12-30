@@ -6,8 +6,9 @@
     const { buildings } = await import('/src/binhai3d/campus.ts')
     const { ground } = await import('/src/binhai3d/ground.ts')
     const { garden } = await import('/src/binhai3d/park.ts')
-    const { Paths, places } = await import('/src/binhai3d/routes.ts')
+    const { Paths } = await import('/src/binhai3d/routes.ts')
     const photo = await (await import('/src/real3d/index.ts')).loadScene(false)
+    const { places } = photo
     const model = new Model(true, photo.windows)
     try {
       buildAxis(model)
@@ -22,7 +23,7 @@
       const gates = ['学府路南门', '东门', '新北门', '老北门'].map((name) =>
         places.find((p) => p.name === name),
       )
-      if (places.length < 62 || new Set(places.map((p) => p.name)).size !== places.length)
+      if (places.length < 63 || new Set(places.map((p) => p.name)).size !== places.length)
         throw Error('Missing or duplicate destinations')
       const { contains } = await import('/src/binhai3d/footprint.ts')
       let routes = 0

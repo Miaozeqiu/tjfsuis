@@ -6,7 +6,7 @@ type Foot = { x: number; z: number; w: number; d: number; h: number }
 // The static sun and housing are outside the moving campus shadow map.
 // Cache their projected silhouettes and contact shading on the street plane.
 // Use the exact roof outlines and tree transforms, not a generic blob texture.
-export function residentialGround(scene: T.Scene, blocks: Foot[], sun: T.Vector3, road: T.Texture) {
+export function residentialGround(scene: T.Scene, blocks: Foot[], sun: T.Vector3, road: T.Texture, limit?: number) {
   const west = -995,
     east = 246,
     north = 286,
@@ -16,7 +16,7 @@ export function residentialGround(scene: T.Scene, blocks: Foot[], sun: T.Vector3
   const castX = -sun.x / sun.y,
     castZ = -sun.z / sun.y
   const map = pattern(3072, 1372, (c) => {
-    c.scale(c.canvas.width / width, c.canvas.height / depth)
+    c.scale(3072 / width, 1372 / depth)
     c.translate(-west, -north)
     const rect = (x: number, z: number, w: number, d: number, ink: string) => {
       c.fillStyle = ink
@@ -115,7 +115,7 @@ export function residentialGround(scene: T.Scene, blocks: Foot[], sun: T.Vector3
       }
     c.fillStyle = 'rgba(20,28,47,.44)'
     c.fill()
-  })
+  }, limit)
   map.wrapS = map.wrapT = T.ClampToEdgeWrapping
   const mat = new T.MeshLambertMaterial({ map })
   mat.customProgramCacheKey = () => 'xuefu-shadow'

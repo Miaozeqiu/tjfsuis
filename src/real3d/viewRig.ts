@@ -40,7 +40,6 @@ export function viewRig(
   background: T.WebGLRenderTarget,
 ) {
   const { sun, sky } = light
-  const depth = background.depthTexture!
   const match = kit.mode === 'cs2'
   const data = kit.stock
   const project = kit.project
@@ -56,7 +55,7 @@ export function viewRig(
   const size = new T.Vector2()
   const key = new T.DirectionalLight(sun.color, sun.intensity)
   key.castShadow = true
-  key.shadow.mapSize.setScalar(768)
+  key.shadow.mapSize.setScalar(kit.budget ? 384 : 768)
   key.shadow.normalBias = 0.037
   key.shadow.bias = -0.00016
   key.shadow.radius = 1.36
@@ -108,9 +107,17 @@ export function viewRig(
       settling = false
       last = 0
     },
-    draw(renderer: T.WebGLRenderer, world: T.PerspectiveCamera, w: FirstPerson, now: number, reduced: boolean) {
+    draw(
+      renderer: T.WebGLRenderer, world: T.PerspectiveCamera, w: FirstPerson, now: number, reduced: boolean,
+      depth: T.Texture = background.depthTexture!, sampleShift?: T.Vector2,
+    ) {
       renderer.getDrawingBufferSize(size)
-      target.setSize(size.x, size.y)
+      if (size.x !== target.width || size.y !== target.height) {
+        // Keep the entire foreground at display resolution. On large buffers
+        // halve only its edge samples, leaving alpha-tested greenery alone.
+        target.setSize(size.x, size.y)
+        target.samples = size.x * size.y >= 1_600_000 ? Math.min(2, background.samples) : background.samples
+      }
       // Reframe only the viewmodel when the fitting panel takes up space.
       // The campus keeps the same lens and stays still behind it.
       let aspect = world.aspect
@@ -131,7 +138,15 @@ export function viewRig(
         mount.position.set(bob?.x ?? 0, bob?.y ?? 0, bob?.z ?? 0)
         mount.rotation.set(bob?.pitch ?? 0, 0, bob?.roll ?? 0)
       }
-      project?.effects?.step(w.match, world, now, fromFile && !w.preview && !reduced, renderer, depth)
+      project?.effects?.step(
+        w.match,
+        world,
+        now,
+        fromFile && !w.preview && !reduced,
+        renderer,
+        depth,
+        sampleShift,
+      )
       updateLight(world)
       inverse.copy(world.quaternion).invert()
       lightDirection.subVectors(sun.position, sun.target.position).normalize().applyQuaternion(inverse)

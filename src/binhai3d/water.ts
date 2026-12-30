@@ -1,11 +1,23 @@
 import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import { shoreTexture } from './shore'
+import { lakeFrame } from './lakeFrame'
+import { lakeLitter, windWaves } from './windWaves'
+import { lakeOptics } from './lakeOptics'
+import { waterEffects } from './waterEffects'
 import { lake, island, outer, seaHill } from '../campus/binhaiPlan'
 
 // All three surfaces share one horizontal plane, so they can use the same
 // reflected camera and one shoreline texture. Coordinates are campus metres.
 const level = 0.048
+
+// The opaque draw list is assembled before Reflector enters its nested
+// render. Only the lake pass needs the geometry across the far bank.
+export interface LakeView extends T.Frustum {
+  switchView?: (reflected: boolean) => void
+}
+
 const basins = [
   [-196, -194, -77, 9],
   [-1150, -546, -197, 159],
@@ -13,53 +25,121 @@ const basins = [
 ]
 const boxes = basins.map(([x, z, u, v]) => new T.Box3(new T.Vector3(x, level, z), new T.Vector3(u, level, v)))
 
-// A distant strip of water only samples a small part of the reflected
-// image. Bound that area in the player's clip space, then reflect the
-// frustum in the water plane. Reflector also flips the horizontal axis,
-// which cancels between the texture coordinates and the mirrored view.
+// Bound the entire displaced surface, including dry parts of the mesh.
+// A single box spanning the reservoir straddles most cameras and cannot
+// prove the water hidden even when looking directly into a solid wall.
+export function lakeBounds() {
+  const cells: T.Box3[] = []
+  for (const [left, near, right, far] of basins) {
+    const step = right - left > 200 ? 48 : 16
+    for (let x = left; x < right; x += step)
+      for (let z = near; z < far; z += step)
+        cells.push(new T.Box3(
+          new T.Vector3(x, level - 0.03, z),
+          new T.Vector3(Math.min(x + step, right), level + 0.03, Math.min(z + step, far)),
+        ))
+  }
+  return cells
+}
+
+// Use the same shoreline as the water shader. A single box would put the
+// virtual eye underwater even when the walker is on the island. Join adjacent
+// cells into runs so looking down the lake still requires only a few clips.
 function waterView() {
   const tiles: T.Box3[] = []
-  for (const [left, near, right, far] of basins) {
-    const stride = right - left > 200 ? 36 : 12
-    for (let x = left; x < right; x += stride)
-      for (let z = near; z < far; z += stride)
-        tiles.push(new T.Box3(
-          new T.Vector3(x, level, z),
-          new T.Vector3(Math.min(x + stride, right), level, Math.min(z + stride, far)),
-        ).expandByScalar(.2))
+  for (const [index, [left, near, right, far]] of basins.entries()) {
+    const stride = [2, 32, 2][index]
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.ceil((right - left) / stride)
+    canvas.height = Math.ceil((far - near) / stride)
+    const c = canvas.getContext('2d')!
+    c.scale(1 / stride, 1 / stride)
+    c.translate(-left, -near)
+    const shore = new Path2D(index === 0 ? lake : index === 1 ? outer : undefined)
+    if (index < 2) shore.addPath(new Path2D(index === 0 ? island : seaHill))
+    else shore.arc(-41, -322, 8.49, 0, Math.PI * 2)
+    c.fill(shore, 'evenodd')
+    c.lineWidth = index === 1 ? 6 : 1.5
+    c.stroke(shore)
+    const mask = c.getImageData(0, 0, canvas.width, canvas.height).data
+    for (let j = 0; j < canvas.height; j++) {
+      const wet = (i: number) => i < canvas.width && mask[(j * canvas.width + i) * 4 + 3]
+      for (let i = 0; i < canvas.width; i++) {
+        if (!wet(i)) continue
+        const start = i
+        while (wet(i + 1)) i++
+        tiles.push(
+          new T.Box3(
+            new T.Vector3(left + start * stride, level - 0.025, near + j * stride),
+            new T.Vector3(
+              Math.min(left + (i + 1) * stride, right),
+              level + 0.025,
+              Math.min(near + (j + 1) * stride, far),
+            ),
+          ),
+        )
+      }
+    }
   }
+
   const flip = new T.Matrix4().makeScale(1, -1, 1).setPosition(0, level * 2, 0)
   const clip = new T.Matrix4()
-  const sample = new T.Frustum()
   const bounds = new T.Box3()
-  const tmp = new T.Box3()
-  const corner = new T.Vector3()
-  return (view: T.Frustum, vp: T.Matrix4) => {
+  // A convex quad clipped against six planes has at most ten corners.
+  let polygon = Array.from({ length: 10 }, () => new T.Vector3())
+  let output = polygon.map(() => new T.Vector3())
+  return (view: T.Frustum, vp: T.Matrix4, eye: T.Vector3, crop: T.Vector4, sample: T.Frustum) => {
     bounds.makeEmpty()
-    const plane = view.planes[5]
+    let nearest = Infinity
     for (const tile of tiles) {
       if (!view.intersectsBox(tile)) continue
       const { min, max } = tile
-      const n = plane.normal
-      // Underfoot, a tile can straddle the lens. Use the full scene in
-      // that case instead of dividing by a vanishing homogeneous W.
-      corner.set(n.x > 0 ? min.x : max.x, n.y > 0 ? min.y : max.y, n.z > 0 ? min.z : max.z)
-      if (plane.distanceToPoint(corner) <= 0) return null
-      bounds.union(tmp.copy(tile).applyMatrix4(vp))
+      polygon[0].set(min.x, level, min.z)
+      polygon[1].set(min.x, level, max.z)
+      polygon[2].set(max.x, level, max.z)
+      polygon[3].set(max.x, level, min.z)
+      // Clip before division by w. A bridge or a near bank can straddle
+      // the lens without the reflection occupying the entire viewport.
+      let count = 4
+      for (const plane of view.planes) {
+        let n = 0,
+          a = polygon[count - 1]
+        let da = plane.distanceToPoint(a) + 0.025
+        for (let i = 0; i < count; i++) {
+          const b = polygon[i]
+          const db = plane.distanceToPoint(b) + 0.025
+          if (da < 0 !== db < 0) output[n++].lerpVectors(a, b, da / (da - db))
+          if (db >= 0) output[n++].copy(b)
+          a = b
+          da = db
+        }
+        count = n
+        if (!count) break
+        const swap = polygon
+        polygon = output
+        output = swap
+      }
+      if (count) nearest = Math.min(nearest, tile.distanceToPoint(eye))
+      for (let i = 0; i < count; i++) bounds.expandByPoint(polygon[i].applyMatrix4(vp))
     }
-    if (bounds.isEmpty()) return null
-    // Allow for the maximum ripple warp, subpixel filtering and the
-    // bounded drift between consecutive captures (in NDC, not UVs).
-    const x0 = Math.max(-1, bounds.min.x - .09), x1 = Math.min(1, bounds.max.x + .09)
-    const y0 = Math.max(-1, bounds.min.y - .16), y1 = Math.min(1, bounds.max.y + .16)
-    if (x0 >= x1 || y0 >= y1) return null
+    if (bounds.isEmpty()) return Infinity
+    // Mirror UVs use the undisplaced water plane. Allow for maximum ripple
+    // displacement, filtering, and the subpixel reuse budget in NDC.
+    const x0 = Math.max(-1, bounds.min.x - 0.062),
+      x1 = Math.min(1, bounds.max.x + 0.062)
+    const y0 = Math.max(-1, bounds.min.y - 0.104),
+      y1 = Math.min(1, bounds.max.y + 0.104)
+    if (x0 >= x1 || y0 >= y1) return Infinity
+    // Reflector flips the horizontal basis. Clip geometry in world space
+    // and the framebuffer in mirror UVs; the lens and resolution stay put.
+    crop.set((1 - x1) / 2, (1 + y0) / 2, (1 - x0) / 2, (1 + y1) / 2)
     clip.makeScale(2 / (x1 - x0), 2 / (y1 - y0), 1)
     clip.setPosition(-(x1 + x0) / (x1 - x0), -(y1 + y0) / (y1 - y0), 0)
     sample.setFromProjectionMatrix(clip.multiply(vp).multiply(flip))
     // Reflector replaces the depth row with an oblique clipping plane.
-    // Only use the four side planes for rejection here.
-    for (let i = 4; i < 6; i++) sample.planes[i].setComponents(0, 1, 0, 1e6)
-    return sample
+    sample.planes[4].setComponents(0, 1, 0, 1e6)
+    sample.planes[5].setComponents(0, 1, 0, -level + 0.006)
+    return nearest
   }
 }
 
@@ -101,60 +181,6 @@ function lakeRange() {
   }
 }
 
-function shoreline() {
-  const canvas = document.createElement('canvas')
-  canvas.width = 1664
-  canvas.height = 2304
-  const c = canvas.getContext('2d', { alpha: false })!
-  c.scale(4, 4)
-  c.translate(440, 478)
-  const land = new Path2D()
-  land.rect(-440, -478, 416, 576)
-  function basin(path: Path2D, depth: number) {
-    land.addPath(path)
-    c.save()
-    c.clip(path, 'evenodd')
-    c.fillStyle = 'white'
-    c.fill(path, 'evenodd')
-    c.lineJoin = 'round'
-    // Distance to the closest bank, including the island. Reserve the
-    // first quarter of the red channel for antialiasing the land mask.
-    for (let i = 40; i >= 0; i--) {
-      const gray = 64 + Math.round((191 * i) / 40)
-      c.strokeStyle = 'rgb(' + gray + ',' + gray + ',' + gray + ')'
-      c.lineWidth = (2 * (i + 0.5) * depth) / 40
-      c.stroke(path)
-    }
-    c.restore()
-  }
-  const pond = new Path2D(lake)
-  pond.addPath(new Path2D(island))
-  basin(pond, 9)
-  const pool = new Path2D()
-  pool.arc(-41, -322, 8.49, 0, Math.PI * 2)
-  basin(pool, 3.2)
-  c.fillStyle = 'black'
-  c.fill(land, 'evenodd')
-  // Reuse the left-hand 966 pixels of the mask. Keep the original
-  // quarter-metre shore detail on the campus side. A separate UV
-  // rectangle gives the much larger outer lake one sample per metre.
-  c.setTransform(1, 0, 0, 1, 1160, 560)
-  c.beginPath()
-  c.rect(-1160, -560, 966, 760)
-  c.clip()
-  const distant = new Path2D(outer)
-  distant.addPath(new Path2D(seaHill))
-  basin(distant, 14)
-  c.fillStyle = 'black'
-  const dry = new Path2D()
-  dry.rect(-1160, -560, 966, 760)
-  dry.addPath(distant)
-  c.fill(dry, 'evenodd')
-  const texture = new T.CanvasTexture(canvas)
-  texture.flipY = false
-  return texture
-}
-
 const vertexShader = `
   uniform float seconds;
   uniform mat4 textureMatrix;
@@ -181,15 +207,11 @@ const vertexShader = `
     mirror = textureMatrix*vec4(position,1.);
   }
 `
-const fragmentShader = `
+const waterHeader = `
   uniform sampler2D shore;
   uniform sampler2D tDiffuse;
   uniform float seconds;
   uniform float clarity;
-  #ifdef PHOTO_WATER
-    uniform sampler2D lakeSky;
-    uniform bool hasLakeSky;
-  #endif
   varying vec4 mirror;
   varying vec2 shoreUV;
   varying vec3 surface;
@@ -201,6 +223,9 @@ const fragmentShader = `
   #include <shadowmap_pars_fragment>
   #include <shadowmask_pars_fragment>
 
+`
+
+const classicWater = `
   float hash(vec2 p){
     vec3 q=fract(p.xyx*vec3(.1031,.1030,.0973));
     q+=dot(q,q.yzx+33.33);
@@ -234,91 +259,25 @@ const fragmentShader = `
     wave *= detail;
     vec2 slope=wave+vec2(swell-.5,.5-swell)*.43;
     float shallows=1.-smoothstep(.04,.91,depth+.07*(swell-.5));
-    #ifdef PHOTO_WATER
-      vec3 base=mix(vec3(.028,.081,.069),vec3(.119,.182,.123),shallows);
-      if (p.x > -196. && p.x < -77.) {
-        // B06 looks down into pale sediment. In P31 and A25 the longer
-        // path through the water suppresses the warm light from the bed.
-        float silt=noise(.061*p+.22*swell);
-        vec3 bed=mix(vec3(.241,.232,.096),vec3(.355,.317,.156),silt);
-        float cosWater=sqrt(1.-.5625*grazing*(2.-grazing));
-        float path=(.18+.56*depth+.16*(1.-silt))/cosWater;
-        // Diffuse light from the suspended sediment dominates a steep
-        // view. Low angles also pick up the cool light of the sky.
-        vec3 extinction=mix(vec3(.40,.27,.38),vec3(1.32,.61,.74),smoothstep(.03,.69,grazing));
-        vec3 transmission=exp(-extinction*path);
-        base=mix(vec3(.035,.114,.143),bed,transmission);
-      }
-    #else
-      vec3 base=mix(vec3(.038,.232,.317),vec3(.162,.476,.438),shallows);
-      base*=.957+.085*noise(.19*p+.27*swell);
-    #endif
-    #ifdef PHOTO_WATER
-      base*=.965+.07*swell+.028*wave.y;
-    #else
-      base*=.92+.23*swell+.14*wave.y;
-    #endif
+    vec3 base=mix(vec3(.038,.232,.317),vec3(.162,.476,.438),shallows);
+    base*=.957+.085*noise(.19*p+.27*swell);
+    base*=.92+.23*swell+.14*wave.y;
     float shadow=getShadowMask();
     base*=mix(vec3(.61,.59,.8),vec3(1.),shadow);
 
-    #ifdef PHOTO_WATER
-      vec3 rippleNormal=normalize(vec3(.093*slope.x,1.,.132*slope.y));
-      vec3 toEye=normalize(eye);
-      vec3 reflected=vec3(.68,.71,.72);
-      if(clarity<1.){
-        // A15, A25: beyond the live mirror range use the same sky as the
-        // campus. Large calm patches alternate with wind-roughened water.
-        vec3 ray=reflect(-toEye,rippleNormal);
-        float gust=noise(wind*vec2(.016,.063)+swell*.14+t*.009);
-        if(hasLakeSky){
-          float elevation=max(.075,ray.y+.051*(gust-.5));
-          vec2 uv=vec2(.5+atan(ray.z,ray.x)*.159155,.5+asin(min(1.,elevation))*.31831);
-          vec3 cloud=textureLod(lakeSky,uv,0.).rgb;
-          vec3 diffuse=cloud/(.54+.72*dot(cloud,vec3(.2126,.7152,.0722)));
-          reflected=mix(vec3(.72,.697,.625),diffuse*vec3(.89,.94,1.),.38+.42*gust);
-        }
-        // Trace the reflected ray towards the *opposite* bank in the existing
-        // shoreline atlas. A close bank behind the viewer casts no reflection.
-        // The two rectangles have different resolutions (1 and .25 m/texel).
-        vec2 metres=p.x< -196.5?vec2(966.,760.):vec2(416.,576.);
-        vec2 size=p.x< -196.5?vec2(1664.,2304.):metres;
-        vec2 stepUV=ray.xz/size*(1.9+.72*gust)/max(.145,ray.y);
-        float border=0.;
-        for(int i=1;i<=4;i++){
-          vec2 at=shoreUV+stepUV*float(i);
-          vec2 margin=min(at,metres/size-at);
-          float land=1.-smoothstep(.06,.47,textureLod(shore,at,0.).r);
-          border+=land*step(0.,min(margin.x,margin.y))*(.42-.063*float(i));
-        }
-        reflected=mix(reflected,vec3(.039,.066,.049),border*(.84+.16*swell));
-        reflected*=.87+.21*gust;
-      }
-    #else
-      vec3 reflected=vec3(.49,.78,1.);
-    #endif
+    vec3 reflected=vec3(.49,.78,1.);
     if(clarity>0.){
       vec2 uv=mirror.xy/mirror.w;
       vec2 warp=slope*vec2(.011,.027)*(.54+grazing);
-      #ifdef PHOTO_WATER
-        warp*=mix(.23,1.,detail);
-      #else
-        warp*=mix(.24,.83,detail);
-      #endif
+      warp*=mix(.24,.83,detail);
       reflected=mix(reflected,texture2D(tDiffuse,clamp(uv+warp,.001,.999)).rgb,clarity);
     }
-    #ifdef PHOTO_WATER
-      float edge=1.-clamp(dot(rippleNormal,toEye),0.,1.);
-      // Include rough, unresolved reflections between small wave crests.
-      float fresnel=.029+.94*pow(edge,4.7)+.135*edge*(1.-pow(edge,3.));
-    #else
-      float fresnel=.12+.39*grazing*grazing;
-    #endif
+    float fresnel=.12+.39*grazing*grazing;
     vec3 color=mix(base,reflected,fresnel*(1.-.36*shallows));
     // Broken pale crests along the shoreline and little moving sun flecks.
     float bank=depth*9.+.15*sin(t*1.5+p.x*.78)+.18*(swell-.5);
     float rim=1.-smoothstep(.02,.29,abs(bank-.18));
     float wash=1.-smoothstep(.02,.14,abs(bank-.83-.22*sin(t+3.*swell)));
-    #ifndef PHOTO_WATER
     color=mix(color,vec3(.86,1.,.92),(.44*rim+.23*wash*smoothstep(.36,.69,swell))*detail);
     // Sparse concentric rings, with different start times per patch.
     vec2 cell=floor(p/9.);
@@ -331,21 +290,13 @@ const fragmentShader = `
     float crest = smoothstep(.37,.52,wave.y+.22*wave.x+.17*(swell-.5));
     float sparkle=pow(max(0.,dot(normalize(eye),normalize(vec3(.98,.48,-.51)))),12.);
     color+=vec3(1.,.95,.73)*crest*(.36+sparkle)*shadow;
-    #elif NUM_DIR_LIGHTS > 0
-      // Wind-roughened surface. Broaden the sun lobe below pixel scale.
-      vec3 sun=normalize(directionalLights[0].direction*mat3(viewMatrix));
-      vec3 halfway=normalize(sun+toEye);
-      float gloss=mix(270.,1380.,detail);
-      float glint=pow(clamp(dot(rippleNormal,halfway),0.,1.),gloss);
-      color+=directionalLights[0].color*shadow*glint*(.065+.31*detail)*(.38+fresnel);
-    #endif
     gl_FragColor=vec4(color,1.);
     #include <colorspace_fragment>
     #include <fog_fragment>
   }
 `
 
-export function addWater(scene: T.Scene, real = false) {
+export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = false) {
   // Keep triangles local so a camera at the end of a bridge never clips
   // an entire basin at once. Peak displacement stays below the lotus pads.
   const planes = basins.map(([x, z, u, v], i) => {
@@ -363,7 +314,7 @@ export function addWater(scene: T.Scene, real = false) {
     shader: {
       name: 'CampusWater',
       vertexShader,
-      fragmentShader: (real ? '#define PHOTO_WATER\n' : '') + fragmentShader,
+      fragmentShader: waterHeader + (real ? lakeOptics : classicWater),
       uniforms: {
         ...T.UniformsLib.lights,
         ...T.UniformsLib.fog,
@@ -377,14 +328,31 @@ export function addWater(scene: T.Scene, real = false) {
     },
   })
   const mat = water.material as T.ShaderMaterial
+  const frame = real ? lakeFrame(mat, sky, mobile) : undefined
+  const waves = real ? windWaves() : undefined
+  const litter = real ? lakeLitter() : undefined
+  const effects = waves && waterEffects(scene, mat, level, waves)
+  const depthRow = new T.Vector4()
+  const eyeShift = new T.Vector3(),
+    delta = new T.Vector4()
+  const inverse = new T.Matrix4()
   if (real) {
-    const sky = scene.environment?.mapping === T.EquirectangularReflectionMapping ? scene.environment : null
-    mat.uniforms.lakeSky = { value: sky }
-    mat.uniforms.hasLakeSky = { value: !!sky }
+    // Render first in the transmissive part of the draw list. The surface
+    // writes resolved colour and depth itself; no second alpha blend.
+    mat.transparent = true
+    mat.blending = T.NoBlending
+    water.renderOrder = -100
+    mat.uniforms.windField = { value: waves }
+    mat.uniforms.litterField = { value: litter }
+    mat.uniforms.waterLevel = { value: level }
+    mat.uniforms.depthRow = { value: depthRow }
+    mat.uniforms.eyeShift = { value: eyeShift }
+    mat.uniforms.reflectedDepth = { value: null }
   }
   mat.lights = true
   mat.fog = true
-  const map = shoreline()
+  const map = shoreTexture(scene, mobile)
+  map.flipY = false
   mat.uniforms.shore.value = map
   water.getRenderTarget().texture.type = T.UnsignedByteType
   water.rotation.x = -Math.PI / 2
@@ -400,6 +368,11 @@ export function addWater(scene: T.Scene, real = false) {
     previous = new T.Matrix4()
   const distanceToLake = lakeRange()
   let mirrorView: ReturnType<typeof waterView> | undefined
+  let slice: LakeView | undefined
+  const mirrorFrustum = new T.Frustum()
+  const crop = new T.Vector4()
+  const hidden: T.Mesh[] = []
+  const limited = new Map<T.InstancedMesh, number>()
   const reflectedEye = new T.Vector3(Infinity, 0, 0),
     reflectedAim = new T.Quaternion(),
     reflectedLens = new T.Vector2(),
@@ -412,9 +385,10 @@ export function addWater(scene: T.Scene, real = false) {
   function canReuse(camera: T.PerspectiveCamera) {
     // The cached textureMatrix still projects onto the same water plane.
     // Bound drift at the closest visible bank, including rotations and zoom.
-    // Allow head bob below a texel, but always refresh close to the shore.
+    // The real pass also has an opaque depth buffer. Even at the bank,
+    // motion can reuse the probe within its small reprojection budget.
     const lens = camera.projectionMatrix.elements
-    const minimumRange = real ? 36 : 9
+    const minimumRange = real ? 0.18 : 9
     if (configured && !lightChanged && mirrorRange > minimumRange && !lastView.equals(vp)) {
       const target = water.getRenderTarget()
       const focal = Math.max(target.width * lens[0], target.height * lens[5]) * 0.5
@@ -425,17 +399,31 @@ export function addWater(scene: T.Scene, real = false) {
         ) * 0.5
       const turn = reflectedAim.angleTo(camera.quaternion)
       const shift = reflectedEye.distanceTo(camera.position) / mirrorRange
-      const drift = zoom + focal * (shift + 1.55 * turn)
-      const tolerance = real ? 1 + 2 * T.MathUtils.smoothstep(mirrorRange, 56, 125) : 0.92
-      return drift < tolerance
+      // Bound newly exposed edges inside the guard band. The depth warp
+      // corrects a small translation, but cannot recover disoccluded objects.
+      if (real) {
+        return zoom + focal * (shift + 1.55 * turn) < 14 && focal * shift < 10
+      }
+      return zoom + focal * (shift + 1.55 * turn) < 0.92
     }
     return false
   }
   // Ripples still move on the GPU between camera or lighting changes.
   water.onBeforeRender = (renderer, world, camera, geometry, material, group) => {
+    const opaque = frame?.capture(renderer, camera, animate)
+    effects?.draw(renderer, camera, opaque)
     if (mat.uniforms.clarity.value > 0 && (lightChanged || !previous.equals(vp))) {
       const lens = camera.projectionMatrix.elements
       if (reuse) {
+        if (real) {
+          // Old minus current eye, reflected about the horizontal lake.
+          const eye = camera.position
+          delta
+            .set(reflectedEye.x - eye.x, eye.y - reflectedEye.y, reflectedEye.z - eye.z, 0)
+            .applyMatrix4(water.camera.matrixWorldInverse)
+            .applyMatrix4(water.camera.projectionMatrix)
+          eyeShift.set(0.5 * (delta.x + delta.w), 0.5 * (delta.y + delta.w), delta.w)
+        }
         lastView.copy(vp)
         pending = true
         return
@@ -443,14 +431,58 @@ export function addWater(scene: T.Scene, real = false) {
       // Match the daylight pass on desktop without clipping bright reflected sky.
       if (!configured) {
         configured = true
-        if (real && renderer.domElement.clientWidth >= 700) {
+        if (real && !mobile && renderer.domElement.clientWidth >= 700) {
           const target = water.getRenderTarget()
           if (renderer.extensions.has('EXT_color_buffer_float')) target.texture.type = T.HalfFloatType
           target.setSize(960, 540)
         }
+        if (real) {
+          const target = water.getRenderTarget()
+          target.depthTexture = new T.DepthTexture(target.width, target.height, T.UnsignedIntType)
+          mat.uniforms.reflectedDepth.value = target.depthTexture
+        }
       }
-      renderReflection(renderer, world, camera, geometry, material, group)
+      const target = water.getRenderTarget()
+      target.scissorTest = !!slice
+      const flying = effects?.spray.visible
+      try {
+        if (slice) {
+          slice.switchView?.(true)
+          const x = Math.floor(crop.x * target.width),
+            y = Math.floor(crop.y * target.height)
+          target.scissor.set(x, y, Math.ceil(crop.z * target.width) - x, Math.ceil(crop.w * target.height) - y)
+          world.traverseVisible((o) => {
+            // A downward lens can see more trees in the lake than on land.
+            if (
+              o instanceof T.InstancedMesh &&
+              o.userData.mirrorCount != null &&
+              o.userData.mirrorCount !== o.count
+            ) {
+              limited.set(o, o.count)
+              o.count = o.userData.mirrorCount
+            }
+            if (!(o instanceof T.Mesh) || !o.frustumCulled || o === water || o.children.length) return
+            if (mirrorFrustum.intersectsObject(o)) return
+            hidden.push(o)
+            o.visible = false
+          })
+        }
+        if (flying) effects.spray.visible = false
+        renderReflection(renderer, world, camera, geometry, material, group)
+      } finally {
+        if (flying) effects.spray.visible = true
+        for (const [o, count] of limited) o.count = count
+        limited.clear()
+        for (const o of hidden) o.visible = true
+        hidden.length = 0
+        slice?.switchView?.(false)
+      }
       previous.copy(vp)
+      if (real) {
+        eyeShift.set(0, 0, 0)
+        const m = inverse.copy(water.camera.projectionMatrix).invert().elements
+        depthRow.set(m[3], m[7], m[11], m[15])
+      }
       lightChanged = false
       reflectedEye.copy(camera.position)
       reflectedAim.copy(camera.quaternion)
@@ -458,6 +490,10 @@ export function addWater(scene: T.Scene, real = false) {
     }
   }
   return {
+    effects,
+    get nearby() {
+      return animate
+    },
     // One exact render on the first stationary frame. No interval, and
     // no difference between approaching a view from either direction.
     get pending() {
@@ -467,11 +503,11 @@ export function addWater(scene: T.Scene, real = false) {
     // everything seen by either the camera or this reflection frustum.
     reflection() {
       if (reuse || !mat.uniforms.clarity.value || (!lightChanged && previous.equals(vp))) return
-      mirrorView ??= waterView()
-      return mirrorView(frustum, vp)
+      return slice ?? null
     },
     update(camera: T.PerspectiveCamera, refreshLight = false) {
       pending = false
+      eyeShift.set(0, 0, 0)
       if (refreshLight) lightChanged = true
       camera.updateMatrixWorld()
       vp.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
@@ -491,7 +527,7 @@ export function addWater(scene: T.Scene, real = false) {
         range = Math.min(range, box === boxes[2] ? distance * 2 : distance)
       }
       water.visible = Number.isFinite(range)
-      animate = range < 85
+      animate = real ? mirrorRange < 88 : range < 85
       // Keep the reflected shore in oblique aerial views of the inner lake.
       // A glimpse of the outer reservoir alone should not trigger the extra pass.
       const aerial = real && camera.position.y > 18 && inlet < 290
@@ -500,6 +536,20 @@ export function addWater(scene: T.Scene, real = false) {
         ? (1 - T.MathUtils.smoothstep(inlet, 215, 290)) * T.MathUtils.smoothstep(camera.position.y, 18, 42)
         : 0
       mat.uniforms.clarity.value = Math.max(near, lakeReflection)
+      slice = undefined
+      if (
+        real &&
+        mat.uniforms.clarity.value &&
+        (lightChanged || !previous.equals(vp)) &&
+        !camera.view?.enabled &&
+        !camera.filmOffset
+      ) {
+        mirrorView ??= waterView()
+        mirrorRange = mirrorView(frustum, vp, camera.position, crop, mirrorFrustum)
+        if (Number.isFinite(mirrorRange)) slice = mirrorFrustum
+        else mat.uniforms.clarity.value = 0
+        animate = mirrorRange < 88
+      }
       reuse = mat.uniforms.clarity.value > 0 && canReuse(camera)
     },
     animate(dt: number) {
@@ -507,6 +557,10 @@ export function addWater(scene: T.Scene, real = false) {
       return animate
     },
     dispose() {
+      effects?.dispose()
+      frame?.dispose()
+      waves?.dispose()
+      litter?.dispose()
       map.dispose()
       water.getRenderTarget().dispose()
     },

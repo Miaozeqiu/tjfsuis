@@ -145,7 +145,9 @@ export async function fireEffects(model: T.Group, casings: (T.Mesh | undefined)[
     enabled: boolean,
     renderer: T.WebGLRenderer,
     depth: T.Texture,
+    sampleShift?: T.Vector2,
   ) {
+    if (enabled) dust.bindDepth(renderer, depth, sampleShift)
     if (owner && owner !== w) clear()
     const contact = enabled && w.contact
     if (contact) {
@@ -155,7 +157,7 @@ export async function fireEffects(model: T.Group, casings: (T.Mesh | undefined)[
         clear()
         owner = w
         scrape = contact
-        dust.record(renderer, world, depth, 0, Math.random(), contact.reach + 0.24)
+        dust.record(renderer, world, 0, Math.random(), contact.reach + 0.24)
       }
       dust.age(0, Math.min(1, (w.seconds - contact.contactAt) / 0.21))
       dust.update(world)
@@ -175,7 +177,7 @@ export async function fireEffects(model: T.Group, casings: (T.Mesh | undefined)[
       next = (next + 1) % pool.length
       p.born = now
       p.seed = Math.random()
-      dust.record(renderer, world, depth, p.index, p.seed)
+      dust.record(renderer, world, p.index, p.seed)
       p.size = (rifle ? 19 : 15) * (0.91 + p.seed * 0.18)
       p.basis.copy(world.quaternion)
       muzzle.getWorldPosition(p.origin)

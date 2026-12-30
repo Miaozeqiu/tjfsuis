@@ -1,19 +1,20 @@
-// Verify real geometry, leaf cutouts and visibility of the sky below each canopy.
+// The two permanent vine arbours flank an open, unobstructed forecourt.
 ;async (page) =>
   page.evaluate(async () => {
     const { Model } = await import('/src/binhai3d/model.ts')
     const { buildAxis } = await import('/src/binhai3d/axis.ts')
     const { arbour } = await import('/src/binhai3d/arbour.ts')
     const { ground } = await import('/src/binhai3d/ground.ts')
+    const { Paths } = await import('/src/binhai3d/routes.ts')
     const { loadScene } = await import('/src/real3d/index.ts')
-    const T = await import('/node_modules/three/build/three.module.js')
+    const T = await import('/scripts/graphics.mjs')
     const photo = await loadScene(false)
     const m = new Model(true, photo.windows)
     const renderer = new T.WebGLRenderer()
     const target = new T.WebGLRenderTarget(480, 240)
     try {
       buildAxis(m)
-      ground(m)
+      const nav = ground(m)
       for (const s of [-1, 1])
         arbour(
           m,
@@ -24,31 +25,41 @@
           },
           s,
         )
+      const paths = new Paths(m, nav)
       m.finish()
-      const roofs = m.scene.getObjectByName('square-canvas')
+      for (const side of [-1, 1]) {
+        for (let z = 10; z <= 20; z++) {
+          if (paths.free(side * (z < 17 ? 11 : 12), z)) throw Error('Walk through platform edge at ' + z)
+          if (!paths.free(side * 13, z) || !paths.free(side * 7, z)) throw Error('Blocked approach at ' + z)
+        }
+        if (paths.free(side * 9, 17) || !paths.free(side * 11, 20)) throw Error('Incorrect plinth footprint')
+      }
+      for (let z = 6; z <= 22; z++) if (!paths.free(0, z)) throw Error('Blocked path to lobby at ' + z)
       const vines = m.scene.children.filter((o) => o.name === 'arbour-leaves')
-      if (roofs?.count !== 16 || vines.length !== 2 || !roofs.castShadow || !roofs.receiveShadow)
-        throw Error('Shelters')
+      if (m.scene.getObjectByName('square-canvas') || vines.length !== 2) throw Error('Square layout')
       for (const vine of vines)
         if (!vine.material.map || !vine.material.alphaTest || !vine.castShadow || !vine.receiveShadow)
           throw Error('Opaque foliage')
-      const pos = roofs.geometry.getAttribute('position')
-      const normal = roofs.geometry.getAttribute('normal')
-      const seam = new Map()
-      for (let i = 0; i < pos.count; i++) {
-        const x = Math.abs(pos.getX(i)),
-          z = Math.abs(pos.getZ(i)),
-          y = pos.getY(i)
-        if (!Number.isFinite(normal.getY(i))) throw Error('Normal')
-        if (Math.abs(x - z) > 0.00001 || y < 2.2) continue
-        const k = x.toFixed(4)
-        if (seam.has(k) && Math.abs(seam.get(k) - y) > 0.0001) throw Error('Open seam')
-        seam.set(k, y)
-      }
-      if (seam.size < 15) throw Error('Missing panels')
       const fill = new T.HemisphereLight(),
         sun = new T.DirectionalLight()
       photo.apply(m.scene, new T.Mesh(), sun, fill, m.blocks)
+      m.scene.updateMatrixWorld(true)
+      const sites = [
+        [16.9, 12.2],
+        [19.96, 12.2],
+      ]
+      for (const x of [-27.7, 27.7]) for (let i = 0; i < 7; i++) sites.push([x, 41.6 + 3.1 * i])
+      const ray = new T.Raycaster(new T.Vector3(), new T.Vector3(0, -1, 0), 0, 3.8)
+      const blocked = (x, z) =>
+        m.obstacles.some((o) => Math.abs(o.x - x) <= o.w / 2 && Math.abs(o.z - z) <= o.d / 2)
+      for (const [x, z] of sites) {
+        ray.ray.origin.set(x, 4, z)
+        if (ray.intersectObject(m.scene)[0] || blocked(x, z) || !paths.free(x, z))
+          throw Error('Covered paving at ' + [x, z])
+        for (const dx of [-1.414, 1.414])
+          for (const dz of [-1.414, 1.414])
+            if (blocked(x + dx, z + dz)) throw Error('Orphan post at ' + [x + dx, z + dz])
+      }
       const floor = m.scene.children.find((o) => o.userData.surface === 'squarePavers')
       const s = new T.Scene()
       sun.intensity = 0
@@ -73,16 +84,24 @@
         )
         return rgba.filter((_, i) => i % 4 === 1).reduce((a, b) => a + b, 0) / 16
       }
-      const open = value(21.6, 60.2),
-        under = value(27.7, 60.2),
-        adjacent = value(26.286, 61.24),
-        foot = value(26.286, 61.614)
-      s.add(roofs, ...vines)
+      const paving = {
+        open: value(21.6, 60.2),
+        formerRoof: value(27.7, 60.2),
+        adjacent: value(26.286, 61.24),
+        formerPost: value(26.286, 61.614),
+        pillar: value(29.84, 58.88),
+        between: value(29.84, 59.43),
+      }
+      s.add(...vines)
       renderer.render(s, camera)
-      m.scene.add(floor, roofs, ...vines)
-      if (errors.length || !(under < open * 0.79 && foot < adjacent * 0.55 && foot > 0))
-        throw Error(JSON.stringify({ errors, open, under, adjacent, foot }))
-      return { open, under, adjacent, foot, seams: seam.size, clusters: vines.map((v) => v.count) }
+      m.scene.add(floor, ...vines)
+      const { open, formerRoof, formerPost, adjacent, pillar, between } = paving
+      if (
+        errors.length ||
+        !(open > 0 && formerRoof > open * 0.8 && formerPost > adjacent * 0.8 && pillar < between * 0.8)
+      )
+        throw Error(JSON.stringify({ errors, paving }))
+      return { ...paving, clear: sites.length, clusters: vines.map((v) => v.count) }
     } finally {
       target.dispose()
       renderer.dispose()

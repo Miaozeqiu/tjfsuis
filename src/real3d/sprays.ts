@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { bladeLighting } from './branchlets'
+import { veinField, veinNormal, veinUv } from './leafSurface'
 
 // The baked branch coordinates are in tree units, before the instance's
 // height, spread and bearing are applied. Keep every shoot on its twig.
@@ -7,12 +9,20 @@ export function droop(x: number, z: number) {
 }
 const noise = (i: number) => T.MathUtils.euclideanModulo(Math.sin(i * 47.71 + 3.141) * 3617.79, 1)
 
-export function sprays(source: T.BufferGeometry, willow: boolean) {
+const pointed = [[-0.59, 0.64, 0.17], [0, 1, 0.46], [0.59, 0.64, 0.23]]
+const cupped = [
+  [-0.54, 0.41, 0.09], [-0.48, 0.72, 0.21], [-0.24, 0.98, 0.32],
+  [0, 0.94, 0.26], [0.24, 0.98, 0.31], [0.48, 0.72, 0.19], [0.54, 0.41, 0.09],
+]
+
+export function sprays(source: T.BufferGeometry, willow: boolean, detailed = false, density = 1) {
+  const petal = detailed ? cupped : pointed
   const p = source.attributes.position
   const pos: number[] = [],
     rgb: number[] = [],
     index: number[] = [],
     flex: number[] = []
+  const ribs: number[] = []
   const V = T.Vector3
   function vertex(v: T.Vector3, tint: number, bend: number, warm = 0) {
     pos.push(v.x, v.y, v.z)
@@ -27,7 +37,7 @@ export function sprays(source: T.BufferGeometry, willow: boolean) {
       .lerp(new V().fromBufferAttribute(p, 4 * i + 2), 0.5)
     const radial = Math.hypot(start.x, start.z)
     if (willow) {
-      if (radial < 0.163 || noise(i) > 0.47) continue
+      if (radial < 0.163 || noise(i) > 0.47 * density) continue
       start.y -= droop(start.x, start.z)
       const length = Math.min(start.y - 0.157, 0.16 + 0.3 * noise(i + 3) + 0.22 * (radial - 0.25))
       const angle = Math.atan2(start.z, start.x) + 0.9 * (noise(i + 4) - 0.5)
@@ -47,6 +57,7 @@ export function sprays(source: T.BufferGeometry, willow: boolean) {
           w = 0.00056 * (1 - 0.68 * t)
         const j = vertex(a.clone().addScaledVector(across, -w), 0.31, t * t, 0.85)
         vertex(a.clone().addScaledVector(across, w), 0.31, t * t, 0.85)
+        if (detailed) ribs.push(-1, -1, 1, 1, -1, 1)
         if (k) index.push(j - 2, j - 1, j, j, j - 1, j + 1)
       }
       const n = Math.round(length * 87)
@@ -71,10 +82,11 @@ export function sprays(source: T.BufferGeometry, willow: boolean) {
           b,
         )
         vertex(mid.clone().addScaledVector(side, size * 0.104), tint * 0.8, b)
+        if (detailed) ribs.push(0, 0, tint, -1, 0.42, tint, 0, 1, tint, 1, 0.42, tint)
         index.push(j, j + 1, j + 2, j, j + 2, j + 3)
       }
     } else {
-      if (noise(i) > 0.19 || (radial < 0.115 && start.y < 0.74)) continue
+      if (noise(i) > 0.19 * density || (radial < 0.115 && start.y < 0.74)) continue
       const tip = new V().fromBufferAttribute(p, 4 * i).lerp(new V().fromBufferAttribute(p, 4 * i + 3), 0.5)
       const axis = tip.clone().sub(start)
       const up = tip
@@ -91,17 +103,13 @@ export function sprays(source: T.BufferGeometry, willow: boolean) {
         const tangent = new V(0, 0, 1).cross(normal).normalize(),
           side = normal.clone().cross(tangent)
         centre.addScaledVector(tangent, (k % 2 ? 1 : -1) * 0.007)
-        const size = 0.006 + 0.004 * noise(seed + 19)
+        const size = detailed ? 0.0037 + 0.0028 * noise(seed + 19) : 0.006 + 0.004 * noise(seed + 19)
         const light = 0.77 + 0.49 * noise(seed + 41)
         const base = vertex(centre, light * 0.8, 0, 1)
         // Five slightly cupped petals sharing a warm centre.
         for (let q = 0; q < 5; q++) {
           const phase = 1.25663706 * q + seed
-          for (const [theta, r, h] of [
-            [-0.59, 0.64, 0.17],
-            [0, 1, 0.46],
-            [0.59, 0.64, 0.23],
-          ]) {
+          for (const [theta, r, h] of petal) {
             const x = size * r * Math.cos(phase + theta),
               y = size * r * Math.sin(phase + theta)
             vertex(
@@ -114,8 +122,8 @@ export function sprays(source: T.BufferGeometry, willow: boolean) {
               0,
             )
           }
-          const j = base + 3 * q + 1
-          index.push(base, j, j + 1, base, j + 1, j + 2)
+          const j = base + petal.length * q + 1
+          for (let n = 1; n < petal.length; n++) index.push(base, j + n - 1, j + n)
         }
       }
     }
@@ -125,6 +133,7 @@ export function sprays(source: T.BufferGeometry, willow: boolean) {
   g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
   g.setAttribute('color', new T.Float32BufferAttribute(rgb, 3))
   g.setAttribute('flex', new T.Float32BufferAttribute(flex, 1))
+  if (ribs.length) g.setAttribute('rib', new T.Float32BufferAttribute(ribs, 3))
   g.computeVertexNormals()
   return g
 }
@@ -137,8 +146,13 @@ export const breeze = `
   float gust=sin(phase+position.y*5.)+.38*sin(phase*2.3+position.z*17.);
   transformed.xz+=vec2(.007,.003)*gust*position.y*position.y;
 `
-export function sprayMaterial(time: T.IUniform<number>, willow = false) {
-  const mat = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true })
+export function sprayMaterial(
+  time: T.IUniform<number>,
+  willow = false,
+  veins?: T.Texture,
+  sun?: T.IUniform<T.Vector2>,
+) {
+  const mat = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true, normalMap: veins ?? null })
   mat.customProgramCacheKey = () => (willow ? 'willow' : 'flower')
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.leafTime = time
@@ -151,6 +165,31 @@ export function sprayMaterial(time: T.IUniform<number>, willow = false) {
       transformed.xz+=flex*vec2(.025,.012)*sin(phase*1.17+position.y*4.+position.z*5.);
     `,
       )
+    if (willow && veins && sun) {
+      shader.uniforms.canopySun = sun
+      shader.vertexShader =
+        'attribute vec3 rib; varying vec3 bladeUv;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\n bladeUv=rib;\n' + veinUv,
+        )
+      shader.fragmentShader =
+        'uniform vec2 canopySun; varying vec3 bladeUv;\n' +
+        shader.fragmentShader
+          .replace(
+            '#include <color_fragment>',
+            `
+          #include <color_fragment>
+          ${veinField}
+          float pigment=bladeUv.z*.48;
+          float gold=.0;
+          vec4 shoot=vec4(0.,0.,0.,.82);
+          diffuseColor.rgb*=.86+.24*veins.b;
+        `,
+          )
+          .replace('#include <normal_fragment_maps>', veinNormal)
+          .replace('#include <lights_fragment_begin>', bladeLighting)
+    }
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <opaque_fragment>',
       `
@@ -160,7 +199,7 @@ export function sprayMaterial(time: T.IUniform<number>, willow = false) {
         float coverage=1.-smoothstep(range.x,range.y,length(vViewPosition));
         if(fract(dot(gl_FragCoord.xy,vec2(.75487766,.56984029)))>=coverage)discard;
       }
-      outgoingLight+=diffuseColor.rgb*.14;
+      ${willow && veins ? '' : 'outgoingLight+=diffuseColor.rgb*.14;'}
       #include <opaque_fragment>
     `,
     )

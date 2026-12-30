@@ -1,7 +1,11 @@
 import * as T from 'three'
 import atlas from './atlas.json'
 import { lawnUV } from './lawn'
+import { innerShoots } from './branchlets'
+import { courtFunctions, courtPaint, courtRelief } from './courtPaint'
+import { cutTurf, turfField } from './sward'
 import { roadSampling, vergeWear } from './verge'
+import { dryStone, finishPavingBatch, mixedSpecular } from './groundFinish'
 import { finishCoat } from './shopMaterials'
 import { gardenFinish } from './boyu'
 import { cladding } from './classrooms'
@@ -52,6 +56,10 @@ function paving(machang: boolean) {
     vec3 walkTex=texture2D(paverTex,p/2.6).rgb;
     vec3 plazaTex=texture2D(slabTex,p/4.4).rgb;
     vec3 lawnTex=texture2D(grassTex,p/4.2).rgb;
+    ${machang ? '' : `
+    vec2 cutUV=cutCoord(p);
+    float cutMix=.26+.48*course;
+    `}
     float lawnPatch=texture2D(grassTex,vec2(p.x+p.y,p.x-p.y)/38.).g;
     vec2 apronSlope=vec2(0.);
     float apronIron=0.;
@@ -80,7 +88,7 @@ function paving(machang: boolean) {
       || (p.x>44. && p.x<54.7 && p.y>-9. && p.y<28.)
       || (p.x>72. && p.x<93. && p.y>28. && p.y<55.);
     bool westSlab=westCourt && baseTone.b>baseTone.r*1.07 && baseTone.g>.26;
-    if(westSlab){
+    ${courtPaint} if(westSlab){
       customJoint=1.;
       vec2 q=p/vec2(.91,.61);
       vec2 offset=fract(q)-.5;
@@ -224,6 +232,17 @@ function paving(machang: boolean) {
 
       // Exposed aggregate interrupts the paint in worn patches.
       float erosion=clamp((.117-asphaltTex.g)*4.2+.19*patchiness,.025,.41);
+      ${
+        machang
+          ? ''
+          : `
+      // Fine chips share the asphalt coordinates. Fade that octave once
+      // the aggregate is smaller than a pixel to prevent shimmer in motion.
+      float detail=1.-smoothstep(.013,.06,aa);
+      float pit=1.-smoothstep(.032,.086,asphaltTex.r+.026*course);
+      erosion=clamp(.75*erosion+.37*detail*pit+.049*patchiness,.022,.57);
+      `
+      }
       diffuseColor.rgb=mix(tar,baseTone,paint*(1.-erosion));
     } else if(vergeDist<kerbWidth) {
       diffuseColor.rgb=baseTone*(.44+plazaTex.g*2.4);
@@ -231,28 +250,15 @@ function paving(machang: boolean) {
       diffuseColor.rgb=mix(walkTex*vec3(1.32,1.19,1.15),baseTone,.14);
       diffuseColor.rgb*=.885+.218*patchiness;
     } else if(baseTone.g>baseTone.r*1.04 && baseTone.g>baseTone.b*1.22) {
+      ${machang ? `
       vec3 grass=lawnTex*vec3(.46,.82,.48)*(.45+lawnPatch*1.8);
       float irregular=(lawnTex.g-lawnTex.r)*.9 + (loam.r-.13)*.76;
       float tree=smoothstep(.16,.83,meadow.g+irregular)*meadow.r;
       float edge=1.-smoothstep(.52,1.,meadow.r);
       soilWeight=max(tree,.14*edge*meadow.r);
       vec3 patchTone=mix(grass,baseTone,.19);
-      ${machang ? 'if(gardenVerge) patchTone*=vec3(.98,1.04,.944);' : ''}
-      ${
-        machang
-          ? ''
-          : `
-      // A16/17. The open, sunlit lawn is already going straw-coloured.
-      // Retain the cooler grass along the hedges and the root litter.
-      float beds=min(abs(p.x)-34.,48.-abs(p.x));
-      float upper=min(beds,min(p.y-41.,82.-p.y));
-      float lower=min(min(abs(p.x)-10.,50.-abs(p.x)),min(p.y-101.,156.-p.y));
-      float dry=smoothstep(.1,4.4,max(upper,lower))*(1.-smoothstep(.1,.9,meadow.g));
-      vec3 straw=vec3(.189,.132,.071)*(.62+1.43*lawnPatch+1.18*lawnTex.g);
-      patchTone=mix(patchTone,straw,dry*clamp(.835-1.7*(lawnPatch-.2),.25,.88));
-      `
-      }
-
+      if(gardenVerge) patchTone*=vec3(.98,1.04,.944);
+      ` : cutTurf}
       vec3 bed=loam*vec3(1.43,1.38,1.19)*(.61+.42*(1.-meadow.g));
       diffuseColor.rgb=mix(patchTone,bed,soilWeight);
     } else if(baseTone.r>.18 && baseTone.g>.14 && baseTone.b>.09) {
@@ -260,6 +266,22 @@ function paving(machang: boolean) {
       diffuseColor.rgb=mix(plazaTex*vec3(1.46,1.64,1.87),baseTone,.23+.76*whiteLine);
     }
     ${vergeWear}
+    ${machang ? '' : `
+    if(photoCoord.y<-.012 && vergeDist>1.3){
+      if(p.x< -77. && p.x> -196. && p.y> -194. && p.y<9.){
+        // Opaque submerged gravel and pockets of organic sediment. Use the
+        // same colour/normal pair as the banks so it can be refracted.
+        vec3 sand=vec3(.42,.34,.21)*(.54+1.38*plazaTex.g);
+        float moss=smoothstep(.23,.55,.62*loam.g+.34*walkTex.g+.22*lawnTex.g);
+        vec3 alluvium=mix(sand,vec3(.11,.14,.048),moss);
+        diffuseColor.rgb=alluvium*(.43+3.42*loam.g+.68*asphaltTex.r);
+        soilWeight=1.;
+      } else if(length(p-vec2(-41.,-322.)) < 8.55) {
+        vec2 seam=abs(fract(p*2.)-.5);
+        float joint=smoothstep(.005,.015+min(.22,aa),min(seam.x,seam.y));
+        diffuseColor.rgb=vec3(.29,.35,.315)*(.61+1.17*plazaTex.g)*(.56+.44*joint);
+      }
+    }`}
   `
 }
 
@@ -277,7 +299,7 @@ function detail(
   mat.customProgramCacheKey = () => key + ':photo:' + id
   mat.onBeforeCompile = (shader, renderer) => {
     previous.call(mat, shader, renderer)
-    let header = maps.roofSheet ? sampleRoof : ''
+    let header = maps.roofSheet ? sampleRoof : id === 'campus-terrain' ? turfField + courtFunctions : ''
     for (const [name, value] of Object.entries(maps)) {
       shader.uniforms[name] = { value }
       header += 'uniform sampler2D ' + name + ';\n'
@@ -371,6 +393,30 @@ export function surface(mesh: T.Mesh, maps: Maps, time?: T.IUniform<number>) {
   if (!(old instanceof T.MeshLambertMaterial)) return
   const clay = mesh.userData.surface === 'library-clay'
   const key: string = clay ? 'roof' : (mesh.userData.surface ?? '')
+  if (key === 'lobby-door-glass') {
+    // Dark, backed observation panes. The passages beyond aren't open.
+    mesh.material = new T.MeshStandardMaterial({
+      vertexColors: old.vertexColors,
+      roughness: 0.22,
+      envMapIntensity: 0.28,
+    })
+    old.dispose()
+    return
+  }
+  const steel = key === 'fitting:entrance-bollard' || key === 'lobby-hardware'
+  if (steel || key === 'lobby-lacquer' || key === 'fitting:lobby-skirting') {
+    mesh.material = new T.MeshStandardMaterial({
+      color: key === 'fitting:lobby-skirting' ? '#59463b' : '#ffffff',
+      vertexColors: old.vertexColors,
+      normalMap: steel ? maps.trimNormal : null,
+      normalScale: new T.Vector2(0.035, 0.11),
+      metalness: steel ? 0.76 : 0.05,
+      roughness: steel ? 0.32 : 0.51,
+      envMapIntensity: steel ? 0.87 : 0.24,
+    })
+    old.dispose()
+    return
+  }
   if (key === 'clock-columns') {
     const stone = new T.MeshStandardMaterial({
       vertexColors: true,
@@ -449,11 +495,11 @@ export function surface(mesh: T.Mesh, maps: Maps, time?: T.IUniform<number>) {
     return
   }
   if (key === 'street-stone') {
-    const stone = new T.MeshStandardMaterial({
+    const stone = new T.MeshPhysicalMaterial({
       vertexColors: true,
       normalMap: maps.trimNormal,
       normalScale: new T.Vector2(0.74, 0.74),
-      roughness: 0.79,
+      ...dryStone,
       envMapIntensity: 0.45,
     })
     detail(
@@ -625,6 +671,19 @@ export function surface(mesh: T.Mesh, maps: Maps, time?: T.IUniform<number>) {
       diffuseColor.rgb=mix(diffuseColor.rgb,paint,.49)*(.71+.72*fleck+.42*trail)*(1.-.88*pin);
     `,
     )
+    // The arch shares a batch with the parapets and the landing. Retain
+    // the damp response close to the waterline and on the vertical faces.
+    if (stone) {
+      reliefPass(
+        finish,
+        {},
+        `
+        float dryDeck=step(.68,(normalize(vNormal)*mat3(viewMatrix)).y)*(1.-wet);
+        roughnessFactor=mix(roughnessFactor,${dryStone.roughness},dryDeck);
+        `,
+        `mix(1.,${dryStone.specularIntensity},dryDeck)`,
+      )
+    }
     mesh.material = finish
     return
   }
@@ -690,6 +749,7 @@ export function surface(mesh: T.Mesh, maps: Maps, time?: T.IUniform<number>) {
     return
   }
   const terrain = mesh.name === 'campus-terrain' || mesh.name === 'machang-ground'
+  const pavingSlab = !!maps.main && (key === 'forecourt' || key === 'class-pavers')
   const photo = key.startsWith('surveyed-walls-')
   const stone =
     key === 'forecourt' || key === 'squarePavers' || key === 'fountain' || mesh.name === 'main-lobby-floor'
@@ -710,7 +770,7 @@ export function surface(mesh: T.Mesh, maps: Maps, time?: T.IUniform<number>) {
     !!old.map?.userData.openings
   let mat: T.MeshStandardMaterial | T.MeshLambertMaterial = old
   if (physical) {
-    mat = new T.MeshStandardMaterial({
+    const params = {
       side: old.side,
       color: old.color,
       map: old.map,
@@ -719,7 +779,10 @@ export function surface(mesh: T.Mesh, maps: Maps, time?: T.IUniform<number>) {
       metalness: 0,
       envMapIntensity: maps.main ? (terrain || stone ? 0.86 : 0.62) : 0.45,
       alphaTest: old.alphaTest,
-    })
+    }
+    mat = pavingSlab
+      ? new T.MeshPhysicalMaterial({ ...params, ...dryStone })
+      : new T.MeshStandardMaterial(params)
     mat.onBeforeCompile = old.onBeforeCompile
     mesh.material = mat
     old.dispose()
@@ -914,7 +977,7 @@ export function surface(mesh: T.Mesh, maps: Maps, time?: T.IUniform<number>) {
         soilTex: maps.soil,
       },
       paving(mesh.name === 'machang-ground'),
-      false,
+      mesh.name === 'campus-terrain',
     )
   } else if (key === 'roof' || key === 'brick' || key === 'stone') {
     mat.map?.dispose()
@@ -1010,8 +1073,8 @@ export function surface(mesh: T.Mesh, maps: Maps, time?: T.IUniform<number>) {
     for (let i = 0; i < pos.count; i++) normal.setXYZ(i, pos.getX(i), pos.getY(i), pos.getZ(i))
     detail(
       mat,
-      'canopy',
-      { crownTex: maps.crown, branchTex: maps.alpha, sprigTex: maps.ash },
+      maps.branchlets ? 'garden-canopy' : 'canopy',
+      { crownTex: maps.crown, branchTex: maps.alpha, sprigTex: maps.branchlets ?? maps.ash },
       faceUV +
         `
       // B06, the strip of mature crowns between the two ponds. Mirrored
@@ -1029,8 +1092,9 @@ export function surface(mesh: T.Mesh, maps: Maps, time?: T.IUniform<number>) {
       float closeBush=(1.-smoothstep(19.,31.,length(vViewPosition)))*(1.-smoothstep(1.4,2.6,photoCoord.y));
       // Soft interior occlusion under the new shoots. Avoid highlighting
       // the former low-poly silhouette through small gaps in the canopy.
+      ${maps.branchlets ? innerShoots('sprigTex', 'photoCoord') + 'vec3 bush=leaves+leaf*.095;' : `
       vec4 sprig=texture2D(sprigTex,fract(planeUV/.39),-.5);
-      vec3 bush=mix(vec3(.015,.029,.008)+leaf*.21,sprig.rgb*.77,sprig.a);
+      vec3 bush=mix(vec3(.015,.029,.008)+leaf*.21,sprig.rgb*.77,sprig.a);`}
       leaf=mix(leaf,bush,closeBush);
       diffuseColor.rgb=mix(leaf,diffuseColor.rgb*.83,blossom);
     `,
@@ -1058,7 +1122,10 @@ export function surface(mesh: T.Mesh, maps: Maps, time?: T.IUniform<number>) {
     mat.map?.userData.openings ||
     /^(bay:|balcony:|residence:|box:|solid$|panelRoof$|arch|ring|globe:)/.test(key)
   ) {
-    detail(mat, 'facade', { brickTex: maps.brick, renderTex: maps.render, crownTex: maps.crown }, facade)
+    // Window atlases sample brickN, while solid cladding uses fineN and
+    // coarseN. Sharing a program can leave brickN on the 3D sky volume unit.
+    const variant = mat.map?.userData.openings ? 'facade-openings' : 'facade'
+    detail(mat, variant, { brickTex: maps.brick, renderTex: maps.render, crownTex: maps.crown }, facade)
   }
   if (!(mat instanceof T.MeshStandardMaterial)) return
   if (!maps.main && key === 'stone') {
@@ -1100,6 +1167,7 @@ export function surface(mesh: T.Mesh, maps: Maps, time?: T.IUniform<number>) {
       }
     `,
     )
+    if (mesh.geometry.hasAttribute('dryPaving')) finishPavingBatch(mat)
   } else if (key === 'academic-stone') {
     reliefPass(
       mat,
@@ -1173,9 +1241,12 @@ export function surface(mesh: T.Mesh, maps: Maps, time?: T.IUniform<number>) {
       float lane=1.-smoothstep(-.056,-.025,vergeDist);
       vec3 arm=mix(texture2D(asphaltArm,roadA).rgb,texture2D(asphaltArm,roadB).rgb,course);
       float paintWeight=smoothstep(.21,.65,baseTone.r);
-      roughnessFactor=mix(.79,mix(clamp(arm.g,.45,.94),.55,paintWeight),lane);
       diffuseColor.rgb*=mix(1.,.55+.45*arm.r,lane);
       vec2 mineral=mix(texture2D(walkN,p/2.6).xy,texture2D(lawnN,p/4.2).xy,grassArea);
+      ${maps.main ? `
+      vec2 second=(texture2D(lawnN,cutUV).xy-.5)*turnB+.5;
+      mineral=mix(mineral,second,cutMix*grassArea);
+      ` : ''}
       vec2 normalA=(texture2D(asphaltN,roadA).xy*2.-1.)*turnA;
       vec2 normalB=(texture2D(asphaltN,roadB).xy*2.-1.)*turnB;
       // Stretcher-bond walks have their own bevels, independent of the tiled scan.
@@ -1183,26 +1254,24 @@ export function surface(mesh: T.Mesh, maps: Maps, time?: T.IUniform<number>) {
       bump*=mix(.56,.82,lane)*(1.-.78*paintWeight*lane);
       bump=bump*(1.-.82*apronIron)+apronSlope;
       bump=mix(bump,(texture2D(soilN,soilCoord).xy*2.-1.)*.73,soilWeight);
-      roughnessFactor=mix(roughnessFactor,.89,soilWeight);
-      roughnessFactor=mix(roughnessFactor,.43,apronIron);
       ${
         maps.main
           ? `
-        // Two scales of wear are continuous across UV seams. Polished patches
-        // favour wheel paths and sheltered stone, not grass or painted courts.
+        // Wear changes the colour and the spread of a broad highlight.
+        // Neither a wheel track nor road paint is a film of water.
         vec2 shift=vec2(p.x+.38*p.y,p.y-.38*p.x);
         float grainW=texture2D(slabTex,shift/13.9).g;
         float mottle=texture2D(roadTex,shift/21.7).r;
-        float sheen=smoothstep(.08,.32,grainW*.72+mottle*.95);
-        float wallAO=fieldData.b;
-        float contact=max(wallAO,fieldData.a);
+        float worn=smoothstep(.08,.32,grainW*.72+mottle*.95);
+        float contact=max(fieldData.b,fieldData.a);
         float tyre=1.-smoothstep(.24,.62,abs(abs(vergeDist+1.66)-.83));
-        float seal=clamp(.47*sheen+.24*tyre+.19*paintWeight,0.,1.);
         float jointW=clamp(length(apronSlope)*2.48,0.,1.);
-        float path=mix(.68,.39,sheen)+.21*jointW;
-        float asphalt=mix(.73,.32,seal)+.26*(arm.g-.63);
-        float polished=mix(path,asphalt,lane);
-        roughnessFactor=mix(clamp(polished+.12*contact,.29,.89),roughnessFactor,max(max(grassArea,soilWeight),apronIron));
+        float path=.94-.055*worn+.04*jointW;
+        float asphalt=.92+.12*(arm.g-.6)-.035*tyre-.025*paintWeight;
+        float dry=clamp(mix(path,asphalt,lane)+.025*contact,.81,.98);
+        float organic=max(grassArea,soilWeight);
+        roughnessFactor=mix(dry,mix(.79,.89,soilWeight),organic);
+        float groundSpecular=mix(mix(${dryStone.specularIntensity},.19,lane),1.,organic);
         // Mirror only the U component of the aggregate normal, then rotate back to XZ.
         vec2 chips=texture2D(asphaltN,chipsUV).xy*2.-1.;
         chips.x*=sign(mirrorChips);
@@ -1212,24 +1281,36 @@ export function surface(mesh: T.Mesh, maps: Maps, time?: T.IUniform<number>) {
         bump+=asphaltMask*(.64*chips*closeGrain);
         float fineTar=texture2D(roadTex,chipsUV).g;
         diffuseColor.rgb*=1.+asphaltMask*closeGrain*clamp((fineTar-.096)*1.09,-.1,.15);
-        roughnessFactor=clamp(roughnessFactor+asphaltMask*(.19*(arm.g-.6)-.072*tyre),.285,.94);
+        ${courtRelief}
+        groundSpecular=mix(groundSpecular,1.,max(apronIron,litterMask));
         diffuseColor.rgb*=mix(vec3(1.),vec3(.59,.55,.51),contact);
-        diffuseColor.rgb*=1.-(.11+.09*lane)*(sheen-.28)*(1.-grassArea);
+        diffuseColor.rgb*=1.-(.11+.09*lane)*(worn-.28)*(1.-grassArea);
       `
-          : ''
+          : `
+        roughnessFactor=mix(.79,mix(clamp(arm.g,.45,.94),.55,paintWeight),lane);
+        roughnessFactor=mix(roughnessFactor,.89,soilWeight);
+      `
       }
+      // Cast iron lids and slotted gutters share the terrain draw.
+      roughnessFactor=mix(roughnessFactor,.43,apronIron);
       roughnessFactor=mix(roughnessFactor,.87,litterMask);
       normal=normalize(normal+mat3(viewMatrix)*vec3(bump.x,0.,bump.y)*(1.-.8*litterMask));
     `,
+      maps.main ? 'groundSpecular' : undefined,
     )
   } else if (stone) {
+    const roughness = pavingSlab
+      ? 'clamp(roughnessFactor+.14*(grain.g-.3),.84,.97)'
+      : maps.main
+        ? 'clamp(.58-grain.g*.48,.27,.66)'
+        : 'clamp(.72-grain.g*.28,.52,.76)'
     reliefPass(
       mat,
       { walkN: maps.pavingNormal },
       `
       vec2 bump=texture2D(walkN,photoCoord.xz/4.5).xy*2.-1.;
       normal=normalize(normal+.35*mat3(viewMatrix)*vec3(bump.x,0.,bump.y));
-      roughnessFactor=${maps.main ? 'clamp(.58-grain.g*.48,.27,.66)' : 'clamp(.72-grain.g*.28,.52,.76)'};
+      roughnessFactor=${roughness};
     `,
     )
   } else if (photo || old.map?.userData.openings) {
@@ -1248,7 +1329,7 @@ export function surface(mesh: T.Mesh, maps: Maps, time?: T.IUniform<number>) {
   }
 }
 
-function reliefPass(mat: T.MeshStandardMaterial, maps: Maps, code: string) {
+function reliefPass(mat: T.MeshStandardMaterial, maps: Maps, code: string, specular?: string) {
   const prior = mat.onBeforeCompile
   mat.onBeforeCompile = (shader, renderer) => {
     prior.call(mat, shader, renderer)
@@ -1260,5 +1341,6 @@ function reliefPass(mat: T.MeshStandardMaterial, maps: Maps, code: string) {
       '#include <normal_fragment_maps>',
       '#include <normal_fragment_maps>\n' + code,
     )
+    if (specular) shader.fragmentShader = mixedSpecular(shader.fragmentShader, specular)
   }
 }

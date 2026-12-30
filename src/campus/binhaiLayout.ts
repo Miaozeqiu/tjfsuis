@@ -1,3 +1,4 @@
+import { machangdaoOpen } from './access'
 import { hall } from './lobby'
 import { cycleBays } from './cycles'
 import { dining } from './dining'
@@ -842,10 +843,10 @@ export function layoutBinhai(map: Campus) {
     x: 67,
     y: 188,
     name: '校车站',
-    detail: '马场道校区',
-    group: '校门',
+    detail: machangdaoOpen ? '马场道校区' : '位于学府路门内，沿路向北可到滨海主楼。',
+    group: machangdaoOpen ? '校门' : '生活',
     stamp: false,
-    destination: 'machangdao',
+    destination: machangdaoOpen ? 'machangdao' : undefined,
   })
   // Prefer continuous walks, leaving the narrow garden paths available
   // for manual exploration and as connectors rather than through streets.

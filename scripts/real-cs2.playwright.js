@@ -131,6 +131,7 @@ async page => {
   const start = await state()
   check(Math.abs(start.zoom - 74) < .01 && Math.abs(start.eye[1] - 1.715) < .01, 'Plaza lens or eye height')
   check(start.bakedFloor, 'Lobby did not switch to the baked floor')
+  check(Math.abs(start.sun - Math.PI * 1.78) < .01, 'Scene key does not match the baked radiance')
   check(
     files.length === 1 && files[0].includes(start.native ? '/viewmodels' : '/strafe'),
     'Unexpected requests ' + JSON.stringify(files),
@@ -251,7 +252,7 @@ async page => {
   await mode('COD 模式').click()
   await ready('HK416')
   const field = await state()
-  check(Math.abs(field.zoom - 61) < .01 && field.lightDepth === 19 && !field.bakedFloor && Math.abs(field.sun - 4.05) < .01,
+  check(Math.abs(field.zoom - 61) < .01 && field.lightDepth === 19 && !field.bakedFloor && Math.abs(field.sun - 4.21) < .01,
     'Match lens or lighting leaked into another kit')
   await key('2')
   await ready('MP9')

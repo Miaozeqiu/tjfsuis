@@ -31,11 +31,11 @@ onBeforeUnmount(() => dialog.value?.close())
         <img :src="assetUrl('/tower.svg')" alt="" width="46" height="46" />
         <div>
           <h2 id="walk-title">{{ panel === 'menu' ? '漫游菜单' : '切换场景' }}</h2>
-          <small>天津外国语大学<span v-if="location"> · {{ location }}</span></small>
+          <small>{{ places.length === 1 ? places[0].label : '天津外国语大学' }}<span v-if="location"> · {{ location }}</span></small>
         </div>
         <button class="close-key" aria-label="关闭" @click="emit('close')"><PixelIcon name="close" /></button>
       </header>
-      <label v-if="panel === 'menu'" class="map-pick">
+      <label v-if="panel === 'menu' && places.length > 1" class="map-pick">
         {{ campus ? '所在校区' : '所在地图' }}
         <select aria-label="选择地图" :value="current" @change="emit('switch', ($event.target as HTMLSelectElement).value)">
           <option v-for="m in places" :key="m.mapKey" :value="m.mapKey">

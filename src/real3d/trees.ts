@@ -1,15 +1,31 @@
+import type { MobileBudget } from './mobile'
 import * as T from 'three'
+import { barkRelief } from './bark'
+import { branchMaterial, branchUv, shootOutline } from './branchlets'
+import { leafTips, tipMaterial } from './leafTips'
+import { formTree, smoothLeader } from './treeForm'
+import { markLeafDepth } from './treeShade'
+import { shootExposure } from './shootExposure'
 import { stepPath } from '../campus/lakeWalk'
 import { breeze, droop, sprayMaterial, sprays } from './sprays'
 import type { TreeSite } from '../binhai3d/scenery'
 
 // Thin the same EZ-Tree shoots at each range. They retain their attachment
 // points and crown normals, including when viewed from above.
-function shoots(source: T.BufferGeometry, level: number, willow: boolean, nested = false) {
+function shoots(
+  source: T.BufferGeometry,
+  level: number,
+  willow: boolean,
+  exposure?: Uint8Array,
+  atlasRow = 0,
+) {
+  const nested = !!exposure
   const stride = nested ? 4 ** level : [1, 7, 37][level],
     scale = nested ? 1 : [1, 1.97, 3.75][level]
   const anchors: number[] = [],
     positions: number[] = [],
+    frames: number[] = [],
+    access: number[] = [],
     uv: number[] = [],
     indices: number[] = [],
     colors: number[] = [],
@@ -31,7 +47,7 @@ function shoots(source: T.BufferGeometry, level: number, willow: boolean, nested
     base.fromBufferAttribute(p, j + 1).lerp(pos.fromBufferAttribute(p, j + 2), 0.5)
     const first = positions.length / 3
     if (nested) {
-      // The photographed spray grows along the centre of the UV rectangle.
+      // The compound shoot grows along the centre of the UV rectangle.
       // Keep that rib fixed. Roll the two sides back and twist the tip so a
       // grazing view still sees leaf area. The shadow pass shares this mesh.
       across.fromBufferAttribute(p, j + 2).sub(base)
@@ -40,11 +56,12 @@ function shoots(source: T.BufferGeometry, level: number, willow: boolean, nested
       base.lerp(tip, 0.5)
       crown.fromBufferAttribute(normal, j)
       plane.crossVectors(across, along).normalize()
-      if (plane.dot(crown) < 0) plane.negate()
+      const handed = plane.dot(crown) < 0 ? -1 : 1
+      plane.multiplyScalar(handed)
       const radius = across.length()
       across.normalize()
       const rank = ((j / 4) * 0.61803398875) % 1
-      const roll = 0.32 + 0.47 * rank,
+      const roll = 0.31 + 0.57 * rank,
         twist = 0.36 * Math.sin(j * 1.733)
       const anchorY = base.y - (willow ? droop(base.x, base.z) : 0)
       // Subdivide only the fine shoots which shrink away first. The middle
@@ -56,7 +73,10 @@ function shoots(source: T.BufferGeometry, level: number, willow: boolean, nested
           const end = 1 - row / (rows - 1)
           const curve = 4 * end * (1 - end)
           const angle = side * roll * (1 - 0.37 * curve) + (end - 0.5) * 2 * twist
-          const reach = radius * side
+          // Trim fully transparent corners in both position and UV space.
+          // Keep the more heavily mip-filtered coarse levels padded.
+          const offset = level === 0 ? side * shootOutline[atlasRow][row] : side
+          const reach = radius * offset
           pos
             .copy(base)
             .addScaledVector(along, end - 0.5)
@@ -65,15 +85,18 @@ function shoots(source: T.BufferGeometry, level: number, willow: boolean, nested
           if (willow) pos.y -= droop(pos.x, pos.z)
           bent
             .copy(crown)
-            .lerp(plane, 0.23)
+            .lerp(plane, 0.41)
             .addScaledVector(along, ((end - 0.5) * 0.69) / along.length())
-            .addScaledVector(across, 0.73 * Math.sin(angle))
+            .addScaledVector(across, 0.73 * Math.sin(angle) * Math.abs(offset))
             .normalize()
           anchors.push(base.x, anchorY, base.z, rank)
+          access.push(exposure[j / 4])
+          const uSign = twist < 0 ? -1 : 1
+          frames.push(across.x * uSign, across.y * uSign, across.z * uSign, handed * uSign * (atlasRow + 1))
           positions.push(pos.x, pos.y, pos.z)
           normals.push(bent.x, bent.y, bent.z)
           colors.push(color.getX(j), color.getY(j), color.getZ(j))
-          uv.push(0.5 + side * (twist < 0 ? -0.5 : 0.5), end)
+          uv.push(0.5 + offset * (twist < 0 ? -0.5 : 0.5), end)
         }
       }
       for (let col = 0; col < 2; col++) {
@@ -108,6 +131,25 @@ function shoots(source: T.BufferGeometry, level: number, willow: boolean, nested
   const g = new T.BufferGeometry()
   for (const [name, arr] of Object.entries({ position: positions, normal: normals, uv, color: colors }))
     g.setAttribute(name, new T.Float32BufferAttribute(arr, name === 'uv' ? 2 : 3))
+  if (nested) {
+    g.setAttribute('span', new T.Float32BufferAttribute(frames, 4))
+    g.setAttribute('skyAccess', new T.Uint8BufferAttribute(access, 1, true))
+    // Bound the widest possible cover at this level, not only the rest
+    // position. This also covers the stem while the shoot is growing.
+    const bounds = new T.Box3()
+    const scale = [1.2, 1.87, 3.07][level]
+    for (let i = 0; i < anchors.length / 4; i++) {
+      base.fromArray(anchors, i * 4)
+      pos
+        .fromArray(positions, i * 3)
+        .sub(base)
+        .multiplyScalar(scale)
+        .add(base)
+      bounds.expandByPoint(base)
+      bounds.expandByPoint(pos)
+    }
+    g.boundingBox = bounds.expandByScalar(0.026)
+  }
   g.setAttribute('twig', new T.Float32BufferAttribute(anchors, 4))
   g.setIndex(indices)
   return g
@@ -132,38 +174,48 @@ const shootWind =
   `
   transformed.y+=.0023*sin(leafTime*3.1+phase+twig.x*26.)*uv.y*min(1.,treeMask.w);
 `
+// Filter the foliage shadow at its light-space footprint. Use the twig as
+// the seed so the pattern never swims with the screen or a sun-map recenter.
+const sunCoverage = `
+  float footprint=length(fwidth(vMapUv)*vec2(textureSize(map,0)));
+  float subpixel=smoothstep(6.,38.,footprint);
+  float cutoff=mix(.51,.503,subpixel)+leafRank*(.126+.118*subpixel);
+  if(diffuseColor.a<cutoff)discard;
+`
 function leafDepth(wind: T.IUniform<number>, nested: boolean, map: T.Texture | null) {
   const depth = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, map, alphaTest: 0.5 })
   depth.customProgramCacheKey = () => 'foliage-depth-' + nested
   depth.onBeforeCompile = (shader) => {
     shader.uniforms.leafTime = wind
     shader.vertexShader =
-      'attribute vec4 twig,treeMask; uniform float leafTime;\n' +
+      'attribute vec4 twig,treeMask,span; uniform float leafTime; varying float leafRank;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `
       #include <begin_vertex>
-      ${nested ? scaleShoot + shootWind : breeze}
+      ${nested ? scaleShoot + shootWind + branchUv + 'leafRank=pattern-.5;' : breeze}
       ${nested ? '' : transition}
     `,
       )
+    if (nested)
+      shader.fragmentShader =
+        'varying float leafRank;\n' +
+        markLeafDepth(shader.fragmentShader.replace('#include <alphatest_fragment>', sunCoverage))
   }
   return depth
 }
 
-function leafMaterial(map: T.Texture, level: number, wind: T.IUniform<number>, autumn: boolean) {
-  const material = autumn
-    ? new T.MeshPhysicalMaterial({ roughness: 0.88, specularIntensity: 0.09 })
-    : new T.MeshStandardMaterial({ roughness: 0.79 })
-  material.setValues({
+function leafMaterial(map: T.Texture, level: number, wind: T.IUniform<number>) {
+  const material = new T.MeshStandardMaterial({
+    roughness: 0.79,
     map,
-    alphaTest: autumn ? 0.3 : level ? 0.31 : 0.36,
+    alphaTest: level ? 0.31 : 0.36,
     vertexColors: true,
     side: T.DoubleSide,
     alphaToCoverage: true,
     envMapIntensity: 0.3,
   })
-  material.customProgramCacheKey = () => 'leaves-' + level + '-' + autumn
+  material.customProgramCacheKey = () => 'leaves-' + level
   material.onBeforeCompile = (shader) => {
     shader.uniforms.leafTime = wind
 
@@ -173,28 +225,12 @@ function leafMaterial(map: T.Texture, level: number, wind: T.IUniform<number>, a
         '#include <begin_vertex>',
         `
       #include <begin_vertex>
-      ${autumn ? scaleShoot + shootWind : breeze}
+      ${breeze}
       vec3 normalW=normalize(mat3(instanceMatrix)*normal);
       leafMask=treeMask;
-      ${autumn ? '' : 'transformed.y+=.0023*sin(leafTime*3.1+phase+position.x*26.)*uv.y;' + transition}
+      transformed.y+=.0023*sin(leafTime*3.1+phase+position.x*26.)*uv.y;
+      ${transition}
       shootLight=.35+.65*max(0.,normalW.y);
-      ${
-        autumn
-          ? `
-      // Work in the unscaled crown rather than screen space. A branch close
-      // to the centre is screened by more leaves than an exposed treetop.
-      vec3 localCrown=(twig.xyz-vec3(0.,.636,0.))*vec3(2.07,2.55,2.07);
-      float shell=smoothstep(.16,.97,dot(localCrown,localCrown));
-      float upper=smoothstep(.31,.93,twig.y);
-      shootLight*=.68+.20*shell+.19*upper;
-      // The same branch retains its autumn colour across all three LODs.
-      float flush=upper*.57+.43*shell;
-      float deciduous=smoothstep(.95,2.1,instanceColor.r/max(.05,instanceColor.g));
-      vColor.rgb*=mix(vec3(.82,.93,.95),vec3(1.24,1.09,.82),flush)*(.89+.14*shell);
-      vColor.rgb*=mix(vec3(1.),mix(vec3(.66,.86,.98),vec3(1.47,1.21,.64),flush),deciduous);
-      `
-          : ''
-      }
     `,
       )
     shader.fragmentShader =
@@ -205,7 +241,7 @@ function leafMaterial(map: T.Texture, level: number, wind: T.IUniform<number>, a
           `
         #include <color_fragment>
         ${
-          level && !autumn
+          level
             ? `
         // Aerial mip levels can otherwise pick up sky blue in leaf gaps.
         vec3 rgb=diffuseColor.rgb;
@@ -218,20 +254,7 @@ function leafMaterial(map: T.Texture, level: number, wind: T.IUniform<number>, a
         `
             : ''
         }
-        ${
-          autumn
-            ? `
-        // Soften the baked illumination in the photographs before applying
-        // the live sun. Retain the dark veins and the pigment of autumn leaves.
-        vec3 leaf=diffuseColor.rgb;
-        float value=dot(leaf,vec3(.24,.66,.10));
-        float gold=smoothstep(1.02,1.8,vColor.r/max(.05,vColor.g));
-        leaf=mix(vec3(value),leaf,mix(.74,.89,gold));
-        leaf*=mix(vec3(1.08,.89,.76),vec3(1.,.96,.86),gold);
-        diffuseColor.rgb=leaf*(.89+.31*shootLight)/(1.+1.36*value);
-        `
-            : 'diffuseColor.rgb*=.73+.41*shootLight;'
-        }
+        diffuseColor.rgb*=.73+.41*shootLight;
         diffuseColor.rgb+=leafMask.rgb*shootLight*mix(.52,1.,diffuseColor.a);
      `,
         )
@@ -244,25 +267,7 @@ function leafMaterial(map: T.Texture, level: number, wind: T.IUniform<number>, a
           #if defined(ALPHA_TO_COVERAGE) && defined(USE_ALPHATEST) && defined(USE_MAP)
             vec2 footprint=fwidth(vMapUv)*vec2(textureSize(map,0));
             float feather=mix(.19,.41,smoothstep(.75,9.,length(footprint)));
-            ${
-              autumn
-                ? `
-            // Fade slivers when a nearby spray turns nearly edge-on.
-            // Use the geometric plane here, not the smoothed crown normal.
-            vec3 face=cross(dFdx(vViewPosition),dFdy(vViewPosition));
-            float facing=abs(dot(normalize(face),normalize(vViewPosition)));
-            diffuseColor.a*=mix(smoothstep(.025,.23,facing),1.,smoothstep(5.,16.,length(vViewPosition)));
-            float blur=smoothstep(18.,242.,length(footprint));
-            float cut=alphaTest-blur*.181;
-            diffuseColor.a=smoothstep(cut,cut+feather-.147*blur,diffuseColor.a);
-            // Metal dithers fractional coverage on alternating pixels. Bias
-            // towards 4x sample levels, retaining a continuous residual so
-            // single-sample render targets keep the original half-alpha edge.
-            float coverage=.25*floor(4.*diffuseColor.a+.5);
-            diffuseColor.a=mix(coverage,diffuseColor.a,.16);
-            `
-                : 'diffuseColor.a=smoothstep(alphaTest,alphaTest+feather,diffuseColor.a);'
-            }
+            diffuseColor.a=smoothstep(alphaTest,alphaTest+feather,diffuseColor.a);
             if(diffuseColor.a==0.)discard;
             #undef USE_ALPHATEST
           #endif
@@ -285,35 +290,9 @@ function leafMaterial(map: T.Texture, level: number, wind: T.IUniform<number>, a
         // A single directional sun. Use the actual shadow-filtered
         // incident irradiance, including the shade behind buildings.
         #if NUM_DIR_LIGHTS > 0
-          ${
-            autumn
-              ? `
-          // A16 and A18. The outer, sunlit shoots have turned first.
-          // The lower green canopy receives mostly blue skylight.
-          float amber=smoothstep(.82,1.39,vColor.r/max(.05,vColor.g));
-          reflectedLight.directDiffuse*=mix(vec3(.78,.84,.78),vec3(1.,.92,.72),amber);
-          irradiance*=mix(vec3(.92,.95,1.08),vec3(.98,1.,.87),amber);
-          // The south row faces a broad pale square. Diffuse return reaches
-          // below the crown even when the low sun is occluded by other trees.
-          vec3 treePoint=cameraPosition-vViewPosition*mat3(viewMatrix);
-          float courtLight=(1.-smoothstep(3.,10.,abs(treePoint.z-87.)))*
-            (1.-smoothstep(49.,61.,abs(treePoint.x)))*smoothstep(0.,3.,treePoint.y);
-          irradiance+=vec3(1.06,.97,.81)*courtLight*(1.32-.62*shootLight);
-          `
-              : ''
-          }
           float back=max(0.,-dot(normal,directLight.direction));
           float forward=pow(max(0.,dot(-geometryViewDir,directLight.direction)),4.);
-          ${
-            autumn
-              ? `
-          // Thin leaves transmit filtered sunlight from behind. Do not add a
-          // second sun lobe to the lit side or light occluded branch tips.
-          float scatter=(.099+.192*forward)*back*(.37+.72*shootLight);
-          scatter*=1.+.43*amber;
-          `
-              : 'float scatter=(.046+.34*forward)*(.23+.84*back)*shootLight;'
-          }
+          float scatter=(.046+.34*forward)*(.23+.84*back)*shootLight;
           reflectedLight.directDiffuse+=diffuseColor.rgb*directLight.color*vec3(1.07,1.,.54)*scatter;
         #endif
      `,
@@ -344,6 +323,10 @@ function branchAxes(wood: T.BufferGeometry) {
     v = new T.Vector3()
   const primary = index.getX(primaryEnd),
     secondary = index.getX(secondaryEnd)
+  // The source geometry mirrors the bark every segment. Follow each ring
+  // continuously in trunk space, including the vertical lean of the leader.
+  const lastRing = new T.Vector3()
+  let distance = 0
   for (let i = 0; i < p.count; ) {
     // The UV seam duplicates the first vertex at u=1.
     let end = i
@@ -352,14 +335,59 @@ function branchAxes(wood: T.BufferGeometry) {
     if (end === i || end === p.count) throw Error('Invalid tree ring')
     centre.divideScalar(end - i)
     const tier = i < primary ? 0 : i < secondary ? 1 : 2
-    for (; i <= end; i++) axes.setXYZW(i, centre.x, centre.y, centre.z, tier)
+    distance += centre.distanceTo(lastRing)
+    lastRing.copy(centre)
+    for (; i <= end; i++) {
+      uv.setY(i, distance * 5.8)
+      axes.setXYZW(i, centre.x, centre.y, centre.z, tier)
+    }
   }
   return axes
 }
+// The leader and primary branches are tube strips. At their projected
+// diameter below a few pixels, reuse the original rings and seam vertices,
+// sampling fewer sides around the circumference. Keep all branch endpoints
+// on the same axis as the leaves and use the same indices for depth.
+function stemIndices(wood: T.BufferGeometry, far: boolean) {
+  const ix = wood.index!
+  const end = far ? primaryEnd : secondaryEnd
+  const indices: number[] = []
+  for (let i = 0; i < end; ) {
+    const first = ix.getX(i)
+    const stride = ix.getX(i + 1) - first
+    const segments = stride - 1
+    const step = 6 * segments
+    let rings = 1
+    i += step
+    while (i < end && ix.getX(i) === first + rings * stride) {
+      rings++
+      i += step
+    }
+    const main = segments === 10
+    const sides = main ? (far ? 5 : 10) : Math.min(segments, far ? 3 : 4)
+    const spacing = main && !far ? 1 : far && !main ? 3 : 2
+    for (let j = 0; j < rings; j += spacing) {
+      const a = first + j * stride
+      const b = first + Math.min(rings, j + spacing) * stride
+      for (let k = 0; k < sides; k++) {
+        const u = Math.round((k * segments) / sides)
+        const v = Math.round(((k + 1) * segments) / sides)
+        indices.push(a + u, b + u, a + v, a + v, b + u, b + v)
+      }
+    }
+  }
+  return indices
+}
+
 const axisHeader = 'attribute vec4 branchAxis; attribute vec2 thinning;\n'
 const taper = `
   float fade=branchAxis.w>1.5?thinning.x:(branchAxis.w>.5?thinning.y:0.);
   transformed=mix(position,branchAxis.xyz,fade);
+  // Local bends disappear below the first fork. Use the ring centre so
+  // thinning a branch never shears its cross-section or moves a root.
+  float t=clamp(branchAxis.y*2.95,0.,1.);
+  vec2 bias=fract(instanceMatrix[3].xz*vec2(.732,.569)+instanceMatrix[3].zx*.24)-.5;
+  transformed.xz+=bias*t*t*(1.-t)*(1.-t)*.34;
 `
 const limbWind = breeze.replaceAll('position.', 'transformed.')
 function limbDepth(wind: T.IUniform<number>) {
@@ -374,13 +402,67 @@ function limbDepth(wind: T.IUniform<number>) {
   return mat
 }
 
-export function photoTrees(model: T.Group, maps: Record<string, T.Texture>, autumn = false) {
+// A long orbit can put the camera inside an otherwise distant tree. Let
+// close shoots fold towards their individual sockets instead of cutting
+// holes in the entire crown. The lower trunk retains its full diameter.
+// Shadow casters and secondary cameras still see the unmodified tree.
+function clearOrbit(material: T.Material, pivot: 'branchAxis.xyz' | 'twig.xyz' | 'socket') {
+  const radius = { value: 0 }
+  const reach =
+    pivot === 'branchAxis.xyz' ? 'orbitRadius * mix(.015,1.,smoothstep(.24,.48,branchAxis.y))' : 'orbitRadius'
+  const before = material.onBeforeRender
+  material.onBeforeRender = function (renderer, scene, camera, geometry, object, group) {
+    before.call(this, renderer, scene, camera, geometry, object, group)
+    const arm = camera.userData.orbitDistance ?? 0
+    radius.value =
+      4.1 * T.MathUtils.smoothstep(arm, 4.8, 17) * T.MathUtils.smoothstep(camera.position.y, 2.25, 4.85)
+  }
+  const compile = material.onBeforeCompile
+  const key = material.customProgramCacheKey()
+  material.customProgramCacheKey = () => key + ':orbit:' + pivot
+  material.onBeforeCompile = function (shader, renderer) {
+    compile.call(this, shader, renderer)
+    shader.uniforms.orbitRadius = radius
+    shader.vertexShader =
+      'uniform float orbitRadius;\n' +
+      shader.vertexShader.replace(
+        '#include <project_vertex>',
+        `
+        if (orbitRadius > .01) {
+          vec3 at = (modelViewMatrix * (instanceMatrix * vec4(${pivot},1.))).xyz;
+          float reach = ${reach};
+          float keep = smoothstep(reach*.52,reach,length(vec3(at.xy*1.68,at.z)));
+          transformed = mix(${pivot},transformed,keep);
+        }
+        #include <project_vertex>
+        `,
+      )
+  }
+}
+
+export function photoTrees(
+  model: T.Group,
+  maps: Record<string, T.Texture>,
+  autumn = false,
+  sun = { value: new T.Vector2(1, 910) },
+  budget?: MobileBudget,
+) {
   const wind = { value: 0 },
     willowTint = new T.Color(0.144, 0.262, 0.063)
+  type Tree = {
+    site: TreeSite
+    matrix: T.Matrix4
+    tone: T.Color
+    bloom?: T.Color
+    range: number
+    distanceSq: number
+  }
+  const rows = new WeakMap<T.InstancedMesh, { order: Tree[]; previous: Tree[] }>()
   const batches: {
-    sites: { site: TreeSite; matrix: T.Matrix4; tone: T.Color; bloom?: T.Color; range: number }[]
+    sites: Tree[]
     spread: number
     tips?: T.InstancedMesh
+    blades?: T.InstancedMesh
     levels: T.InstancedMesh[][]
   }[] = []
   function plant(scene: T.Scene, sites: TreeSite[]) {
@@ -390,12 +472,14 @@ export function photoTrees(model: T.Group, maps: Record<string, T.Texture>, autu
     const bark = new T.MeshStandardMaterial({
       map: maps.bark,
       normalMap: maps.barkNormal,
-      roughness: 0.88,
+      roughnessMap: maps.barkArm ?? null,
+      aoMap: maps.barkArm ?? null,
+      roughness: maps.barkArm ? 1 : 0.88,
       envMapIntensity: 0.38,
     })
-    bark.normalScale.set(0.63, 0.63)
+    bark.normalScale.setScalar(autumn ? 0.94 : 0.63)
     const flowers = sprayMaterial(wind),
-      willowLeaves = sprayMaterial(wind, true)
+      willowLeaves = sprayMaterial(wind, true, maps.veins, sun)
     const barkDepth = autumn ? limbDepth(wind) : undefined
     bark.customProgramCacheKey = () => 'stem-' + autumn + '-' + !!maps.facades
     bark.onBeforeCompile = (shader) => {
@@ -408,8 +492,23 @@ export function photoTrees(model: T.Group, maps: Record<string, T.Texture>, autu
         #include <begin_vertex>
         ${autumn ? taper + limbWind : breeze}
         stemLocal=transformed*vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+        ${
+          autumn
+            ? `
+        float offset=fract(dot(instanceMatrix[3].xz,vec2(.735,.427)));
+        vMapUv+=vec2(offset,.72*offset);
+        #ifdef USE_NORMALMAP
+          vNormalMapUv=vMapUv;
+        #endif
+        #ifdef USE_ROUGHNESSMAP
+          vRoughnessMapUv=vMapUv;
+          vAoMapUv=vMapUv;
+        #endif
+        `
+            : ''
+        }
         float base=1.-smoothstep(.03,.91,stemLocal.y);
-        transformed.xz*=1.+base*(.3+.16*sin(5.*atan(position.z,position.x)));
+        ${autumn ? '' : 'transformed.xz*=1.+base*(.3+.16*sin(5.*atan(position.z,position.x)));'}
       `,
         )
       shader.uniforms.leafTime = wind
@@ -421,35 +520,88 @@ export function photoTrees(model: T.Group, maps: Record<string, T.Texture>, autu
         #include <color_fragment>
         // M22: the lower metre is limewashed. Retain fissures and dark
         // patches where rain and soil have eroded the coating.
-        float y=stemLocal.y, grain=texture2D(map,vMapUv*1.37).g;
+        vec2 woodUv=${autumn && maps.barkHeight && maps.barkArm && maps.barkNormal ? 'barkUV' : 'vMapUv'};
+        float y=stemLocal.y, grain=texture2D(map,woodUv*1.37).g;
         float edge=1.34+.027*sin(vMapUv.x*38.)+.078*grain;
         float lime=(1.-smoothstep(edge-.04,edge+.017,y))*smoothstep(.06,.33,y);
         float wet=smoothstep(.11,.69,y);
         diffuseColor.rgb*=mix(vec3(.44,.46,.4),vec3(1.23,1.23,1.26),wet);
+        ${
+          autumn
+            ? `
+        vec2 ridgeUv=vec2(woodUv.x*3.,y*.34+grain*.16);
+        float fissure=texture2D(map,ridgeUv).g;
+        float streaks=smoothstep(.054,.309,fissure+.31*grain);
+        float weathered=smoothstep(.14,.81,grain*1.5+.31*streaks);
+        diffuseColor.rgb*=mix(vec3(.75,.87,.94),vec3(1.31,1.23,1.13),weathered);
+        float channel=smoothstep(.012,.109,fissure);
+        float lichens=smoothstep(.16,.33,grain+.18*fissure)*(1.-smoothstep(.42,2.25,y));
+        diffuseColor.rgb*=vec3(.78,.79,.79)+channel*vec3(.49,.47,.42);
+        diffuseColor.rgb+=vec3(.035,.032,.029)*(.36+.64*streaks)*smoothstep(.04,.66,y);
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.116,.125,.057),.32*lichens);
+        diffuseColor.rgb*=.61+.39*smoothstep(.006,.164,y+.039*grain);
+        `
+            : ''
+        }
         ${maps.facades ? '' : 'diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.76,.73,.67),lime*clamp(.28+grain*1.9,.27,.92));'}
       `,
         )
+      if (autumn && maps.barkArm && maps.barkNormal) {
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `
+            #include <roughnessmap_fragment>
+            roughnessFactor=clamp(roughnessFactor+.061*lichens-.103*(1.-wet)-.049*channel,.57,.99);
+          `,
+          )
+          .replace(
+            '#include <normal_fragment_maps>',
+            `
+            #include <normal_fragment_maps>
+            // The darker, longitudinal grain must cast the same relief
+            // regardless of the random per-tree texture offset.
+            vec2 ridge=texture2D(normalMap,ridgeUv).xy*2.-1.;
+            float nearWood=1.-smoothstep(8.,35.,length(vViewPosition));
+            normal=normalize(normal+tbn*vec3(ridge*vec2(.61,.24)*nearWood,0.));
+          `,
+          )
+      }
     }
-    const mat = [maps.ash, maps.oak].map((map) =>
-      (autumn ? [map, map, map] : [map, maps.branches, maps.branches]).map((tex, i) =>
-        leafMaterial(tex, i, wind, autumn),
-      ),
-    )
-    for (let id = 0; id < 5; id++) {
-      const parts = sites.filter(
-        (s) => (s.willow ? 4 : Math.abs(Math.floor(s.x * 73 + s.z * 57 + s.index * 9)) % 4) === id,
-      )
+    const mat = autumn
+      ? [branchMaterial(maps, wind, sun, scaleShoot + shootWind)]
+      : [maps.ash, maps.oak].flatMap((map) =>
+          [map, maps.branches, maps.branches].map((tex, i) => leafMaterial(tex, i, wind)),
+        )
+    const folded = autumn ? tipMaterial(wind, sun, maps.veins) : null
+    if (folded) {
+      for (const m of [bark, folded, willowLeaves, flowers]) m.userData.grove = true
+      barkRelief(bark, maps.barkHeight)
+      clearOrbit(bark, 'branchAxis.xyz')
+      clearOrbit(mat[0], 'twig.xyz')
+      clearOrbit(folded, 'socket')
+    }
+    function shapeId(s: TreeSite) {
+      if (s.willow) return 4
+      if (autumn && s.x > -84 && s.x < -11 && Math.abs(s.z + 191.32) < 0.41) return 5
+      return Math.abs(Math.floor(s.x * 73 + s.z * 57 + s.index * 9)) % 4
+    }
+    for (let id = 0; id < (autumn ? 6 : 5); id++) {
+      const parts = sites.filter((s) => shapeId(s) === id)
       if (!parts.length) continue
-      const species = id === 4 ? 2 : id
+      const species = id === 4 ? 2 : id === 5 ? 0 : id
       const geometry = (key: string) => (model.getObjectByName(key + species) as T.Mesh).geometry
       const wood = geometry('wood').clone()
+      const leaf = geometry('leaf').clone()
+      if (autumn && id !== 4) formTree(wood, leaf, id)
+      const exposure = autumn ? shootExposure(leaf, id === 4) : undefined
       const p = wood.attributes.position
       if (id === 4) for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) - droop(p.getX(i), p.getZ(i)))
       if (autumn) wood.setAttribute('branchAxis', branchAxes(wood))
       const adorned = parts.filter((s) => s.bloom || s.willow)
       const tips = adorned.length
         ? new T.InstancedMesh(
-            sprays(geometry('leaf'), id === 4),
+            sprays(leaf, id === 4, autumn && (!budget || id === 4), budget?.lite ? 0.45 : budget ? 0.72 : 1),
             id === 4 ? willowLeaves : flowers,
             adorned.length,
           )
@@ -464,28 +616,52 @@ export function photoTrees(model: T.Group, maps: Record<string, T.Texture>, autu
         tips.userData.plant = true
         scene.add(tips)
       }
+      const spread = species % 2 === 0 ? 1.19 : 1.08
+      const blades =
+        folded && !budget?.lite && id !== 4
+          ? new T.InstancedMesh(leafTips(leaf, spread, id, parts.length), folded, parts.length)
+          : undefined
+      if (blades) {
+        blades.name = 'shoot-tips-' + id
+        blades.frustumCulled = false
+        blades.receiveShadow = true
+        blades.instanceMatrix.setUsage(T.DynamicDrawUsage)
+        blades.count = 0
+        blades.setColorAt(0, new T.Color())
+        blades.userData.plant = true
+        blades.renderOrder = 8
+        scene.add(blades)
+      }
       const levels = [0, 1, 2].map((level) => {
         const sticks = wood.clone()
         // EZ-Tree emits branches breadth first. Omit the finest twigs at distance.
         if (autumn) {
+          if (!level) smoothLeader(sticks)
           sticks.setAttribute(
             'thinning',
             new T.InstancedBufferAttribute(new Float32Array(parts.length * 2), 2).setUsage(
               T.DynamicDrawUsage,
             ),
           )
-          sticks.setDrawRange(0, [Infinity, secondaryEnd, primaryEnd][level])
+          if (level) sticks.setIndex(stemIndices(wood, level === 2))
+          sticks.computeBoundingBox()
+          // Trunk bend, taper and wind all stay inside this margin.
+          sticks.boundingBox!.expandByScalar(0.032)
         } else sticks.setDrawRange(0, [Infinity, 2484, 534][level])
+        const leaves = mat[autumn ? 0 : (species % 2) * 3 + level]
         const pair = [
           new T.InstancedMesh(sticks, bark, parts.length),
           new T.InstancedMesh(
-            shoots(geometry('leaf'), level, id === 4, autumn),
-            mat[species % 2][level],
+            shoots(leaf, level, id === 4, exposure, id === 4 ? 2 : id === 5 ? 3 : species % 2),
+            leaves,
             parts.length,
           ),
         ]
         if (barkDepth) pair[0].customDepthMaterial = barkDepth
-        pair[1].customDepthMaterial = leafDepth(wind, autumn, mat[species % 2][level].map)
+        // Fill opaque depth before evaluating coverage and lighting on
+        // overlapping leaf surfaces hidden by walls and trunks.
+        if (autumn) pair[1].renderOrder = 7 + level * 0.2
+        pair[1].customDepthMaterial = leafDepth(wind, autumn, leaves.map)
         pair[1].geometry.setAttribute(
           'treeMask',
           new T.InstancedBufferAttribute(new Float32Array(parts.length * 4), 4).setUsage(T.DynamicDrawUsage),
@@ -498,6 +674,8 @@ export function photoTrees(model: T.Group, maps: Record<string, T.Texture>, autu
           mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
           mesh.count = 0
           mesh.setColorAt(0, new T.Color())
+          mesh.instanceColor!.setUsage(T.DynamicDrawUsage)
+          rows.set(mesh, { order: [], previous: [] })
           scene.add(mesh)
         })
         return pair
@@ -557,6 +735,22 @@ export function photoTrees(model: T.Group, maps: Record<string, T.Texture>, autu
             h = Math.min(h, 6.84 + 2.37 * sample)
           }
         }
+        // Keep branches off the metal roof and the two tapering ends
+        // of the history wall. The tree and its lighting proxy share size.
+        if (maps.facades && x > -108 && x < -81 && z > 19 && z < 54) {
+          const besideWall = x > -93 && z > 21 && z < 48
+          width = Math.min(width, (besideWall ? 3.45 : 4.7) + sample * 1.18)
+          h = Math.min(h, (besideWall ? 4.1 : 5.97) + sample * 1.63)
+        }
+        if (id === 5) {
+          h = 9.44 + sample * 2.27
+          width = 4.27 + sample * 0.87
+        }
+        const boulevard = autumn && Math.abs(ax - 8.85) < 0.1 && z < -100
+        if (boulevard) {
+          h = Math.max(h, 7.33 + 1.56 * sample)
+          width = Math.max(width, 6.02 + 0.97 * sample)
+        }
         const bloom = site.bloom ? new T.Color(site.bloom) : undefined
         const matrix = new T.Matrix4()
           .makeRotationY(site.form?.azimuth ?? angle)
@@ -566,6 +760,13 @@ export function photoTrees(model: T.Group, maps: Record<string, T.Texture>, autu
         // meshes have unit height. Shear wood, sprays and shadows together,
         // leaving the root and the walking clearance at ground level intact.
         if (site.form) matrix.elements[4] += site.form.leanX
+        else if (autumn) {
+          // Trunks lean towards gaps in their row. Shift all attached
+          // shoots and flowers by exactly the same amount as the leader.
+          const lean = (site.treePit || site.avenue ? 0.021 : 0.058) * Math.min(width, h)
+          matrix.elements[4] += lean * Math.sin(4.617 * z - 1.659 * x)
+          matrix.elements[6] += lean * Math.sin(8.32 * x + 2.749 * z)
+        }
         const gold = 0.15 * Math.sin(index * 1.81 + x)
         const tone = new T.Color(0.86 + gold, 0.86 + 0.08 * Math.cos(z), 0.72 - gold)
         // The deciduous belt alongside the academic court is turning
@@ -586,11 +787,28 @@ export function photoTrees(model: T.Group, maps: Record<string, T.Texture>, autu
           tone.setRGB(1.59 + sample * 2.38, 1.03 + 0.26 * sample, 0.29 + sample * 0.098)
         if (maps.facades && ax < 24 && z > 99 && z < 154)
           tone.setRGB(1.22 + 0.69 * sample, 1.38 + 0.29 * sample, 0.64)
+        if (autumn && !bloom && !site.willow) {
+          // Mature green, yellow-green and ochre crowns share a cooler
+          // interior. Vary whole groups rather than randomizing every leaf.
+          const season = 0.5 + 0.5 * Math.sin(x * 0.31 + z * 0.21 + sample * 2.37)
+          if (tone.r < 1.2) tone.multiply(new T.Color(0.94 + season * 0.77, 1.04 + 0.19 * sample, 1.21 - 0.37 * season))
+          if (boulevard || (x < -11 && x > -85 && Math.abs(z + 154) < 1))
+            tone.setRGB(1.23 + 2.04 * season, 1.14 + 0.21 * sample, 0.61 - 0.27 * season)
+          if (id === 5) tone.setRGB(0.75 + 0.16 * sample, 1.03 + 0.15 * sample, 0.98)
+        }
+        if (bloom && autumn) tone.setRGB(0.97 + 0.32 * sample, 0.93 + 0.18 * sample, 0.66)
         if (bloom) tone.multiplyScalar(0.81)
         if (!autumn && bloom && bloom.g < 0.045) tone.setRGB(1.52, 0.215, 0.496)
-        return { site: { ...site, width, h }, matrix, tone, bloom, range: 1 + 0.1 * Math.sin(x * 17 + z) }
+        return {
+          site: { ...site, width, h },
+          matrix,
+          tone,
+          bloom,
+          range: 1 + 0.1 * Math.sin(x * 17 + z),
+          distanceSq: 0,
+        }
       })
-      batches.push({ sites: instances, levels, tips, spread: species % 2 === 0 ? 1.19 : 1.08 })
+      batches.push({ sites: instances, levels, tips, blades, spread })
     }
   }
   // The landscape belt on the opposite shore used to be a row of
@@ -671,27 +889,110 @@ export function photoTrees(model: T.Group, maps: Record<string, T.Texture>, autu
   const sphere = new T.Sphere(),
     frustum = new T.Frustum(),
     pv = new T.Matrix4()
-  const brown = new T.Color(0.68, 0.65, 0.57)
+  const brown = autumn ? new T.Color(0.78, 0.747, 0.66) : new T.Color(0.68, 0.65, 0.57)
+  const canopyBox = new T.Box3()
+  const lastOrder = new T.Vector3(Infinity, Infinity, Infinity)
+  // The coarse tree sphere includes empty space below a crown and above
+  // the trunk. Test each part separately. Pack the narrower view first,
+  // so both cameras share one upload and the smaller pass draws a prefix.
+  let directFirst = false
+  function slot(
+    mesh: T.InstancedMesh,
+    mask: T.BufferAttribute | undefined,
+    item: Tree,
+    cull: boolean,
+    mirror?: T.Frustum | null,
+  ) {
+    if (cull) canopyBox.copy(mesh.geometry.boundingBox!).applyMatrix4(item.matrix)
+    const first = directFirst ? frustum : mirror
+    const second = directFirst ? mirror : frustum
+    const inPrefix = autumn && first && (!cull || first.intersectsBox(canopyBox))
+    if (cull && !inPrefix && !second?.intersectsBox(canopyBox)) return -1
+    const { order } = rows.get(mesh)!
+    const end = mesh.count++
+    const row = inPrefix ? mesh.userData.mirrorCount++ : end
+    if (row !== end) {
+      order[end] = order[row]
+      mask?.copyAt(end, mask, row)
+    }
+    order[row] = item
+    return row
+  }
+  // An individual tree never changes its transform or pigment. Moving
+  // the camera changes its slot and the continuous growth masks only.
+  // Compare after packing both cameras, before limiting the shorter draw.
+  function commit(mesh: T.InstancedMesh, trunk: boolean) {
+    const { order, previous } = rows.get(mesh)!
+    let first = mesh.count, end = 0
+    for (let i = 0; i < mesh.count; i++) {
+      const tree = order[i]
+      if (tree === previous[i]) continue
+      previous[i] = tree
+      mesh.setMatrixAt(i, tree.matrix)
+      mesh.setColorAt(i, trunk ? brown : tree.tone)
+      first = Math.min(first, i)
+      end = i + 1
+    }
+    if (end) {
+      for (const attribute of [mesh.instanceMatrix, mesh.instanceColor!]) {
+        attribute.addUpdateRange(first * attribute.itemSize, (end - first) * attribute.itemSize)
+        attribute.needsUpdate = true
+      }
+    }
+    const mask = mesh.geometry.getAttribute(trunk ? 'thinning' : 'treeMask') as T.InstancedBufferAttribute | undefined
+    if (mask) {
+      mask.clearUpdateRanges()
+      mask.addUpdateRange(0, mesh.count * mask.itemSize)
+      mask.needsUpdate = true
+    }
+  }
   let near = false
   function update(camera: T.PerspectiveCamera, time: number, height?: number,
-    skipTree?: ReturnType<typeof import('./visibility').walkVisibility>['skipTree']) {
-    const focal = autumn && height ? detailScale(camera, height) : 1
+    skipTree?: ReturnType<typeof import('./visibility').walkVisibility>['skipTree'],
+    mirror?: T.Frustum | null,
+    sort = true,
+  ) {
+    const focal = autumn && height ? detailScale(camera, height) * (budget?.lite ? 0.68 : budget ? 0.86 : 1) : 1
     wind.value = time
 
     near = false
     camera.updateMatrixWorld()
     frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
-    for (const { sites, levels, tips, spread } of batches) {
+    // Once the horizon leaves the top of the image most foliage belongs
+    // to the reflection. Avoid drawing the entire far bank a second time.
+    directFirst =
+      autumn &&
+      !!mirror &&
+      !!skipTree &&
+      camera.matrixWorld.elements[9] * camera.projectionMatrix.elements[5] > camera.matrixWorld.elements[5]
+    // A shaded foreground sample can reject leaves behind it. Keep the
+    // same order when panning, reflecting or refreshing the shadow map.
+    const order = sort && autumn && skipTree && lastOrder.distanceToSquared(camera.position) > 4
+    if (order) lastOrder.copy(camera.position)
+    for (const { sites, levels, tips, blades, spread } of batches) {
+      if (order) {
+        for (const item of sites)
+          item.distanceSq = (item.site.x - camera.position.x) ** 2 + (item.site.z - camera.position.z) ** 2
+        sites.sort((a, b) => a.distanceSq - b.distanceSq)
+      }
       if (tips) tips.count = 0
-      for (const pair of levels) for (const m of pair) m.count = 0
-      for (const { site, matrix, tone, range, bloom } of sites) {
+      if (blades) blades.count = 0
+      for (const pair of levels) {
+        pair[0].count = pair[1].count = 0
+        pair[0].userData.mirrorCount = pair[1].userData.mirrorCount = autumn && mirror ? 0 : undefined
+      }
+      for (const item of sites) {
+        const { site, matrix, tone, range, bloom } = item
         const lean = (site.form?.leanX ?? 0) * 0.5
         sphere.center.set(site.x + lean, site.h * 0.5, site.z)
         sphere.radius = Math.hypot(site.h * 0.52, site.width * 0.64 + Math.abs(lean))
         const visible = frustum.intersectsSphere(sphere)
         const d = sphere.center.distanceTo(camera.position) / range
-        // Retain off-screen trees casting shadows into the foreground.
-        if (!visible && d > 28) continue
+        // A downward view can see only the far bank's reflection. Keep
+        // those trees even on shadow refreshes when skipTree is disabled.
+        // An off-axis lens requests the full mirror with a null frustum.
+        const inView = visible || (autumn && (mirror === null || mirror?.intersectsSphere(sphere)))
+        if (!inView && d > 28) continue
         if (visible && d < 42) near = true
         if (skipTree) {
           const margin = site.width * .86 + Math.abs(lean) * 2 + 1
@@ -699,25 +1000,32 @@ export function photoTrees(model: T.Group, maps: Record<string, T.Texture>, autu
         }
         const size = T.MathUtils.clamp(Math.sqrt(site.h * site.width) / 8, 0.76, 1.34)
         const r = d / (size * focal)
-        const first = T.MathUtils.smoothstep(r, 34, 76)
-        const second = T.MathUtils.smoothstep(r, 90, 181)
+        // Fade the finest sprays before they become subpixel. Keep the
+        // transitions wide enough to transfer area between generations.
+        const first = T.MathUtils.smoothstep(r, 25, 62)
+        const second = T.MathUtils.smoothstep(r, 72, 136)
         const level = autumn ? (first < 1 ? 0 : second < 1 ? 1 : 2) : d < 53 ? 0 : d < 132 ? 1 : 2
         const trunk = levels[level][0]
-        const i = trunk.count++
-        if (autumn) trunk.geometry.getAttribute('thinning').setXY(i, first, second)
-        trunk.setMatrixAt(i, matrix)
-        trunk.setColorAt(i, brown)
-        if (tips && (site.willow || bloom) && visible && d < (site.willow ? 111 : 65)) {
+        const cull = autumn && !!skipTree && !site.form
+        const thinning = trunk.geometry.getAttribute('thinning') as T.InstancedBufferAttribute
+        const i = slot(trunk, thinning, item, cull, mirror)
+        if (i >= 0 && autumn) thinning.setXY(i, first, second)
+        if (tips && (site.willow || bloom) && inView && d < (site.willow ? 111 : 65)) {
           tips.setMatrixAt(tips.count, matrix)
           tips.setColorAt(tips.count++, bloom ?? willowTint)
         }
+        if (blades && inView && !site.form && r < 12) {
+          const k = blades.count++
+          blades.setMatrixAt(k, matrix)
+          blades.setColorAt(k, tone)
+          blades.geometry.getAttribute('growth').setX(k, 1 - T.MathUtils.smoothstep(r, 5.4, 12))
+        }
         const accent = bloom ? 0.064 + 0.16 * T.MathUtils.smoothstep(d, 22, 56) : 0
         const add = (lod: number, coverage: number) => {
-          const leaves = levels[lod][1],
-            row = leaves.count++
-          leaves.setMatrixAt(row, matrix)
-          leaves.setColorAt(row, tone)
-          const mask = leaves.geometry.getAttribute('treeMask')
+          const leaves = levels[lod][1]
+          const mask = leaves.geometry.getAttribute('treeMask') as T.InstancedBufferAttribute
+          const row = slot(leaves, mask, item, cull, mirror)
+          if (row < 0) return
           mask.setXYZW(
             row,
             (bloom?.r ?? 0) * accent,
@@ -743,6 +1051,14 @@ export function photoTrees(model: T.Group, maps: Record<string, T.Texture>, autu
           if (mix > 0) add(low + 1, -mix)
         } else add(level, 1)
       }
+      if (blades) {
+        blades.visible = blades.count > 0
+        if (blades.visible) {
+          blades.instanceMatrix.needsUpdate = true
+          blades.instanceColor!.needsUpdate = true
+          blades.geometry.getAttribute('growth').needsUpdate = true
+        }
+      }
       if (tips) {
         tips.visible = tips.count > 0
         tips.instanceMatrix.needsUpdate = true
@@ -752,15 +1068,18 @@ export function photoTrees(model: T.Group, maps: Record<string, T.Texture>, autu
         for (const mesh of pair) {
           mesh.visible = mesh.count > 0
           if (!mesh.visible) continue
-          const mask = mesh.geometry.getAttribute('treeMask') ?? mesh.geometry.getAttribute('thinning')
-          if (mask) mask.needsUpdate = true
-          mesh.instanceMatrix.needsUpdate = true
-          mesh.instanceColor!.needsUpdate = true
+          commit(mesh, mesh === pair[0])
+          if (directFirst) {
+            const total = mesh.count
+            mesh.count = mesh.userData.mirrorCount
+            mesh.userData.mirrorCount = total
+          }
         }
     }
   }
   return {
     plant,
+    wind,
     outerBelt,
     update,
     near: () => near,

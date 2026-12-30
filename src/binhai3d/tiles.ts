@@ -1,5 +1,6 @@
 import * as T from 'three'
 import type { Model, XYZ } from './model'
+import { distantProfile } from './projectedDetail'
 
 // One moulded pitch is shared by the four sloping surfaces. The profile
 // runs across the roof, with a separate, sharp leading edge on each row.
@@ -45,7 +46,18 @@ function pitch(run: number, length: number, rise: number) {
   g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
   g.setIndex(index)
   g.computeVertexNormals()
-  return g
+  // Retain every trough and crest, including the sharp vertical lips.
+  // The intermediate bevels are smaller than a pixel on the far approach.
+  return distantProfile(g, 0.091, () => {
+    const far: number[] = []
+    for (let row = 0; row < rows; row++)
+      for (let j = 0; j < n; j += 3) {
+        const a = (row * (n + 1) + j) * 4
+        const b = a + 12
+        far.push(a, a + 1, b, b, a + 1, b + 1, a + 2, a + 3, b + 2, b + 2, a + 3, b + 3)
+      }
+    return far
+  })
 }
 
 export function libraryPitches(

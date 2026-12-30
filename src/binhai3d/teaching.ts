@@ -19,6 +19,7 @@ function range(m: Model, side: number, z: number, outer = false) {
   const long = outer ? d : w
   m.footprint(x, z, w, d, h)
   const school = m.finishMaps?.school
+  const gallery = school && !outer && side < 0 && z === 69
   const recess = school ? 0.6 : 0
   m.box(x, h / 2, z, w - recess, h, d - recess, rose)
   if (!school) m.box(x, 0.32, z, w + 0.3, 0.64, d + 0.32, '#877671')
@@ -35,7 +36,8 @@ function range(m: Model, side: number, z: number, outer = false) {
     const entrance = yard || (outer && face === -side)
     if (m.soft) classWing(m, a, b, yaw, long, entrance, side < 0 ? '#15888a' : '#ab4735')
     else if (school) {
-      if (outer && entrance) school.wall(a, b, yaw, 35, 9, true, true)
+      if (gallery && face === -1) school.northGallery(m, a, b, long, h)
+      else if (outer && entrance) school.wall(a, b, yaw, 35, 9, true, true)
       else school.wall(a, b, yaw, long, count, entrance, outer)
     } else {
       m.wall(
@@ -158,6 +160,7 @@ function range(m: Model, side: number, z: number, outer = false) {
     clayRoof(m, x, z, w + 0.47, d + 0.52, h, outer ? 3.1 : 2.5, 0, 0, outer && side < 0 ? 'slate' : undefined)
     return
   }
+  if (gallery) return // The gallery includes the revised roof and terrace.
   m.roof(x, z, w + 0.47, d + 0.52, h, outer ? 3.1 : 2.5, 0, '#ffdcc2')
   // The ridge has a pale masonry cap and two small vents.
   m.box(x, h + (outer ? 3.16 : 2.56), z, outer ? 0.3 : w + 0.77, 0.26, outer ? d + 0.77 : 0.32, white)

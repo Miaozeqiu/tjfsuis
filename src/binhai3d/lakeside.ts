@@ -1,5 +1,6 @@
 import { cedar } from './cedar'
 import { lotus } from './lotus'
+import { archPiers, timberEdges } from './shore'
 import { floorHeight } from './roads'
 import { Model, pi, type XYZ, type XZ } from './model'
 import { bridges, bridgeLanding, lake, island, lakeDeck, jetty, lakeCourt } from '../campus/binhaiPlan'
@@ -158,6 +159,12 @@ function coping(m: Model, outline: string) {
 // P13: the central arch and two lower openings share a continuous stone fascia.
 function spans(m: Model) {
   const length = east - west
+  // The pier ends were hidden by the old ground plane. Continue their
+  // faces below the waterline to meet the submerged bank.
+  for (const { x, z, w, d } of archPiers) {
+    m.box(x, -0.61, z, w, 1.19, d, '#918670')
+    m.box(x, -0.74, z, 0.73, 0.72, 4.13, '#716754')
+  }
   for (const [start, end, rise] of [
     [0, 0.3, 0.22],
     [0.3, 0.7, 0.72],
@@ -275,20 +282,7 @@ export function lakeside(m: Model) {
 
 function footbridge(m: Model, path: XZ[]) {
   const south = !!m.finishMaps && path === bridges[0]
-  // Intersect offset edges at each turn so planks and both handrails meet.
-  const angles = path.slice(1).map(([x, z], i) => Math.atan2(x - path[i][0], z - path[i][1]))
-  const edge = path.map(([x, z], i) => {
-    const a = angles[i - 1] ?? angles[0],
-      b = angles[i] ?? a
-    const yaw = (a + b) / 2,
-      k = 1 / Math.cos((a - b) / 2)
-    const halfScale = path === bridges[0] ? 0.9 : 1
-    return (side: number): XYZ => [
-      x + halfScale * side * k * Math.cos(yaw),
-      0,
-      z - halfScale * side * k * Math.sin(yaw),
-    ]
-  })
+  const edge = timberEdges(path)
   for (let j = 1; j < path.length; j++) {
     const [x, z] = path[j - 1],
       [x2, z2] = path[j]
@@ -359,6 +353,10 @@ function terrace(m: Model) {
   const dark = m.soft ? '#814337' : '#633338',
     timber = m.soft ? '#ae4932' : '#8a413a'
   m.box(x, 0.06, z, w, 0.32, d, dark)
+  if (m.finishMaps) {
+    for (let i = -2; i <= 2; i++)
+      for (const j of [-1, 1]) m.pole(x + i * 3.24, -1.48, z + j * 5.52, 0.18, 2.96, '#53443b')
+  }
   const n = 36
   for (let i = 0; i < n; i++) {
     if (m.soft) {

@@ -1,8 +1,10 @@
+import { MeshFloats, quadIndex } from '../binhai3d/meshBuffers'
 import * as T from 'three'
 import { libraryEntrance } from './library'
 import { entrance } from './entrance'
 import { windowMirror } from './windowMirror'
 import { facadeMaterials } from './facadeMaterials'
+import { furnishPanes } from './interiors'
 import { frontLights, stackedSash } from './mainStonework'
 import type atlas from './atlas.json'
 
@@ -18,20 +20,19 @@ const cream: Tint = [0.84, 0.78, 0.67],
 const wall: Tint = [1.67, 0.81, 0.79],
   limestone: Tint = [0.52, 0.49, 0.435]
 class Batch {
-  pos: number[] = []
-  uv: number[] = []
-  colors: number[] = []
-  index: number[] = []
-  rooms: number[] = []
-  drip: number[] = []
+  pos = new MeshFloats()
+  uv = new MeshFloats()
+  colors = new MeshFloats()
+  rooms = new MeshFloats()
+  drip = new MeshFloats()
   mesh(material: T.Material, name: string) {
     const g = new T.BufferGeometry()
-    g.setIndex(this.index)
-    g.setAttribute('position', new T.Float32BufferAttribute(this.pos, 3))
-    g.setAttribute('uv', new T.Float32BufferAttribute(this.uv, 2))
-    if (this.rooms.length) g.setAttribute('room', new T.Float32BufferAttribute(this.rooms, 4))
-    else g.setAttribute('color', new T.Float32BufferAttribute(this.colors, 3))
-    if (this.drip.length) g.setAttribute('drip', new T.Float32BufferAttribute(this.drip, 3))
+    g.setIndex(quadIndex(this.pos.length / 3))
+    g.setAttribute('position', this.pos.attribute(3))
+    g.setAttribute('uv', this.uv.attribute(2))
+    if (this.rooms.length) g.setAttribute('room', this.rooms.attribute(4))
+    else g.setAttribute('color', this.colors.attribute(3))
+    if (this.drip.length) g.setAttribute('drip', this.drip.attribute(3))
     g.computeVertexNormals()
     const mesh = new T.Mesh(g, material)
     mesh.name = name
@@ -52,19 +53,22 @@ export function builder(parts: SetOfBatches, x: number, z: number, yaw: number, 
   let activeSill: Point | undefined
   let frameLight: Tint | undefined
   function quad(kind: Surface, col: Tint, a: Point, b: Point, d: Point, e: Point, room?: number[]) {
-    const buffer = parts[kind],
-      i = buffer.pos.length / 3
+    const buffer = parts[kind]
     const vertical = Math.abs(a[0] - b[0]) < 0.0001 && Math.abs(a[0] - d[0]) < 0.0001
     const horizontal = Math.abs(a[1] - d[1]) < 0.0001 && Math.abs(a[1] - e[1]) < 0.0001
     const scale = kind === 'brick' ? 1.28 : 2.15
-    for (const [u, v, w] of [a, b, d, e]) {
+    for (let i = 0; i < 4; i++) {
+      const point = i === 0 ? a : i === 1 ? b : i === 2 ? d : e
+      const u = point[0], v = point[1], w = point[2]
       buffer.pos.push(x + c * u + s * w, v, z - s * u + c * w)
       if (room) buffer.rooms.push(...room)
       else {
         if (kind === 'metal' && col === paint && Math.abs(x) < 42 && z >= -78 && z <= -48)
           buffer.colors.push(0.076, 0.083, 0.084)
-        else if (kind === 'metal' && col === paint && frameLight) buffer.colors.push(...frameLight)
-        else buffer.colors.push(...col)
+        else {
+          const tint = kind === 'metal' && col === paint && frameLight ? frameLight : col
+          buffer.colors.push(tint[0], tint[1], tint[2])
+        }
         if (kind === 'brick' || kind === 'stone') {
           if (activeSill) buffer.drip.push(u - activeSill[0], activeSill[1] - v, activeSill[2])
           else buffer.drip.push(0, -1, 0)
@@ -73,7 +77,6 @@ export function builder(parts: SetOfBatches, x: number, z: number, yaw: number, 
       }
     }
     if (room || kind === 'metal') buffer.uv.push(0, 0, 1, 0, 1, 1, 0, 1)
-    buffer.index.push(i, i + 1, i + 2, i, i + 2, i + 3)
   }
   function panel(kind: Surface, col: Tint, l: number, r: number, b: number, t: number, f: number) {
     if (r - l < 0.0001 || t - b < 0.0001) return
@@ -901,15 +904,19 @@ export function facadeDetail(maps: Record<string, T.Texture>) {
         if (!mesh) continue
         // Separate uniforms for the three districts. Materials still share
         // their GPU programs, texture maps and reflection probes.
-        const materials = facadeMaterials(maps, mirror)
+        const use = key === 'surveyed-walls-library' ? 'library' : 'classroom'
+        const materials = facadeMaterials(maps, mirror, use)
         const near = new T.Group()
         const blend = { value: 0 }
         near.name = 'recesses-' + key
         for (const kind of Object.keys(parts) as Surface[]) {
-          if (!parts[kind].index.length) continue
+          if (!parts[kind].pos.length) continue
           const part = parts[kind].mesh(materials[kind], kind)
           near.add(part)
-          if (kind === 'glass') mirror.add(part.geometry, key === 'surveyed-walls-tower' ? 0.126 : undefined)
+          if (kind === 'glass') {
+            if (maps.interiors) furnishPanes(part.geometry, use)
+            mirror.add(part.geometry, key === 'surveyed-walls-tower' ? 0.126 : undefined)
+          }
         }
         mesh.visible = false
         scene.add(near)

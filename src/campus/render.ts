@@ -289,9 +289,18 @@ export function campusArt(map: Campus, season: MapSeason, time: number, assets: 
     ctx.font = 'bold ' + size * z + 'px "Songti SC", serif'
     ctx.fillText(plaque, cx * z, (cy + 0.5) * z, (w - 4) * z)
   }
-  const overview = paint(base.canvas.width, base.canvas.height)
-  overview.ctx.drawImage(base.canvas, 0, 0)
-  for (const s of sprites) drawProp(overview.ctx, s, 1)
+  // The full Binhai overview alone needs 25 MiB. Most arrivals don't
+  // open the guide or mini map, so wait for their first draw.
+  let overview: HTMLCanvasElement | undefined
+  function getOverview() {
+    if (!overview) {
+      const sheet = paint(base.canvas.width, base.canvas.height)
+      sheet.ctx.drawImage(base.canvas, 0, 0)
+      for (const s of sprites) drawProp(sheet.ctx, s, 1)
+      overview = sheet.canvas
+    }
+    return overview
+  }
 
   // Keep the foreground silhouette, but clear the space around the walker
   // and the next few steps. Do all masking at native pixel resolution.
@@ -478,5 +487,10 @@ export function campusArt(map: Campus, season: MapSeason, time: number, assets: 
       if (s.img.getContext('2d')!.getImageData(a, b, 1, 1).data[3] > 100) return s.prop
     }
   }
-  return { frame, overview: overview.canvas, hit }
+  function dispose() {
+    base.canvas.width = layer.canvas.width = 0
+    if (overview) overview.width = 0
+    for (const s of sprites) s.img.width = 0
+  }
+  return { frame, get overview() { return getOverview() }, hit, dispose }
 }

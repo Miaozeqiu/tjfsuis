@@ -4,6 +4,8 @@ import { layPaint, markings } from './markings'
 import * as T from 'three'
 import Delaunator from 'delaunator'
 import { lanes, jetsPlan } from '../campus/binhaiPlan'
+import { lakeFloor, shallowGravel } from './shore'
+import { MeshFloats } from './meshBuffers'
 import type { Model, XYZ } from './model'
 
 // Same centre lines for the map, routing raster, mesh and tyre contact.
@@ -137,10 +139,12 @@ function level(x: number, z: number, d: number) {
   if (d >= 3) return 0
   // Raised crossings merge with the footway over a pair of eased aprons.
   let ramp = 0
-  for (const [cx, cz, across] of crossings) {
-    const a = Math.abs(x - cx),
-      b = Math.abs(z - cz)
+  for (let i = 0; i < crossings.length; i++) {
+    const crossing = crossings[i]
+    const a = Math.abs(x - crossing[0]),
+      b = Math.abs(z - crossing[1])
     if (a > 8 || b > 8) continue
+    const across = crossing[2]
     ramp = Math.max(ramp, (1 - smooth(across ? a : b, 2, 4.4)) * (1 - smooth(across ? b : a, 5.4, 8)))
   }
   if (d >= 0.38) return 0.066 * (1 - smooth(d, 0.38, 2.98))
@@ -191,8 +195,9 @@ export function floorHeight(x: number, z: number, real = false) {
 export function terrain(m: Model, left: number, top: number, width: number, depth: number) {
   const points: number[] = [],
     position: number[] = [],
-    uv: number[] = [],
-    edge: number[] = []
+    uv = new MeshFloats(),
+    edge = new MeshFloats()
+  const budget = m.budget
   const detailed = !!m.finishMaps?.elevations
   const surfaceY = (x: number, z: number, d = roadMargin(x, z)) => {
     const y = level(x, z, d)
@@ -222,11 +227,14 @@ export function terrain(m: Model, left: number, top: number, width: number, dept
   }
   for (const { a, b, dx, dz, length, r } of segments) {
     const offsets = [-r * 0.53, -0.56, -0.2, -0.035, 0.0225, 0.08, 0.31, 0.38, 1.58, 3]
-    if (detailed && r <= 5) {
+    // Keep the kerb profile, crossings and junction refinement on phones.
+    // Coarsen only the long runs and the sub-centimetre tyre relief.
+    if (detailed && !budget && r <= 5) {
       // Additional cross-sections under both tyre paths and the channel.
       offsets.push(-0.375, -0.3, -0.09, -0.83, -1.16, -2.18, -2.49, -2.79)
     }
-    const steps = Math.ceil(length / (detailed && r <= 5 ? 1.1 : 1.75))
+    const spacing = budget ? (budget.lite ? 3.6 : 2.4) : detailed && r <= 5 ? 1.1 : 1.75
+    const steps = Math.ceil(length / spacing)
     const rows = new Set(Array.from({ length: steps + 1 }, (_, i) => (i * length) / steps))
     for (const [cx, cz, cross] of crossings) {
       if (Math.abs(dx) > 0.5 !== !!cross || Math.abs((cx - a) * dz - (cz - b) * dx) > 1) continue
@@ -246,7 +254,7 @@ export function terrain(m: Model, left: number, top: number, width: number, dept
         const t = centre + side * cross.r
         if (t < 0 || t > length) continue
         for (const lateral of [-1, 1]) {
-          for (let j = 0; j <= 16; j++) {
+          for (let j = 0; j <= 16; j += budget ? 2 : 1) {
             const angle = (j * Math.PI) / 32
             for (const offset of [-0.56, -0.2, -0.035, 0.0225, 0.08, 0.31, 0.38, 0.75, 1.3]) {
               const h = t + side * (1.6 - (1.6 - offset) * Math.cos(angle))
@@ -271,7 +279,7 @@ export function terrain(m: Model, left: number, top: number, width: number, dept
     }
     for (const side of [-1, 1]) {
       const t = side < 0 ? 0 : length
-      for (let j = 1; j < 16; j++) {
+      for (let j = 1; j < 16; j += budget?.lite ? 2 : 1) {
         const angle = Math.atan2(dz, dx) + Math.PI * (j / 16 - 0.5)
         for (const d of offsets) {
           add(a + dx * t + side * Math.cos(angle) * (r + d), b + dz * t + side * Math.sin(angle) * (r + d), d)
@@ -279,6 +287,7 @@ export function terrain(m: Model, left: number, top: number, width: number, dept
       }
     }
   }
+  if (detailed) lakeFloor(m.scene, add, position)
   // Skew junctions and the ends of cul-de-sacs have no right-angle
   // return. Insert local cross sections only where a face spans the lip.
   let triangles = new Delaunator(points).triangles
@@ -304,6 +313,8 @@ export function terrain(m: Model, left: number, top: number, width: number, dept
     }
     triangles = new Delaunator(points).triangles
   }
+  taken.clear()
+  points.length = 0
   // The plaza is a separate raised slab. Remove buried terrain underneath
   // it, keeping an overlap at the apron so its mitred corners stay sealed.
   let kept = 0
@@ -319,10 +330,11 @@ export function terrain(m: Model, left: number, top: number, width: number, dept
     triangles[kept++] = c
   }
   triangles = triangles.subarray(0, kept)
+  if (detailed) shallowGravel(m.scene, position, triangles)
   const g = new T.BufferGeometry()
   g.setAttribute('position', new T.Float32BufferAttribute(position, 3))
-  g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
-  g.setAttribute('verge', new T.Float32BufferAttribute(edge, 1))
+  g.setAttribute('uv', uv.attribute(2))
+  g.setAttribute('verge', edge.attribute(1))
   g.setIndex(new T.BufferAttribute(triangles, 1))
   g.computeVertexNormals()
   const mat = new T.MeshLambertMaterial({ map: m.materials.get('terrain')! })
@@ -416,7 +428,7 @@ function details(m: Model) {
           const col = i % 2 === 0 && k > 1 && k < 4 ? '#ffb326' : '#34303d'
           const quad: [XYZ, XYZ, XYZ, XYZ] = [pt(a, d), pt(b, d), pt(b, c), pt(a, c)]
           if (!alongX) quad.reverse()
-          m.quad('solid', quad, col)
+          m.quad('paving-inlay', quad, col)
         }
       const [px, y, pz] = pt(u + 0.25, 0)
       m.box(

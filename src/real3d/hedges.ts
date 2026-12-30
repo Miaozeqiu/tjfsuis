@@ -1,11 +1,35 @@
+import type { MobileBudget } from './mobile'
 import * as T from 'three'
+import { innerShoots } from './branchlets'
+import { type Garden, shrubForm } from './shrubForm'
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js'
 
-// The inner canopy remains at every distance. Project the same photographed
-// foliage as the outer shoots in metres, including on corners and end caps.
-function innerLeaves(map: T.Texture) {
+// A slightly lobed, closed volume underneath the branches. The squarish
+// shoulders meet along a long hedge, but the narrow lower skirt leaves
+// irregular openings between adjacent stools when viewed from the path.
+function privetCore(mobile: boolean) {
+  const g = new T.IcosahedronGeometry(1, mobile ? 1 : 2)
+  const p = g.attributes.position
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i),
+      y = p.getY(i),
+      z = p.getZ(i)
+    const s = (x ** 4 + y ** 4 + z ** 4) ** -0.25
+    const rib = Math.sin(8.3 * z + 3.4 * x) * Math.cos(3.1 * y - 2.4 * x)
+    p.setXYZ(
+      i,
+      x * s * (0.432 + 0.043 * rib + 0.072 * y),
+      0.47 + 0.423 * s * y + (0.052 - 0.034 * y) * rib,
+      z * s * 0.597,
+    )
+  }
+  return g
+}
+
+// Keep coarse mass in the sun map even after the last sprays recede.
+function innerLeaves(map: T.Texture, recessed: boolean) {
   const mat = new T.MeshLambertMaterial({ map })
-  mat.customProgramCacheKey = () => 'privet-inner'
+  mat.customProgramCacheKey = () => (recessed ? 'privet-shade' : 'privet-inner')
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader =
       'varying vec4 privetPoint;\n' +
@@ -33,10 +57,23 @@ function innerLeaves(map: T.Texture) {
       .replace(
         '#include <map_fragment>',
         `vec3 pH = privetPoint.xyz;
+       ${
+         recessed
+           ? innerShoots('map', 'pH')
+           : `
        vec3 leaves = foliageLayer(vec3(.035,.075,.017),vec2(pH.x+pH.z,pH.y-.72*pH.z)*2.91);
        leaves = mix(leaves,foliageLayer(leaves,vec2(pH.z-.83*pH.x,pH.y+.75*pH.x)*2.47),.76);
-       leaves = mix(leaves,foliageLayer(leaves,vec2(pH.x-.6*pH.y,pH.z+.82*pH.y)*3.13),.66);
+       leaves = mix(leaves,foliageLayer(leaves,vec2(pH.x-.6*pH.y,pH.z+.82*pH.y)*3.13),.66);`
+       }
        float growth = .84 + .12*sin(pH.x*4.7+pH.z*3.8) + .09*cos(pH.z*8.-pH.x*2.5);
+       ${
+         recessed
+           ? `
+       float under=1.-smoothstep(6.,22.,distance(cameraPosition,pH));
+       float pocket=.5+.5*sin(pH.x*7.3+pH.y*6.4+2.5*sin(pH.z*3.84));
+       leaves*=mix(vec3(1.),vec3(.83,.85,.87)*(.81+.41*pocket),under);`
+           : ''
+       }
        diffuseColor.rgb *= leaves * vec3(1.04,.91,.85)*growth*(.54+.53*privetPoint.w);`,
       )
   }
@@ -160,8 +197,10 @@ function flowers() {
   g.computeVertexNormals()
   return g
 }
-export function clippedHedges(map: T.Texture) {
+export function clippedHedges(map: T.Texture, garden?: Garden, budget?: MobileBudget) {
+  const density = garden?.density ?? (budget?.lite ? 0.4 : budget ? 0.65 : 1)
   const tiles = new Map<number, T.Matrix4[]>()
+  const cores = new Map<T.Matrix4[], { mesh: T.InstancedMesh; recess: Float32Array }>()
   function add(x: number, z: number, w: number, h: number, d: number, angle = 0, curved = false, base = 0) {
     if (!curved && w > d) {
       ;[w, d] = [d, w]
@@ -187,10 +226,11 @@ export function clippedHedges(map: T.Texture) {
         ),
       ).setPosition(u, base, v)
       tiles.get(key)!.push(m)
+      if (garden && base < 0.08) garden.beds.push(m)
       start = end
     }
   }
-  const crowns: T.Matrix4[] = []
+  const crowns = garden?.crowns ?? []
   function topiary(x: number, z: number) {
     crowns.push(
       new T.Matrix4()
@@ -227,49 +267,77 @@ export function clippedHedges(map: T.Texture) {
       beds.length = 0
     }
     if (!tiles.size && !crowns.length) return
-    const mat = new T.MeshLambertMaterial({
-      map,
-      alphaTest: 0.4,
-      vertexColors: true,
-      side: T.DoubleSide,
-      alphaToCoverage: true,
-    })
-    mat.customProgramCacheKey = () => 'privet-shoots'
-    mat.onBeforeCompile = (shader) => {
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <normal_fragment_begin>',
-        '#include <normal_fragment_begin>\n normal*=faceDirection;',
-      )
+    const mat =
+      garden?.leaves ??
+      new T.MeshLambertMaterial({
+        map,
+        alphaTest: 0.4,
+        vertexColors: true,
+        side: T.DoubleSide,
+        alphaToCoverage: true,
+      })
+    if (!garden) {
+      mat.customProgramCacheKey = () => 'privet-shoots'
+      mat.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <normal_fragment_begin>',
+          '#include <normal_fragment_begin>\n normal*=faceDirection;',
+        )
+      }
     }
     const batch = (g: T.BufferGeometry, list: T.Matrix4[], material = mat) => {
       const mesh = new T.InstancedMesh(g, material, list.length)
+      if (garden && material === mat) {
+        mesh.renderOrder = 6
+        mesh.customDepthMaterial = garden.depth
+      }
       mesh.name = material === mat ? 'hedge-shoots' : 'hedge-core'
       list.forEach((m, i) => mesh.setMatrixAt(i, m))
       mesh.computeBoundingSphere()
       mesh.receiveShadow = true
-      mesh.castShadow = material !== mat
+      mesh.castShadow = material !== mat || !!garden
       scene.add(mesh)
       return mesh
     }
     if (tiles.size) {
-      const core = new RoundedBoxGeometry(0.89, 0.88, 1.19, 2, 0.127).translate(0, 0.46, 0)
-      const inner = innerLeaves(map)
-      for (const list of tiles.values()) batch(core, list, inner)
+      const core = garden
+        ? privetCore(!!budget)
+        : new RoundedBoxGeometry(0.89, 0.88, 1.19, budget ? 1 : 2, 0.127).translate(0, 0.46, 0)
+      const inner = innerLeaves(garden?.leaves.map ?? map, !!garden)
+      for (const list of tiles.values()) {
+        const mesh = batch(core, list, inner)
+        if (garden) {
+          mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+          cores.set(list, { mesh, recess: new Float32Array(list.length) })
+        }
+      }
       // Retain a light fringe beyond the dense close-up layer.
       const all = Array.from(tiles.values()).flat()
-      for (const [count, start, end] of [
-        [324, 10, 21],
-        [108, 24, 44],
-      ]) {
-        const mesh = batch(sprigs(count), all)
+      const shoots = garden && shrubForm('hedge', density)
+      const detail = shoots?.detail ?? sprigs(Math.ceil(324 * density))
+      const fringe = shoots?.fringe ?? sprigs(Math.ceil(108 * density))
+      for (const [geometry, start, end] of [
+        [detail, 10, 21],
+        [fringe, 24, 44],
+      ] as const) {
+        const mesh = batch(geometry, all)
+        if (geometry === detail) garden?.nearby.push(mesh)
+        // Keep the cutout fringe as the shadow caster on smaller devices.
+        if (budget && geometry === detail) mesh.castShadow = false
         mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
         mesh.frustumCulled = false
         mesh.count = 0
         layers.push({ mesh, start, end })
       }
     }
-    if (crowns.length) topiaryMesh = batch(sprigs(244, true), crowns)
-    crowns.length = 0
+    if (crowns.length) {
+      const ball = garden ? shrubForm('ball', density).detail : sprigs(Math.ceil(244 * density), true)
+      topiaryMesh = batch(ball, crowns)
+      if (garden) {
+        topiaryMesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+        garden.nearby.push(topiaryMesh)
+      }
+    }
   }
   const eye = new T.Vector3(Infinity, Infinity, Infinity)
   const point = new T.Vector3(),
@@ -283,18 +351,50 @@ export function clippedHedges(map: T.Texture) {
     update(camera: T.Camera) {
       if (eye.distanceToSquared(camera.position) < 0.04) return
       eye.copy(camera.position)
-      if (topiaryMesh) topiaryMesh.visible = topiaryMesh.boundingSphere!.distanceToPoint(eye) < 54
+      if (topiaryMesh && garden) {
+        // Keep the centre fixed as individual crowns recede into their
+        // solid cores. Opposite wings of the library can be 80 m apart.
+        topiaryMesh.count = 0
+        for (const m of crowns) {
+          const d = point.setFromMatrixPosition(m).distanceTo(eye)
+          if (d >= 34) continue
+          const f = 1 - 0.48 * T.MathUtils.smoothstep(d, 17, 34)
+          pose.copy(m).scale(scale.setScalar(f))
+          pose.elements[13] += m.elements[5] * (1 - f) * 0.5
+          topiaryMesh.setMatrixAt(topiaryMesh.count++, pose)
+        }
+        topiaryMesh.visible = topiaryMesh.count > 0
+        if (topiaryMesh.visible) topiaryMesh.instanceMatrix.needsUpdate = true
+      } else if (topiaryMesh) topiaryMesh.visible = topiaryMesh.boundingSphere!.distanceToPoint(eye) < 54
       // Ease the outer shoots back inside the evergreen core before culling.
       for (const { mesh } of layers) mesh.count = 0
-      for (const list of tiles.values())
-        for (const m of list) {
+      for (const list of tiles.values()) {
+        const core = cores.get(list)
+        let dirty = false
+        for (let i = 0; i < list.length; i++) {
+          const m = list[i]
           const distance = point.setFromMatrixPosition(m).distanceTo(eye)
+          if (core) {
+            // At walking distance open a skirt below the foliage and
+            // expose its branches. Restore the full mass before the
+            // leaves thin out, with the same matrix in the sun pass.
+            const f = 1 - T.MathUtils.smoothstep(distance, 6, 21)
+            if (Math.abs(f - core.recess[i]) > 0.004) {
+              core.recess[i] = f
+              pose.copy(m).scale(scale.set(1 - 0.34 * f, 1 - 0.4 * f, 1 - 0.14 * f))
+              pose.elements[13] += m.elements[5] * 0.227 * f
+              core.mesh.setMatrixAt(i, pose)
+              dirty = true
+            }
+          }
           for (const { mesh, start, end } of layers) {
             if (distance >= end) continue
             const f = 1 - 0.38 * T.MathUtils.smoothstep(distance, start, end)
             mesh.setMatrixAt(mesh.count++, pose.copy(m).scale(scale.setScalar(f)))
           }
         }
+        if (core && dirty) core.mesh.instanceMatrix.needsUpdate = true
+      }
       for (const { mesh } of layers)
         if (mesh.count) {
           mesh.instanceMatrix.clearUpdateRanges()

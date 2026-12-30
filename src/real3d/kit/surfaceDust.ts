@@ -12,15 +12,20 @@ export function surfaceDust(plane: T.PlaneGeometry, atlas: T.Texture, count: num
   })
   snapshots.scissorTest = true
   const depth = { value: null as T.Texture | null }
+  // Dust is rasterised at display resolution. Sample the current campus
+  // depth using its own jitter, including when motion stops mid-impact.
+  const viewport = new T.Vector2()
+  const screen = { value: new T.Vector4() }
   const capture = new T.ShaderMaterial({
-    uniforms: { depth },
+    uniforms: { depth, screen },
     depthTest: false,
     depthWrite: false,
     vertexShader: 'void main() { gl_Position = vec4(position.xy,0.,1.); }',
     fragmentShader: `
       #include <packing>
       uniform sampler2D depth;
-      void main(){ gl_FragColor = packDepthToRGBA(texture2D(depth,vec2(.5)).x); }
+      uniform vec4 screen;
+      void main(){ gl_FragColor = packDepthToRGBA(texture2D(depth,vec2(.5)+screen.zw).x); }
     `,
   })
   const copy = new FullScreenQuad(capture)
@@ -33,6 +38,7 @@ export function surfaceDust(plane: T.PlaneGeometry, atlas: T.Texture, count: num
     defines: { COUNT: count },
     uniforms: {
       depth,
+      screen,
       snapshots: { value: snapshots.texture },
       atlas: { value: atlas },
       origins: { value: origins },
@@ -74,10 +80,11 @@ export function surfaceDust(plane: T.PlaneGeometry, atlas: T.Texture, count: num
       #include <packing>
       uniform vec4 lens;
       uniform sampler2D depth, atlas;
+      uniform vec4 screen;
       varying vec2 q;
       varying float age, eyeZ, seed;
       void main(){
-        float d = texture2D(depth,gl_FragCoord.xy/vec2(textureSize(depth,0))).x;
+        float d = texture2D(depth,gl_FragCoord.xy/screen.xy+screen.zw).x;
         float surface = -perspectiveDepthToViewZ(d,lens.x,lens.y);
         if (surface < eyeZ - max(.12,.07*eyeZ)) discard;
         float i = floor(8.*age) + (seed>.5 ? 16. : 24.);
@@ -104,16 +111,21 @@ export function surfaceDust(plane: T.PlaneGeometry, atlas: T.Texture, count: num
   const direction = new T.Vector3()
   return {
     mesh,
+    bindDepth(renderer: T.WebGLRenderer, texture: T.Texture, shift?: T.Vector2) {
+      renderer.getDrawingBufferSize(viewport)
+      screen.value.set(viewport.x, viewport.y, shift?.x ?? 0, shift?.y ?? 0)
+      depth.value = texture
+    },
     record(
       renderer: T.WebGLRenderer,
       world: T.PerspectiveCamera,
-      texture: T.Texture,
       index: number,
       seed: number,
       range = 115,
     ) {
-      ranges[index] = range
-      depth.value = texture
+      // An impact on a bridge still raises dust. A clear ray through to
+      // the water is handled by the surface ripple and spray pass instead.
+      ranges[index] = Math.min(range, world.userData.waterDistance ?? range)
       world.getWorldDirection(direction)
       directions[index]!.set(direction.x, direction.y, direction.z, seed)
       origins[index]!.set(world.position.x, world.position.y, world.position.z, 0)

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { machangdaoOpen } from '../campus/access'
 import { type Model, pi } from './model'
 import { Parts } from './vehicleParts'
 
@@ -168,7 +169,7 @@ export function shuttle(m: Model, x: number, z: number, toCity: boolean, y = 0) 
       x + 1.21,
       y + 1.52,
       z + s * 1.285,
-      toCity ? '校车 · 马场道' : '校车 · 滨海',
+      machangdaoOpen && toCity ? '校车 · 马场道' : '校车 · 滨海',
       3.44,
       0.53,
       yaw,

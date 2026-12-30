@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router'
+import { campusFor } from '../campus/access'
+import { campusAsset, realVisit } from '../real3d/mobile'
 import { assetUrl } from '../assetUrl'
 import { computed, defineAsyncComponent, nextTick, watch, shallowRef, onMounted, onBeforeUnmount, reactive, ref, useTemplateRef } from 'vue'
 import { mapLandmark, prepareLettering } from '../binhai3d/lettering'
@@ -11,7 +13,7 @@ import MatchHud from '../real3d/MatchHud.vue'
 import TacticalHud from '../real3d/TacticalHud.vue'
 import campusClock from '../binhai3d/campusClock.svg?inline'
 import type MapDialog from '../binhai3d/CampusMap.vue'
-import { start, type State, type CampusPlan } from '../binhai3d/tour'
+import { prepareCampus, start, type State, type CampusPlan } from '../binhai3d/tour'
 import type { Friend } from '../binhai3d/plush'
 import { pixelName, resolvePlace } from '../campus/views'
 import { places as binhaiPlaces, type View } from '../binhai3d/routes'
@@ -22,10 +24,12 @@ const real = params.get('scene') === 'real'
 const entry = params.get('mode')
 const initialKit = entry === 'cs2' || entry === 'cod' ? entry : undefined
 const campusIcon = real ? assetUrl('/tower.svg') : campusClock
-const machang = params.get('map') === 'machangdao'
+const mapKey = campusFor(params.get('map'))
+const machang = mapKey === 'machangdao'
 const campusName = machang ? '马场道校区' : '滨海校区'
-const photoCover = real ? assetUrl('/game/real/' + (machang ? 'M36.jpg' : 'B05.png')) : undefined
-const mapKey = machang ? 'machangdao' : 'binhai'
+const visit = real ? realVisit(mapKey, params.get('quality') === 'lite') : undefined
+const photoCover = real ? campusAsset(machang ? 'M36.jpg' : 'B05.png', visit?.budget) : undefined
+const interrupted = ref(!!visit?.blocked)
 let places = binhaiPlaces
 const canvas = useTemplateRef('canvas'),
   mini = useTemplateRef('map')
@@ -60,6 +64,7 @@ const destination = computed(() => ({
     mode: state.cs2 ? 'cs2' : state.tactical ? 'cod' : machang && !real ? undefined : 'walk',
     actor: actor.value,
     scene: real ? 'real' : params.get('scene') === 'autumn' ? 'autumn' : undefined,
+    quality: visit?.budget?.lite ? 'lite' : undefined,
   },
 }))
 const returnToMap = computed(() => ({
@@ -91,6 +96,14 @@ if (real) watch(() => state.tactical, active => {
 const joystick = ref([0, 0])
 let game: ReturnType<typeof start> | undefined
 let boot = 0
+const sceneRequests = new AbortController()
+if (visit?.budget) {
+  watch([loading, failed, () => state.tactical && !state.weapon], ([busy, error, waiting]) => {
+    if (error) visit.clear()
+    else if (busy || waiting) visit.begin()
+    else visit.stable()
+  })
+}
 const pressed = reactive(new Map<number, string>())
 let gripPointer: number | undefined, gripY = 0
 function focusWalk() {
@@ -177,11 +190,23 @@ function switchScene() {
     },
   })
 }
+const retriedGear = ref<State['gearFailed']>()
+if (real) watch(() => state.weapon, weapon => {
+  if (weapon) retriedGear.value = undefined
+})
 function retryGear() {
-  // Failed module requests can be cached for the lifetime of a document.
+  const failed = state.gearFailed
+  if (!failed) return
+  if (retriedGear.value !== failed) {
+    // Retain the current camera, position and already loaded campus.
+    retriedGear.value = failed
+    mode(failed)
+    return
+  }
+  // A failed module import can stay cached for the life of the document.
   const url = new URL(window.location.href)
   url.searchParams.set('at', state.label)
-  url.searchParams.set('mode', state.gearFailed ?? 'cod')
+  url.searchParams.set('mode', failed)
   window.location.replace(url)
 }
 function stick(e: PointerEvent) {
@@ -323,17 +348,51 @@ function shortcut(e: KeyboardEvent) {
     else if (atGym.value) game.visitGym()
   }
 }
+function stopScene() {
+  cancelAnimationFrame(boot)
+  sceneRequests.abort()
+  const running = game
+  game = undefined
+  running?.dispose()
+}
+function contextLost() {
+  if (!real || failed.value || sceneRequests.signal.aborted) return
+  interrupted.value = true
+  failed.value = true
+  loading.value = false
+  stopScene()
+}
+function retryScene() {
+  // Only an explicit tap navigates. Discard the old context and decoded
+  // images before creating the new renderer, even if restoration failed.
+  visit?.clear()
+  const url = new URL(window.location.href)
+  url.searchParams.set('quality', 'lite')
+  if (state.walking) {
+    url.searchParams.set('mode', state.cs2 ? 'cs2' : state.tactical ? 'cod' : 'walk')
+    url.searchParams.set('at', state.label)
+  }
+  window.location.replace(url)
+}
 onMounted(() => {
+  if (visit?.blocked) {
+    failed.value = true
+    loading.value = false
+    return
+  }
+  visit?.begin()
+  if (visit) window.addEventListener('pagehide', visit.clear)
   window.addEventListener('keydown', shortcut)
   boot = requestAnimationFrame(async () => {
+    let prepared: Parameters<typeof start>[5]
     try {
       const [city, photo, vegetation] = await Promise.all([
         machang ? import('../machang3d').then((module) => module.city) : undefined,
         real
           ? import('../real3d').then((module) =>
               module.loadScene(machang, (value) => {
-                progress.value = value
-              }, initialKit),
+                progress.value = Math.max(progress.value, value)
+              }, initialKit, sceneRequests, visit?.budget),
             )
           : undefined,
         !real
@@ -341,18 +400,29 @@ onMounted(() => {
           : undefined,
         real ? undefined : prepareLettering(),
       ])
-      if (!canvas.value || !mini.value) {
+      if (!canvas.value || !mini.value || sceneRequests.signal.aborted) {
         photo?.dispose()
         return
       }
-      places = city?.places ?? binhaiPlaces
+      prepared = photo
+      const campus = photo?.budget
+        ? await prepareCampus(city, photo, sceneRequests.signal, (value) => { progress.value = value })
+        : undefined
+      places = city?.places ?? photo?.places ?? binhaiPlaces
       game = start(canvas.value!, mini.value!, state, params.get('scene') !== 'autumn', city, photo, {
         place: resolvePlace(places, params.get('at'), mapKey),
         mode: params.get('mode'),
         preset: params.get('view'),
         actor: params.get('actor'),
-      }, vegetation)
+      }, vegetation, campus)
+      prepared = undefined
+      if (game.ready) await game.ready
     } catch (err) {
+      // A required asset failing also aborts its sibling requests. Only a
+      // real unmount or the context-loss handler has already handled the UI.
+      prepared?.dispose()
+      if (!canvas.value || failed.value) return
+      stopScene()
       failed.value = true
       console.error(err)
     }
@@ -360,8 +430,11 @@ onMounted(() => {
   })
 })
 onBeforeUnmount(() => {
-  cancelAnimationFrame(boot)
-  game?.dispose()
+  if (visit) {
+    window.removeEventListener('pagehide', visit.clear)
+    visit.clear()
+  }
+  stopScene()
   window.removeEventListener('keydown', shortcut)
 })
 </script>
@@ -384,11 +457,12 @@ onBeforeUnmount(() => {
       'mouse-blocked': pointer.blocked.value,
     }"
   >
-    <canvas ref="canvas" class="viewport" tabindex="-1" :aria-label="campusName + '三维漫游'"></canvas>
+    <canvas ref="canvas" @webglcontextlost="contextLost" class="viewport" tabindex="-1" :aria-label="campusName + '三维漫游'"></canvas>
     <div v-if="!real && roaming && pointer.blocked.value" class="mouse-notice panel" role="status">
       <span>鼠标未锁定，建议在独立浏览器中打开</span>
       <button @click="pointer.request">重试</button>
     </div>
+    <template v-if="!failed">
     <button
       v-for="pin in state.pins"
       :key="pin.place.name"
@@ -463,7 +537,9 @@ onBeforeUnmount(() => {
     </div>
     <div v-if="real && state.walking && !state.paused && (state.gearFailed || (state.tactical && !state.weapon))"
       class="kit-notice panel" role="status">
-      <button v-if="state.gearFailed" @click="retryGear">武器加载失败，刷新重试</button>
+      <button v-if="state.gearFailed" @click="retryGear">
+        武器加载失败，{{ retriedGear === state.gearFailed ? '刷新重试' : '重新加载' }}
+      </button>
       <span v-else>正在载入装备…</span>
     </div>
     <component
@@ -667,6 +743,7 @@ onBeforeUnmount(() => {
       <button v-if="mapFailed" @click="open">重试</button>
       <button @click="drawer = null">{{ menuPage ? '返回菜单' : '返回漫游' }}</button>
     </div>
+    </template>
     <div class="loading" role="status" v-if="loading || failed">
       <template v-if="real && loading">
         <div
@@ -684,9 +761,11 @@ onBeforeUnmount(() => {
       <template v-else>
         <img :src="campusIcon" width="65" alt="" />
         <strong>{{
-          failed ? '无法打开 3D 视图，请检查网络或浏览器图形加速' : '正在进入' + campusName + '…'
+          interrupted ? '实景加载中断了，可以用轻量模式重试' :
+            failed ? '无法打开 3D 视图，请检查网络或浏览器图形加速' : '正在进入' + campusName + '…'
         }}</strong>
         <div v-if="!real && loading" class="loading-track" aria-hidden="true"></div>
+        <button v-if="failed && real" class="lighter" @click="retryScene">轻量重试</button>
         <button v-if="failed && real" @click="switchScene">进入猛兽派对</button>
         <RouterLink v-if="failed" :to="{ path: '/game', query: { map: mapKey } }">返回 2D 地图</RouterLink>
       </template>

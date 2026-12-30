@@ -1,5 +1,8 @@
-import type { Model } from '../binhai3d/model'
+import * as T from 'three'
+import { Font } from 'three/addons/loaders/FontLoader.js'
+import { pattern, type Model } from '../binhai3d/model'
 import { mainPorch, towerFront } from '../binhai3d/details'
+import lettering from './gateType.json'
 
 // W01 / P02. The pale attic band is deep enough to shade the red piers.
 // Keep its silhouette and the returns when the open sashes switch to the
@@ -128,7 +131,69 @@ export function wingStonework(m: Model, x: number, h: number) {
   }
 }
 
+// The long fascia needs square character cells even at the lower mobile
+// texture budget. Use the gate outlines so the type is independent of OS fonts.
+function porchInscription(m: Model) {
+  const { height, depth } = mainPorch(true)
+  const y = height + 1.19,
+    z = 9 + depth + 0.48,
+    w = 16,
+    h = 1.15625
+  m.box(0, y, z - 0.083, w + 0.075, h + 0.078, 0.159, '#572c26')
+  for (const s of [-1, 1]) {
+    m.box(0, y + s * (h / 2 + 0.012), z - 0.011, w + 0.056, 0.03, 0.066, '#b98856')
+    m.box(s * (w / 2 + 0.011), y, z - 0.012, 0.029, h, 0.064, '#b98856')
+  }
+  const map = pattern(
+    2048,
+    148,
+    (c) => {
+      c.fillStyle = '#a8211b'
+      c.fillRect(0, 0, 2048, 148)
+      c.translate(1024, 74)
+      c.scale(128, -128)
+      const font = new Font(lettering)
+      const characters = '天津外国语大学·滨海校区'
+      const ink = new Path2D()
+      for (const [i, glyph] of [...characters].entries()) {
+        const x = (i - (characters.length - 1) / 2) * 1.275
+        if (glyph === '·') {
+          ink.moveTo(x + 0.079, 0)
+          ink.arc(x, 0, 0.079, 0, 2 * Math.PI)
+          continue
+        }
+        for (const shape of font.generateShapes(glyph, 0.948)) {
+          for (const part of [shape, ...shape.holes]) {
+            const points = part.getPoints(4)
+            points.forEach(({ x: u, y: v }, j) =>
+              j ? ink.lineTo(x + u - 0.474, v - 0.334) : ink.moveTo(x + u - 0.474, v - 0.334),
+            )
+            ink.closePath()
+          }
+        }
+      }
+      c.fillStyle = c.strokeStyle = '#ffe499'
+      c.lineWidth = 0.012
+      c.lineJoin = 'round'
+      c.fill(ink)
+      c.stroke(ink)
+    },
+    m.budget?.atlasEdge,
+  )
+  // Reuse the enamel/letter contrast for shallow relief. No second
+  // texture or thousands of tiny extruded stroke triangles in distant views.
+  const face = new T.Mesh(
+    new T.PlaneGeometry(w, h),
+    new T.MeshStandardMaterial({ map, bumpMap: map, bumpScale: 0.009, roughness: 0.49, metalness: 0.12 }),
+  )
+  face.name = 'main-inscription'
+  face.position.set(0, y, z)
+  face.receiveShadow = true
+  m.scene.add(face)
+}
+
 export function towerStonework(m: Model, h: number) {
+  porchInscription(m)
   const edge = 35 / 3,
     at = h - 3.65
   band(m, 0, towerFront, at, -edge, edge, attic)

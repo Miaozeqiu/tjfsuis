@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { type Garden, shrubForm } from './shrubForm'
 
 // Place the photographed ash sprig along a curved branch on the exposed
 // half of a shrub. Only the inner leaf mass uses the aerial canopy image.
@@ -70,8 +71,15 @@ function shoots(vine = false) {
   return g
 }
 
-export function shrubLeaves(scene: T.Scene, map: T.Texture) {
-  const shrubs: { matrix: T.Matrix4; point: T.Vector3 }[] = []
+export function shrubLeaves(scene: T.Scene, map: T.Texture, garden?: Garden) {
+  const shrubs: {
+    matrix: T.Matrix4
+    point: T.Vector3
+    core: T.InstancedMesh
+    slot: number
+    recess: number
+    ball: boolean
+  }[] = []
   const colour = new T.Color()
   scene.traverse((o) => {
     const mesh = o as T.InstancedMesh
@@ -85,27 +93,43 @@ export function shrubLeaves(scene: T.Scene, map: T.Texture) {
       const size = new T.Vector3().setFromMatrixScale(matrix)
       const point = new T.Vector3().setFromMatrixPosition(matrix)
       if (point.y > 1.8 || size.y < 0.24 || size.x < 0.39 || size.x > 1.65) continue
-      shrubs.push({ matrix, point })
-      // Recess the opaque core a little so the new leaf tips stay visible.
-      mesh.setMatrixAt(i, matrix.clone().scale(new T.Vector3(0.936, 0.934, 0.936)))
+      // The library pots already have a shaped crown over this same
+      // ellipsoid. A second, spreading shrub would obscure the trunk.
+      const ball = !!garden?.crowns.some(
+        (m) => Math.abs(m.elements[12] - point.x) < 0.01 && Math.abs(m.elements[14] - point.z) < 0.01,
+      )
+      if (garden && !ball && point.y <= size.y + 0.15)
+        garden.beds.push(matrix.clone().scale(new T.Vector3(1.54, 1, 1.54)))
+      shrubs.push({ matrix, point, core: mesh, slot: i, recess: 0, ball })
+      if (!garden) mesh.setMatrixAt(i, matrix.clone().scale(new T.Vector3(0.936, 0.934, 0.936)))
     }
   })
   if (!shrubs.length) return
-  const material = new T.MeshLambertMaterial({
-    map,
-    vertexColors: true,
-    alphaTest: 0.37,
-    side: T.DoubleSide,
-    alphaToCoverage: true,
-  })
+  const material =
+    garden?.leaves ??
+    new T.MeshLambertMaterial({
+      map,
+      vertexColors: true,
+      alphaTest: 0.37,
+      side: T.DoubleSide,
+      alphaToCoverage: true,
+    })
   // Both sides use the curved crown normal to approximate diffuse leaf transmission.
-  material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <normal_fragment_begin>',
-      '#include <normal_fragment_begin>\n normal*=faceDirection;',
-    )
+  if (!garden)
+    material.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <normal_fragment_begin>',
+        '#include <normal_fragment_begin>\n normal*=faceDirection;',
+      )
+    }
+  const g = garden ? shrubForm('bush', garden.density).detail : shoots()
+  const mesh = new T.InstancedMesh(g, material, shrubs.length)
+  if (garden) {
+    garden.nearby.push(mesh)
+    mesh.renderOrder = 6
+    mesh.castShadow = true
+    mesh.customDepthMaterial = garden.depth
   }
-  const mesh = new T.InstancedMesh(shoots(), material, shrubs.length)
   mesh.name = 'shrub-sprigs'
   mesh.frustumCulled = false
   mesh.receiveShadow = true
@@ -119,9 +143,19 @@ export function shrubLeaves(scene: T.Scene, map: T.Texture) {
     if (last.distanceToSquared(eye) < 0.25) return
     last.copy(eye)
     mesh.count = 0
-    for (const { point, matrix } of shrubs) {
+    for (const shrub of shrubs) {
+      const { point, matrix, core, slot, ball } = shrub
       const d = point.distanceTo(eye)
-      if (d >= 32) continue
+      if (garden) {
+        const f = 1 - T.MathUtils.smoothstep(d, 8, 26)
+        if (Math.abs(shrub.recess - f) > 0.005) {
+          shrub.recess = f
+          const width = 1 - (ball ? 0.19 : 0.29) * f
+          core.setMatrixAt(slot, pose.copy(matrix).scale(scale.set(width, 1 - (ball ? 0.27 : 0.4) * f, width)))
+          core.instanceMatrix.needsUpdate = true
+        }
+      }
+      if (ball || d >= 32) continue
       const f = 1 - 0.34 * T.MathUtils.smoothstep(d, 21, 32)
       pose.copy(matrix).scale(scale.setScalar(f))
       mesh.setMatrixAt(mesh.count++, pose)

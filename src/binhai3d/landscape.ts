@@ -52,7 +52,7 @@ export function landscape(m: Model) {
       )
     }
   }
-  function band(x: number, z: number, u: number, v: number, w: number, c: string, y = 0.054, key = 'solid') {
+  function band(x: number, z: number, u: number, v: number, w: number, c: string, y = 0.054, key = 'paving-inlay') {
     const scale = (w * 0.5) / Math.hypot(u - x, v - z)
     const a = (v - z) * scale,
       b = (x - u) * scale
@@ -67,8 +67,8 @@ export function landscape(m: Model) {
       c,
     )
   }
-  function rectangle(x: number, z: number, w: number, d: number, c: string, y = 0.054) {
-    band(x - w / 2, z, x + w / 2, z, d, c, y)
+  function rectangle(x: number, z: number, w: number, d: number, c: string, y = 0.054, key = 'paving-inlay') {
+    band(x - w / 2, z, x + w / 2, z, d, c, y, key)
   }
 
   // A03 and A23: the wooded island beyond the narrow, tree-lined bank.
@@ -278,14 +278,14 @@ export function landscape(m: Model) {
   }
   function block(x: number, z: number, w: number, d: number, n: number, k = 0, sloped = true) {
     const h = n * 3.29 + 0.45
-    rectangle(x + 0.6, z + 1.1, w + 2, d + 3.1, '#717c52', 0.014)
+    rectangle(x + 0.6, z + 1.1, w + 2, d + 3.1, '#717c52', 0.014, 'solid')
     if (m.soft) return backgroundBlock(m, x, z, w, d, n, k, sloped, finishes)
     m.walls(x, z, w, d, -0.09, h, finishes[k], '#fffdf8', 14, n / 3)
     if (sloped)
       m.roof(x, z, w + 0.65, d + 0.62, h - 0.1, Math.min(3.9, d * 0.19), 0.39, k ? '#dfbdac' : '#a59a99')
     else {
-      rectangle(x, z, w + 0.29, d + 0.29, '#b4a69a', h)
-      rectangle(x, z, w - 1.2, d - 1.13, '#978d86', h + 0.09)
+      rectangle(x, z, w + 0.29, d + 0.29, '#b4a69a', h, 'solid')
+      rectangle(x, z, w - 1.2, d - 1.13, '#978d86', h + 0.09, 'solid')
     }
   }
   // Nearby campus roofs, stepped back from the shore.
@@ -521,7 +521,7 @@ export function landscape(m: Model) {
     band(avenue, 584, -142.5, 687, 12, ash, 0.085)
     for (let j = 0; j < 6; j++) {
       const z = 312 + j * 45
-      band(avenue, z - 13, avenue, z + 13, 5, '#879b54', 0.096)
+      band(avenue, z - 13, avenue, z + 13, 5, '#879b54', 0.096, 'solid')
       for (const s of [-1, 1])
         for (let i = 0; i < 4; i++) {
           crown(avenue + s * 18, z - 12 + 8 * i, 4 * j + i, 5.27 + 0.7 * Math.sin(j + i))

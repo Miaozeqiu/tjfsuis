@@ -41,9 +41,17 @@ export function teachingCourts(m: Model) {
       d / 5.76,
     )
   }
-  const edge = (x: number, z: number, w: number, d: number, c = '#e4d2b7', y = 0.037) => {
+  const edge = (
+    x: number,
+    z: number,
+    w: number,
+    d: number,
+    c = '#e4d2b7',
+    key: 'solid' | 'paving-inlay' = 'paving-inlay',
+    y = 0.037,
+  ) => {
     m.quad(
-      'solid',
+      key,
       [
         [x, y, z + d],
         [x + w, y, z + d],
@@ -70,8 +78,8 @@ export function teachingCourts(m: Model) {
     for (const x of [93.4, 138.76])
       for (const z of [81, 104]) {
         const u = x * s
-        edge(u - 0.38, z - 0.23, 0.76, 0.46, '#79716c')
-        for (let j = 0; j < 12; j++) edge(u - 0.334 + 0.058 * j, z - 0.173, 0.023, 0.35, '#47464a', 0.043)
+        edge(u - 0.38, z - 0.23, 0.76, 0.46, '#79716c', 'solid')
+        for (let j = 0; j < 12; j++) edge(u - 0.334 + 0.058 * j, z - 0.173, 0.023, 0.35, '#47464a', 'solid', 0.043)
       }
   }
   for (const { x, z } of gatewayBays) {
@@ -92,8 +100,8 @@ export function teachingCourts(m: Model) {
   for (const [x, z] of courtTrees) {
     m.box(x, 0.05, z, 3.42, 0.11, 3.42, '#676535')
     for (const k of [-1, 1]) {
-      m.box(x + 1.67 * k, 0.115, z, 0.16, 0.23, 3.5, '#d5bfab')
-      m.box(x, 0.115, z + 1.67 * k, 3.21, 0.23, 0.16, '#d5bfab')
+      m.pavingBlock(x + 1.67 * k, 0.115, z, 0.16, 0.23, 3.5, '#d5bfab')
+      m.pavingBlock(x, 0.115, z + 1.67 * k, 3.21, 0.23, 0.16, '#d5bfab')
       if (m.soft) {
         m.round(x + 1.54 * k, 0.28, z, 0.39, 0.38, 3.48, '#f1c399')
         m.round(x, 0.28, z + 1.54 * k, 2.89, 0.38, 0.39, '#f1c399')

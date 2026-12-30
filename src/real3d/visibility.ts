@@ -1,137 +1,34 @@
 import * as T from 'three'
+import { visibleInstances } from './visibleInstances'
+import { visibleTiles } from './visibleTiles'
+import { masonry, sightlines } from './sightlines'
+import { lakeBounds, type LakeView } from '../binhai3d/water'
 import type { Footprint } from '../binhai3d/model'
 
-// A campus-wide batch touches the frustum even when the entire street is
-// behind the camera. Partition the indices, keeping the original vertices,
-// normals, UVs and all boundary triangles. No LOD or distance cut-off.
-function partition(mesh: T.Mesh, size: number, group: T.Group) {
-  const cells = new Map<number, { indices: number[]; box: T.Box3 }>()
-  function cell(x: number, z: number) {
-    const key = Math.floor(x / size) * 4096 + Math.floor(z / size)
-    let c = cells.get(key)
-    if (!c) {
-      c = { indices: [], box: new T.Box3() }
-      cells.set(key, c)
+// Only batches whose per-instance data consists of a transform and
+// optional tint. Window and facade batches carry additional attributes.
+function patchWidth(mesh: T.InstancedMesh, batch?: string) {
+  if (
+    batch?.startsWith('leaves:') ||
+    /^(arbour-leaves|hedge-shoots|lotus-leaves|lotus-flowers|shrub-sprigs|plaza-flowers|basket-cord(-distant)?|bay-stops)$/.test(
+      mesh.name,
+    )
+  )
+    return 0
+  if (/^distant-(trees|trunks)$/.test(mesh.name)) return 16
+  // Long rows of columns and cornices share a campus-wide batch. Only
+  // compact ordinary instances, never reorder an independent material mask.
+  if (batch?.startsWith('box:') || batch?.startsWith('post:')) {
+    const post = batch.startsWith('post:')
+    if (mesh.count <= (post ? 100 : 200) || mesh.morphTexture) return
+    for (const a of Object.values(mesh.geometry.attributes)) {
+      if (a instanceof T.InstancedBufferAttribute || a instanceof T.InterleavedBufferAttribute) return
     }
-    return c
+    return post ? 8 : 10
   }
-  const geo = mesh.geometry
-  const matrix = new T.Matrix4()
-  const color = new T.Color()
-  if (mesh instanceof T.InstancedMesh) {
-    geo.computeBoundingBox()
-    const box = new T.Box3()
-    for (let i = 0; i < mesh.count; i++) {
-      mesh.getMatrixAt(i, matrix)
-      const c = cell(matrix.elements[12], matrix.elements[14])
-      c.indices.push(i)
-      c.box.union(box.copy(geo.boundingBox!).applyMatrix4(matrix))
-    }
-  } else {
-    const index = geo.index!.array
-    const p = geo.attributes.position
-    const v = new T.Vector3()
-    for (let i = 0; i < index.length; i += 3) {
-      const a = index[i],
-        b = index[i + 1],
-        d = index[i + 2]
-      const c = cell(p.getX(a), p.getZ(a))
-      c.indices.push(a, b, d)
-      c.box.expandByPoint(v.fromBufferAttribute(p, a))
-      c.box.expandByPoint(v.fromBufferAttribute(p, b))
-      c.box.expandByPoint(v.fromBufferAttribute(p, d))
-    }
-  }
-  for (const { indices, box } of cells.values()) {
-    let part: T.Mesh
-    if (mesh instanceof T.InstancedMesh) {
-      const row = new T.InstancedMesh(geo, mesh.material, indices.length)
-      indices.forEach((id, i) => {
-        mesh.getMatrixAt(id, matrix)
-        row.setMatrixAt(i, matrix)
-        if (mesh.instanceColor) {
-          mesh.getColorAt(id, color)
-          row.setColorAt(i, color)
-        }
-      })
-      row.boundingBox = box
-      row.boundingSphere = box.getBoundingSphere(new T.Sphere())
-      part = row
-    } else {
-      const chunk = new T.BufferGeometry()
-      for (const [name, attr] of Object.entries(geo.attributes)) chunk.setAttribute(name, attr)
-      chunk.setIndex(indices)
-      chunk.boundingBox = box
-      chunk.boundingSphere = box.getBoundingSphere(new T.Sphere())
-      part = new T.Mesh(chunk, mesh.material)
-    }
-    part.name = mesh.name
-    part.castShadow = mesh.castShadow
-    part.receiveShadow = mesh.receiveShadow
-    group.add(part)
-  }
-}
-
-// The original instance buffers remain intact for mirrors, shadows and
-// aerial views. Reuse the same near-view buffers; store surviving instances
-// in source order so equal-depth leaves still resolve in the same order.
-type VisibilityTest = (x: number, y: number, z: number, r: number) => boolean
-function foliageSubset(source: T.InstancedMesh, chunks: T.Group) {
-  const { geometry, material } = source
-  if (!geometry.boundingSphere) geometry.computeBoundingSphere()
-  const max = source.instanceMatrix.count
-  const view = new T.InstancedMesh(geometry, material, max)
-  view.name = source.name
-  view.frustumCulled = false
-  view.matrixAutoUpdate = false
-  view.matrix.copy(source.matrixWorld)
-  view.castShadow = source.castShadow
-  view.receiveShadow = source.receiveShadow
-  view.instanceMatrix.setUsage(T.DynamicDrawUsage)
-  const tint = source.instanceColor
-  if (tint)
-    view.instanceColor = new T.InstancedBufferAttribute(new Float32Array(max * 3), 3).setUsage(T.DynamicDrawUsage)
-  chunks.add(view)
-  const m = new T.Matrix4(),
-    sphere = new T.Sphere()
-  const centres = new Float32Array(max * 4),
-    sequence = new Int32Array(max).fill(-1)
-  let version = -1
-  return (accept: VisibilityTest) => {
-    view.count = 0
-    if (!source.visible || !source.count) return false
-    const dirty = version !== source.instanceMatrix.version
-    if (dirty) {
-      sequence.fill(-1)
-      for (let i = 0; i < source.count; i++) {
-        source.getMatrixAt(i, m)
-        sphere.copy(geometry.boundingSphere!).applyMatrix4(m).applyMatrix4(source.matrixWorld)
-        sphere.center.toArray(centres, i * 4)
-        centres[i * 4 + 3] = sphere.radius + 0.25
-      }
-      version = source.instanceMatrix.version
-    }
-    let first = max
-    for (let i = 0; i < source.count; i++) {
-      const k = i * 4
-      if (!accept(centres[k], centres[k + 1], centres[k + 2], centres[k + 3])) continue
-      const at = view.count++
-      if (!dirty && sequence[at] === i) continue
-      first = Math.min(first, at)
-      sequence[at] = i
-      view.instanceMatrix.copyAt(at, source.instanceMatrix, i)
-      if (tint) view.instanceColor!.copyAt(at, tint, i)
-    }
-    if (first < view.count) {
-      for (const a of [view.instanceMatrix, view.instanceColor]) {
-        if (!a) continue
-        a.clearUpdateRanges()
-        a.addUpdateRange(first * a.itemSize, (view.count - first) * a.itemSize)
-        a.needsUpdate = true
-      }
-    }
-    return true
-  }
+  if (/^(cut-kerbs|library-pavers|lake-gravel)$/.test(mesh.name)) return 12
+  if (/^(hedge-core|approach-privet|library-clay|saloon-trim|saloon-body|basket-supports)$/.test(mesh.name))
+    return 3
 }
 
 export function walkVisibility(scene: T.Scene, blocks: Footprint[]) {
@@ -139,39 +36,44 @@ export function walkVisibility(scene: T.Scene, blocks: Footprint[]) {
   // shadows and secondary cameras. The chunks share their attributes.
   const chunks = new T.Group()
   chunks.visible = false
-  const whole = new Set<T.Mesh>()
-  for (const name of ['campus-terrain', 'distant-trees', 'distant-trunks', 'cut-kerbs']) {
-    const mesh = scene.getObjectByName(name)
-    if (!(mesh instanceof T.Mesh)) continue
-    whole.add(mesh)
-    partition(mesh, name.startsWith('distant') ? 120 : 64, chunks)
-  }
+  const tiled: ReturnType<typeof visibleTiles>[] = []
+  const using: typeof tiled = []
   scene.add(chunks)
-  // Only use the enclosed masonry on the central axis. Map footprints
-  // alone aren't proof of opacity (e.g. the walk-through tennis hall).
-  const walls = blocks.filter(
-    b =>
-      (b.x === 0 && b.z === 0 && b.w === 70) ||
-      (Math.abs(b.x) === 34 && b.z === 19 && b.w === 20) ||
-      (b.x === 0 && b.z === -57 && b.d === 18),
-  )
-  const foliage = new Map<T.InstancedMesh, ReturnType<typeof foliageSubset>>()
+  const instances = new Map<T.InstancedMesh, ReturnType<typeof visibleInstances>>()
   const statics: { mesh: T.Mesh; box: T.Box3 }[] = []
   scene.updateMatrixWorld()
+  const walls = sightlines(masonry(scene, blocks))
+  const { behind } = walls
   scene.traverse(o => {
-    if (
-      o instanceof T.InstancedMesh &&
-      o.parent !== chunks &&
-      (/^(arbour-leaves|hedge-shoots|lotus-leaves|lotus-flowers|shrub-sprigs|plaza-flowers)$/.test(o.name) ||
-        o.userData.surface?.startsWith('leaves:'))
-    ) {
-      foliage.set(o, foliageSubset(o, chunks))
-      return
+    if (!(o instanceof T.Mesh) || o.parent === chunks) return
+    const batch = o.userData.surface as string | undefined
+    if (o instanceof T.InstancedMesh) {
+      const size = patchWidth(o, batch)
+      if (size !== undefined) {
+        instances.set(o, visibleInstances(o, chunks, size))
+        return
+      }
     }
-    if (!(o instanceof T.Mesh) || !o.frustumCulled || whole.has(o)) return
-    const batch = o.userData.surface
+    if (!o.frustumCulled) return
+    if (
+      !(o instanceof T.InstancedMesh) &&
+      o.geometry.index &&
+      !Array.isArray(o.material) &&
+      !o.material.transparent
+    ) {
+      const spread =
+        o.name === 'campus-terrain' ||
+        batch === 'solid' ||
+        o.parent?.name.startsWith('recesses-') ||
+        o.name === 'garden-stone-walks' ||
+        o.name === 'yuexin-paving'
+      if (spread && o.geometry.index.count > 30000) {
+        tiled.push(visibleTiles(o))
+        return
+      }
+    }
     const fixed =
-      /^(campus-terrain|cut-kerbs|distant-|library-|residence-|parked-|auditorium-|arbour-|lotus-|teaching-|binhai-district-|plaza-flowers|hedge-core)/.test(
+      /^(campus-terrain|cut-kerbs|distant-|library-|residence-|classroom-|retail-|dining-|gatehouse-|saloon-|basket-|bay-stops|garden-stone-|lake-gravel|south-|approach-privet|parked-|auditorium-|arbour-|lotus-|teaching-|binhai-district-|plaza-flowers|hedge-core)/.test(
         o.name,
       )
     if (!fixed && (!batch || o.userData.sprays || /^(leaves:|water|grass)/.test(batch))) return
@@ -183,32 +85,30 @@ export function walkVisibility(scene: T.Scene, blocks: Footprint[]) {
     if (o.name.includes('leaves')) box.expandByScalar(0.25)
     statics.push({ mesh: o, box })
   })
-  const hidden: T.Mesh[] = []
-  const eye = new T.Vector3()
+  const hidden: T.Object3D[] = []
   const frustum = new T.Frustum()
   const pv = new T.Matrix4()
   const tree = new T.Box3()
-  let mirror: T.Frustum | undefined
-
-  // Project both depth faces of the bounding box onto the inner wall.
-  // Reject only if the entire silhouette falls strictly inside one wall.
-  function behind(minX: number, maxX: number, low: number, high: number, minZ: number, maxZ: number) {
-    for (const wall of walls) {
-      const dz = wall.z - eye.z
-      if (Math.abs(dz) < wall.d / 2 + 1 || (dz < 0 ? maxZ >= wall.z : minZ <= wall.z)) continue
-      const near = dz / ((dz < 0 ? maxZ : minZ) - eye.z)
-      const far = dz / ((dz < 0 ? minZ : maxZ) - eye.z)
-      const left = eye.x + (minX - eye.x) * (minX < eye.x ? near : far)
-      const right = eye.x + (maxX - eye.x) * (maxX > eye.x ? near : far)
-      if (left < wall.x - wall.w / 2 + 1 || right > wall.x + wall.w / 2 - 1) continue
-      const bottom = eye.y + (low - eye.y) * (low < eye.y ? near : far)
-      const top = eye.y + (high - eye.y) * (high > eye.y ? near : far)
-      if (bottom > 0.03 && top < wall.h - 1) return true
+  let water: T.Object3D | undefined
+  const surface = lakeBounds()
+  let mirror: LakeView | undefined
+  const onlyLake: T.Mesh[] = [],
+    onlyEye: T.Mesh[] = []
+  const inView = ({ min, max }: T.Box3) => !behind(min.x, max.x, min.y, max.y, min.z, max.z)
+  const inFrustum = (box: T.Box3) => frustum.intersectsBox(box)
+  const directView = (box: T.Box3) => frustum.intersectsBox(box) && inView(box)
+  const lakeView = (box: T.Box3) => mirror!.intersectsBox(box)
+  function switchView(reflected: boolean) {
+    for (const batch of using) {
+      if (reflected) batch.select(lakeView, true)
+      else batch.resume()
     }
-    return false
+    for (const mesh of onlyLake) mesh.visible = reflected
+    for (const mesh of onlyEye) mesh.visible = !reflected
   }
+
   const sphere = new T.Sphere()
-  const visible: VisibilityTest = (x, y, z, r) => {
+  const visibleSphere = (x: number, y: number, z: number, r: number) => {
     sphere.center.set(x, y, z)
     sphere.radius = r
     return (
@@ -216,6 +116,7 @@ export function walkVisibility(scene: T.Scene, blocks: Footprint[]) {
       !!mirror?.intersectsSphere(sphere)
     )
   }
+  const eitherView = (box: T.Box3) => directView(box) || !!mirror?.intersectsBox(box)
   return {
     skipTree(visible: boolean, x: number, z: number, r: number, height: number) {
       if (visible && !behind(x - r, x + r, -0.12, height, z - r, z + r)) return false
@@ -224,32 +125,60 @@ export function walkVisibility(scene: T.Scene, blocks: Footprint[]) {
       tree.max.set(x + r, height, z + r)
       return !mirror.intersectsBox(tree)
     },
-    hide(camera: T.PerspectiveCamera, reflection?: T.Frustum | null) {
-      mirror = reflection ?? undefined
+    hide(camera: T.PerspectiveCamera, reflection?: T.Frustum | null, view: 'main' | 'window' = 'main') {
       chunks.visible = true
-      for (const mesh of whole) {
-        mesh.visible = false
-        hidden.push(mesh)
-      }
-      eye.copy(camera.position)
       camera.updateMatrixWorld()
       frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
-      for (const [source, filter] of foliage) {
-        if (!filter(visible)) continue
+      walls.update(camera, frustum)
+      // The surface is attached after the buildings. If it is entirely
+      // occluded, neither the opaque copy nor the far bank is sampled.
+      if (!water?.parent || water.name !== 'campus-water') water = scene.getObjectByName('campus-water')
+      mirror = reflection ?? undefined
+      if (water?.visible && !surface.some(directView)) {
+        water.visible = false
+        hidden.push(water)
+        mirror = undefined
+      }
+      if (mirror) mirror.switchView = switchView
+      for (const batch of tiled) {
+        if (!batch.mesh.visible || !batch.mesh.parent?.visible) continue
+        using.push(batch)
+        // Some of these details sit inside open entrances of the
+        // buildings used as blockers. Only test them against the lens.
+        batch.select(batch.mesh.parent.name.startsWith('recesses-') ? inFrustum : directView)
+      }
+      for (const [source, filter] of instances) {
+        if (!filter(eitherView, visibleSphere, pv)) continue
         source.visible = false
         hidden.push(source)
       }
       for (const { mesh, box } of statics) {
         if (!mesh.visible) continue
-        const { min, max } = box
-        if (frustum.intersectsBox(box) && !behind(min.x, max.x, min.y, max.y, min.z, max.z)) continue
-        if (mirror?.intersectsBox(box)) continue
-        mesh.visible = false
-        hidden.push(mesh)
+        // The main camera uses the trunk to enable a whole library tree.
+        // Preserve that frustum gate. A window, however, can see the crown
+        // while the trunk lies behind the glass clip plane or a wall.
+        if (mesh.children.length && view === 'window') continue
+        const direct = mesh.children.length ? inFrustum(box) : directView(box)
+        if (mirror) {
+          const reflected = mirror.intersectsBox(box)
+          if (direct && !reflected) onlyEye.push(mesh)
+          if (!direct && reflected) onlyLake.push(mesh)
+        }
+        if (!direct) {
+          mesh.visible = false
+          hidden.push(mesh)
+        }
       }
+      return mirror
     },
     restore() {
-      mirror = undefined
+      if (mirror) {
+        mirror.switchView = undefined
+        onlyLake.length = onlyEye.length = 0
+        mirror = undefined
+      }
+      for (const batch of using) batch.restore()
+      using.length = 0
       chunks.visible = false
       for (const mesh of hidden) mesh.visible = true
       hidden.length = 0

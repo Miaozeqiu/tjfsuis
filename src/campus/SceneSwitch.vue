@@ -6,7 +6,7 @@ import friends from './scenes/friends.webp'
 // The same P36 campus photo credited in game/real/credits.txt, and a still
 // from our Machangdao clock tower. Keep the full 3D assets lazy.
 import binhai from './scenes/binhai.jpg'
-import machangdao from './scenes/machangdao.webp'
+const machangdao = new URL('./scenes/machangdao.webp', import.meta.url).href
 
 type Scene = 'pixel' | 'cartoon' | 'real'
 const props = defineProps<{

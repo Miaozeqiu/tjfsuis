@@ -3,19 +3,15 @@
 // with no new screen-space holes. Wind and camera distance stay fixed.
 ;async (page) =>
   page.evaluate(async () => {
-    const T = await import('/node_modules/three/build/three.module.js')
-    const { GLTFLoader } = await import('/node_modules/three/examples/jsm/loaders/GLTFLoader.js')
+    const T = await import('/scripts/graphics.mjs')
     const { photoTrees } = await import('/src/real3d/trees.ts')
-    const asset = '/game/real/'
-    const tex = new T.TextureLoader()
-    const [{ scene: model }, ash, branches, bark] = await Promise.all([
-      new GLTFLoader().loadAsync(asset + 'campus-trees.glb'),
-      tex.loadAsync(asset + 'ash.png'),
-      tex.loadAsync(asset + 'binhai-branches.webp'),
-      tex.loadAsync(asset + 'bark_platanus.jpg'),
+    const [{ scene: model }, maps] = await Promise.all([
+      new T.GLTFLoader().loadAsync('/game/real/campus-trees.glb'),
+      T.treeTextures(),
     ])
+    const { branchlets } = maps
     const scene = new T.Scene()
-    const trees = photoTrees(model, { ash, oak: ash, branches, bark }, true)
+    const trees = photoTrees(model, maps, true)
     trees.plant(scene, [{ x: 0, z: 0, h: 8, width: 8, angle: 0.54, index: 0 }])
     const size = 256
     const renderer = new T.WebGLRenderer({ alpha: true })
@@ -46,7 +42,9 @@
                 layers.length !== (d === 53 ? 3 : 2) ||
                 layers.some(
                   (o) =>
-                    !o.customDepthMaterial || o.material.map !== ash || o.customDepthMaterial.map !== ash,
+                    !o.customDepthMaterial ||
+                    o.material.map !== branchlets ||
+                    o.customDepthMaterial.map !== branchlets,
                 )
               )
                 throw Error('Missing crossover at ' + d)
@@ -56,6 +54,10 @@
               const a = new Uint8Array(size * size * 4)
               renderer.readRenderTargetPixels(target, 0, 0, size, size, a)
               if (errors.length) throw Error(errors.join(' '))
+              if (!target.samples) {
+                for (let k = 3; k < a.length; k += 4)
+                  if (a[k] && a[k] !== 255) throw Error('Partial alpha wrote single-sample depth')
+              }
               return a
             }
             const a = sample(0),
@@ -131,9 +133,7 @@
           o.dispose?.()
         }
       })
-      bark.dispose()
-      ash.dispose()
-      branches.dispose()
+      Object.values(maps).forEach((map) => map.dispose())
       renderer.dispose()
     }
   })

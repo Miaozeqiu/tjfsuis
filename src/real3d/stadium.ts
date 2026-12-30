@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { track } from '../campus/binhaiPlan'
 import { pattern, type Model } from '../binhai3d/model'
+import { mixedSpecular } from './groundFinish'
 
 // B08. Project the large patches of wear back onto the field. The photo
 // supplies neither the painted lines nor the shadows of the goal frames.
@@ -58,7 +59,8 @@ const fieldColor = `
   apron*=1.-.61*groove;
   vec2 lid=vec2(p.x-48.,mod(p.y+6.,15.)-7.5);
   float edge=boxEdge(abs(lid)-.36);
-  apron=mix(apron,vec3(.21,.204,.18)*(.8+grit.g*1.5),fillEdge(edge));
+  float cover=fillEdge(edge);
+  apron=mix(apron,vec3(.21,.204,.18)*(.8+grit.g*1.5),cover);
   apron*=1.-.68*strip(edge,.014);
   float rubberGrain=clamp(.56+grit.g*2.58+fleck*.48,.51,1.49);
   float laneEdge=lane-oval.w*floor(lane/oval.w+.5);
@@ -103,7 +105,7 @@ const relief = `
   vec2 bump=mix(texture2D(paverN,uvPaver).xy,texture2D(asphaltN,uvRubber).xy,rubber);
   bump=mix(bump,texture2D(turfN,uvTurf).xy,turf)*2.-1.;
   normal=normalize(normal+mat3(viewMatrix)*vec3(bump.x,0.,bump.y)*mix(.53,.86,turf));
-  roughnessFactor=mix(.77,mix(.83-.21*marking,.93-.12*wear,turf),rubber);
+  roughnessFactor=mix(mix(.91,.77,cover),mix(.94-.05*marking,.93-.12*wear,turf),rubber);
 `
 
 export function stadium(maps: Record<string, T.Texture>) {
@@ -143,7 +145,7 @@ export function stadium(maps: Record<string, T.Texture>) {
         )
       shader.fragmentShader =
         pitch +
-        shader.fragmentShader
+        mixedSpecular(shader.fragmentShader, 'mix(.1,1.,max(turf,cover*(1.-rubber)))')
           .replace('#include <color_fragment>', fieldColor)
           .replace('#include <normal_fragment_maps>', relief)
     }

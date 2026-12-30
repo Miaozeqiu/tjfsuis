@@ -17,7 +17,7 @@ const size = 2048,
   span = 6300
 // A14–16, W01. The low northern basin is broken up by levees. Keep
 // its water mask in the terrain's alpha channel for angle-dependent light.
-export function outskirts(scene: T.Scene, plots: Footprint[], sun: T.Vector3) {
+export function outskirts(scene: T.Scene, plots: Footprint[], sun: T.Vector3, limit?: number) {
   const beds = pattern(size, size, (c) => {
     let seed = 502
     const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
@@ -118,7 +118,7 @@ export function outskirts(scene: T.Scene, plots: Footprint[], sun: T.Vector3) {
     }
     c.fillStyle = 'rgba(24,33,39,.49)'
     c.fill()
-  })
+  }, limit)
   const base = new T.Mesh(new T.PlaneGeometry(span, span), new T.MeshLambertMaterial({ map: beds }))
   base.name = 'binhai-outskirts'
   base.rotation.x = -Math.PI / 2

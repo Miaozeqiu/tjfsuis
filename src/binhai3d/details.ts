@@ -121,13 +121,13 @@ export function roofDeck(m: Model, h: number, half: number) {
 export function wingEntry(m: Model, x: number) {
   // The short stair is set back behind a white balustrade. The two side
   // flights turn outward instead of leading onto the parking bays (A18).
-  m.box(x, 0.43, 30.63, 7.4, 0.86, 3.27, '#b8aa9c')
+  m.pavingBlock(x, 0.43, 30.63, 7.4, 0.86, 3.27, '#b8aa9c')
   for (const side of [-1, 1]) {
     for (let j = 0; j < 6; j++) {
       const a = x + side * (3.76 + j * 0.42),
         h = 0.86 - j * 0.143
-      m.box(a, h / 2, 30.67, 0.43, h, 3.2, ash)
-      m.box(a, h + 0.012, 30.67, 0.46, 0.047, 3.23, ivory)
+      m.pavingBlock(a, h / 2, 30.67, 0.43, h, 3.2, ash)
+      m.pavingBlock(a, h + 0.012, 30.67, 0.46, 0.047, 3.23, ivory)
       m.box(a, h + 0.48, 32.31, 0.13, 0.91, 0.16, ivory)
     }
     m.box(x + side * 4.94, 1.4, 32.3, 2.81, 0.15, 0.25, ivory, 0, -side * 0.331)
@@ -147,6 +147,48 @@ export const towerFront = 10.36
 // Local height of the porch landings and the two lateral staircases.
 export const mainPorch = (real: boolean) =>
   real ? { width: 23.6, depth: 10.3, height: 8.94 } : { width: 27.4, depth: 7.6, height: 7.12 }
+
+// The surveyed entrance is centred on x = 0. The mesh, walking surface
+// and exported multiplayer grid all use this footprint.
+const porch = mainPorch(true)
+export const mainLanding = {
+  edge: porch.width / 2 - 0.6,
+  front: 10 + porch.depth,
+  tread: 0.45,
+  extension: 0.55,
+  plinthX: 10.052,
+  plinthZ: 9 + porch.depth - 0.91,
+  back: 9 + porch.depth - 2.04,
+  cheekX: 11.89,
+  copingWidth: 0.368,
+  copingTop: 1.26,
+  drop: 0.956,
+}
+
+export function mainStairWalls(m: Model) {
+  const p = mainLanding
+  for (const side of [-1, 1]) {
+    m.obstacles.push(
+      { x: side * p.edge, z: (9 + p.back) / 2, w: 0.158, d: p.back - 9, h: 1.14 },
+      // Leave the 1 cm nosing out of the solid footprint. With the
+      // walker's margin it would occupy the entire lower tread at z = 20.
+      { x: side * p.plinthX, z: p.plinthZ, w: 3.34, d: 2.24, h: 1.047 },
+    )
+    // Approximate the sloped coping at the midpoint of each metre.
+    const run = p.front - p.back
+    for (let i = 0; i < 3; i++) {
+      const t = (i + 0.5) / 3
+      m.obstacles.push({
+        x: side * p.cheekX,
+        z: p.back + run * t,
+        w: p.copingWidth,
+        d: run / 3,
+        h: p.copingTop - p.drop * t,
+      })
+    }
+  }
+}
+
 // Metres, scale and azimuth of the library's pavement trees.
 export const libraryTrees = [
   [-33.4, -83.45, 1.04, 0],
@@ -166,10 +208,15 @@ export function stairHeight(x: number, z: number, real = false) {
   const side = Math.abs(Math.abs(x) - 34)
   if (z >= 29 && z <= 32.6 && side <= 6.4) return Math.min(0.86, (6.4 - side) * 0.32)
   if (z >= -7.72 && z < 9 && Math.abs(x) <= 9.78) return 1.14
-  if (z >= 9 && z <= 20.3) {
-    const { width, depth } = mainPorch(real)
-    if (z <= 10 + depth && Math.abs(x) < width / 2 - 0.6)
-      return Math.min(real ? 1.14 : 1.11, (10 + depth - z) * 0.39)
+  if (z >= 9 && z <= mainLanding.front) {
+    if (real) {
+      const run = mainLanding.front - z
+      const extra = run <= 2 * mainLanding.tread ? mainLanding.extension : 0
+      if (Math.abs(x) < mainLanding.edge + extra) return Math.min(1.14, run * 0.39)
+    } else {
+      const { width, depth } = mainPorch(false)
+      if (z <= 10 + depth && Math.abs(x) < width / 2 - 0.6) return Math.min(1.11, (10 + depth - z) * 0.39)
+    }
   }
   if (z <= -66 && z >= -72.8 && Math.abs(x) < (real ? 11.4 : 11.6))
     return Math.min(1.11, (z + 72.8) * (real ? 1.11 / (7 * 0.45) : 0.39))

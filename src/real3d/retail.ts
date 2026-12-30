@@ -31,7 +31,7 @@ const tones = [
 
 // Keep fabricated names generic. P32 shows shallow box signs with
 // different lengths and lettering, rather than continuous fabric blinds.
-function nameplates(row: Shops) {
+function nameplates(row: Shops, limit?: number) {
   return pattern(1024, 2048, (c) => {
     c.textBaseline = 'middle'
     c.textAlign = 'center'
@@ -54,7 +54,7 @@ function nameplates(row: Shops) {
         c.fillRect(16, y + 138, 992, 4)
       }
     }
-  })
+  }, limit)
 }
 
 function sidewalkBoard(m: Model, f: Face, print: Print, u: number, z: number, photo = false) {
@@ -232,7 +232,7 @@ export function retail(maps: Maps, mirror: WindowMirror) {
   const decals = artwork(maps)
   const stockroom = stock()
   function street(m: Model, row: Shops) {
-    maps.shopSigns = nameplates(row)
+    maps.shopSigns = nameplates(row, m.budget?.atlasEdge)
     const band = section.position(9, -296, west)
     const { shell, frameBar: bar, detail } = band
     // Clear the back of the grandstand. The rear of the row is at X=11.1.

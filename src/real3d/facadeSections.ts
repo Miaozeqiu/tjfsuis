@@ -1,18 +1,24 @@
+import { MeshFloats, quadIndex } from '../binhai3d/meshBuffers'
 import * as T from 'three'
 import type { WindowMirror } from './windowMirror'
 import { glass } from './facadeMaterials'
+import { furnishPanes } from './interiors'
 
 type Aperture = [number, number, number, number]
-type Piece = { matrix: T.Matrix4; color: string; opening?: Aperture }
-type Section = {
-  shell: Piece[]
-  frame: Piece[]
-  close: Piece[]
-  fans: Piece[]
-  pos: number[]
-  uv: number[]
-  room: number[]
-  indices: number[]
+class Pieces {
+  matrices = new MeshFloats()
+  colors = new MeshFloats()
+  openings = new MeshFloats()
+}
+
+class Section {
+  shell = new Pieces()
+  frame = new Pieces()
+  close = new Pieces()
+  fans = new Pieces()
+  pos = new MeshFloats()
+  uv = new MeshFloats()
+  room = new MeshFloats()
 }
 type LocalBox = (
   u: number,
@@ -26,6 +32,7 @@ type LocalBox = (
 ) => void
 
 const seal = '#393c40'
+const paneCodes = { clear: -2, curtain: -5, clerestory: -6, landing: -7 } as const
 
 // A recessed fan, hub and stamped grille. Pattern follows the rotating
 // blades behind the stationary guard. Handles pixel-sized units in the distance.
@@ -159,38 +166,42 @@ export function facadeSections(
   const zones = new Map<number, Section>()
   const nearby: { mesh: T.InstancedMesh; box: T.Box3; range: number }[] = []
   const next = new T.Object3D()
+  const tint = new T.Color()
   function position(x: number, z: number, yaw: number, opening?: Aperture) {
     const key = Math.floor((z + 10) / 64) * 10 + Math.floor((x + 15) / 91)
     let group = zones.get(key)
     if (!group) {
-      group = { shell: [], frame: [], close: [], fans: [], pos: [], uv: [], room: [], indices: [] }
+      group = new Section()
       zones.set(key, group)
     }
     const c = Math.cos(yaw),
       s = Math.sin(yaw)
-    function part(pieces: Piece[]): LocalBox {
+    function part(pieces: Pieces): LocalBox {
       return (u, y, d, w, h, depth, color, angle = 0) => {
         next.rotation.set(angle, yaw, 0, 'YXZ')
         next.position.set(x + u * c + s * d, y, z - u * s + c * d)
         next.scale.set(w, h, depth)
         next.updateMatrix()
-        pieces.push({ matrix: next.matrix.clone(), color, opening })
+        pieces.matrices.push(...next.matrix.elements)
+        tint.set(color)
+        pieces.colors.push(tint.r, tint.g, tint.b)
+        if (prefix === 'residence') pieces.openings.push(...(opening ?? [0, 0, 0, 0]))
       }
     }
     const shell = part(group.shell),
       frameBar = part(group.frame),
       detail = part(group.close),
       fan = part(group.fans)
-    const { pos, uv, room, indices } = group
+    const { pos, uv, room } = group
     function glassPane(
       mid: number,
       b: number,
       w: number,
       h: number,
       recess: number,
-      kind: boolean | 'clear' = false,
+      kind: boolean | keyof typeof paneCodes = false,
     ) {
-      const i = pos.length / 3
+      const code = typeof kind === 'string' ? paneCodes[kind] : kind ? -1 : 0
       const seed = 0.5 + 0.49 * Math.sin((x + mid) * 77.51 + z * 24.7 + b * 17.89)
       for (const [u, v] of [
         [0, 0],
@@ -201,9 +212,8 @@ export function facadeSections(
         const off = mid + (u - 0.5) * w
         pos.push(x + off * c + s * recess, b + v * h, z - off * s + c * recess)
         uv.push(u, v)
-        room.push(w, h, seed, kind === 'clear' ? -2 : kind ? -1 : 0)
+        room.push(w, h, seed, code)
       }
-      indices.push(i, i + 1, i + 2, i, i + 2, i + 3)
     }
     function ac(u: number, y: number, d: number) {
       // P20: condenser sits on two brackets under the sill, with its
@@ -233,32 +243,24 @@ export function facadeSections(
     const plaster = material()
     const metal = extrusion(maps.render)
     const cover = grille(),
-      glazing = glass(
-        maps,
-        mirror,
-        prefix === 'residence',
-        prefix === 'dining' || prefix === 'retail' || prefix === 'gatehouse',
-      )
+      glazing = glass(maps, mirror, prefix === 'residence' || prefix === 'classroom' ? prefix : 'clear')
     if (prefix === 'residence') for (const mat of [plaster, metal, cover]) shelter(mat)
     for (const [id, section] of zones) {
-      const batch = (items: Piece[], name: string, material: T.Material, close = false) => {
-        if (!items.length) return
+      const batch = (items: Pieces, name: string, material: T.Material, close = false) => {
+        const count = items.matrices.length / 16
+        if (!count) return
         const geometry =
           name === 'fans' ? new T.CylinderGeometry(0.5, 0.5, 1, 14).rotateX(Math.PI / 2) : new T.BoxGeometry()
         if (prefix === 'residence') {
-          const apertures = new Float32Array(4 * items.length)
-          for (const [i, piece] of items.entries()) if (piece.opening) apertures.set(piece.opening, 4 * i)
+          const apertures = items.openings.write(new Float32Array(4 * count))
           geometry.setAttribute('opening', new T.InstancedBufferAttribute(apertures, 4))
         }
-        const mesh = new T.InstancedMesh(geometry, material, items.length)
+        const mesh = new T.InstancedMesh(geometry, material, count)
         mesh.name = prefix + '-' + name + '-' + id
         mesh.receiveShadow = true
         mesh.castShadow = !close && name !== 'fans'
-        const color = new T.Color()
-        for (let i = 0; i < items.length; i++) {
-          mesh.setMatrixAt(i, items[i].matrix)
-          mesh.setColorAt(i, color.set(items[i].color))
-        }
+        items.matrices.write(mesh.instanceMatrix.array as Float32Array)
+        mesh.instanceColor = new T.InstancedBufferAttribute(items.colors.write(new Float32Array(3 * count)), 3)
         mesh.computeBoundingSphere()
         scene.add(mesh)
         if (close || name === 'fans')
@@ -270,11 +272,12 @@ export function facadeSections(
       batch(section.fans, 'fans', cover)
       if (!section.pos.length) continue
       const g = new T.BufferGeometry()
-      g.setAttribute('position', new T.Float32BufferAttribute(section.pos, 3))
-      g.setAttribute('uv', new T.Float32BufferAttribute(section.uv, 2))
-      g.setAttribute('room', new T.Float32BufferAttribute(section.room, 4))
-      g.setIndex(section.indices)
+      g.setIndex(quadIndex(section.pos.length / 3))
+      g.setAttribute('position', section.pos.attribute(3))
+      g.setAttribute('uv', section.uv.attribute(2))
+      g.setAttribute('room', section.room.attribute(4))
       g.computeVertexNormals()
+      if (maps.interiors && (prefix === 'classroom' || prefix === 'residence')) furnishPanes(g, prefix)
       mirror.add(g)
       const mesh = new T.Mesh(g, glazing)
       mesh.name = prefix + '-glass-' + id

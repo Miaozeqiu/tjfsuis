@@ -185,6 +185,12 @@ function westDeck(m: Model, x: number, z: number, w: number, d: number) {
   m.boxBatch = previous
 }
 
+function sideWindow(m: Model, x: number, z: number, y: number, w: number, height: number, yaw: number, cols: number) {
+  const school = m.finishMaps?.school
+  if (school) school.inset(x, z, y, w, height, yaw, cols)
+  else m.opening(x, z, y, w, height, yaw, 0, cols)
+}
+
 // The west hall rises above the lower pitched roofs around the courtyard.
 function westHall(m: Model) {
   const x = 82,
@@ -221,7 +227,7 @@ function westHall(m: Model) {
       if (i < 3) {
         for (let j = 0; j < 4; j++) {
           const bottom = 0.8 + j * 3.87
-          m.opening(edge + side * 0.043, a + 2.685, bottom, 3.36, 2.76, yaw, 0, 4)
+          sideWindow(m, edge + side * 0.043, a + 2.685, bottom, 3.36, 2.76, yaw, 4)
           m.box(edge + side * 0.165, bottom + 2.95, a + 2.685, 0.31, 0.25, 4.44, '#cc8c73')
         }
       }
@@ -379,7 +385,7 @@ function gallery(m: Model) {
     for (const a of [132.67, 145.29]) m.box(a, h + 1.66, z, 0.48, 3.38, 0.45, cornice)
     if (j === 6) break
     for (const k of [-1, 1]) m.box(146.1, 10.6, z + k * 0.3, 0.18, 11.3, 0.138, cornice)
-    for (let i = 0; i < 4; i++) m.opening(146.07, z + 1.64, 1.31 + i * 3.92, 1.91, 2.13, pi / 2)
+    for (let i = 0; i < 4; i++) sideWindow(m, 146.07, z + 1.64, 1.31 + i * 3.92, 1.91, 2.13, pi / 2, 3)
   }
   for (const y of [4.46, 8.55, 12.54]) m.box(146.09, y, -22, 0.22, 0.15, 40, cornice)
   if (m.soft) {

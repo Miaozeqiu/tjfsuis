@@ -1,3 +1,4 @@
+import * as T from 'three'
 import { lakeSeats, stepPath } from '../campus/lakeWalk'
 import { libraryPlan, libraryTrees } from './details'
 import { dorms, lake, island } from '../campus/binhaiPlan'
@@ -25,6 +26,49 @@ import { Model, pattern, pi, type XZ } from './model'
 import { lakeside } from './lakeside'
 import { left, top, width, depth } from './ground'
 const trunk = '#684738'
+
+// P01/P37. Turn the mounting flange, inset band and rounded cap as one
+// continuous steel shell. The pole and its twelve placements share a batch.
+function entranceBollard() {
+  const section = [
+    [0.195, -0.004, 0x353839],
+    [0.195, 0.012, 0x474747],
+    [0.19, 0.016, 0x858887],
+    [0.185, 0.036, 0xa4a49e],
+    [0.154, 0.038, 0x5b605f],
+    [0.146, 0.057, 0x94958d],
+    [0.142, 0.096, 0xb2afaa],
+    [0.132, 0.101, 0x616869],
+    [0.13, 0.11, 0xb1b4b1],
+    [0.13, 0.686, 0xd7d7cb],
+    [0.128, 0.69, 0x454844],
+    [0.128, 0.7, 0x787e7f],
+    [0.128, 0.762, 0x858b88],
+    [0.128, 0.77, 0x484847],
+    [0.13, 0.775, 0xd8d8ce],
+    [0.13, 0.85, 0xd4d5cc],
+    [0.128, 0.855, 0x787b76],
+    [0.134, 0.861, 0xe1e1d8],
+    [0.135, 0.883, 0xc2c4c2],
+    [0.129, 0.903, 0xd4d5d1],
+    [0.104, 0.924, 0xcecfc8],
+    [0.061, 0.94, 0xc5c6bf],
+    [0, 0.946, 0xc7c8bf],
+  ] as const
+  const shell = new T.LatheGeometry(section.map(([r, y]) => new T.Vector2(r, y)), 24)
+  const tint = new T.Color()
+  const colors = new T.BufferAttribute(new Uint8Array(shell.attributes.position.count * 3), 3, true)
+  const uv = shell.attributes.uv
+  for (let i = 0; i < colors.count; i++) {
+    const [, height, color] = section[i % section.length]!
+    tint.setHex(color)
+    colors.setXYZ(i, tint.r, tint.g, tint.b)
+    uv.setY(i, height * 6)
+  }
+  shell.setAttribute('color', colors)
+  return shell
+}
+
 export function garden(m: Model, nav: HTMLCanvasElement) {
   const court = m.finishMaps?.westCourt
   const hedge = m.grove?.hedge ?? m.finishMaps?.hedge
@@ -38,6 +82,26 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
   const pond = new Path2D(lake),
     isle = new Path2D(island)
   survey.lineWidth = 1.4
+  // The ground uses a 5.15 m stroke around the pond. Keep the root flare
+  // on the grassy side as well as the centre of the trunk. Only nudge
+  // existing trees, before registering both the canopy and its collision.
+  const bank = document.createElement('canvas').getContext('2d')!
+  bank.lineWidth = 7.06
+  const stones = stepPath()
+  function shorePosition(x: number, z: number): XZ {
+    if (!bank.isPointInStroke(pond, x, z)) return [x, z]
+    for (const r of [0.42, 0.84, 1.26, 1.68, 2.1]) {
+      for (let i = 0; i < 12; i++) {
+        const a = i * Math.PI / 6, u = x + r * Math.cos(a), v = z + r * Math.sin(a)
+        if (bank.isPointInStroke(pond, u, v) || bank.isPointInStroke(stones, u, v)) continue
+        if (occupied(u, v, 1.2) || roadMargin(u, v) < 1.4) continue
+        if (trees.some(([tx, tz]) => Math.hypot(u - tx, v - tz) < 3.09)) continue
+        if (lakeSeats.some((b) => Math.hypot(u - b.x, v - b.z) < 2.4)) continue
+        return [u, v]
+      }
+    }
+    return [x, z]
+  }
   function tree(x: number, z: number, size = 1, choice = -1, species?: Species) {
     if (x < -76 && z > -195 && z < 10) {
       if (m.finishMaps && (survey.isPointInPath(isle, x, z) || (Math.abs(x + 153) < 7 && z >= -8 && z <= 19)))
@@ -65,10 +129,13 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
       x += 1.65
       size *= 0.72
     }
-    if (court?.paved(x, z)) {
+    if (court?.transplant(x, z)) {
       const bank = court.bank(x, z, trees)
       if (!bank) return
       ;[x, z] = bank
+    }
+    if (m.finishMaps && x > -136 && x < -76 && z > -87 && z < 7) {
+      ;[x, z] = shorePosition(x, z)
     }
     const h = (6.3 + m.rand() * 3.3) * size
     const b = h * 0.37
@@ -145,7 +212,13 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
       if (m.finishMaps?.topiary) {
         m.oval(a, 0.844, z, 0.56, 0.431, 0.55, '#3e5c26', true, 0.91 * k)
         m.finishMaps.topiary(a, z)
-        m.box(a, 0.025, z, 1.25, 0.076, 1.24, '#847361')
+        // The paving stops at a flush stone edging. Keep a recessed earth
+        // fill below the close-up soil and litter when those fade away.
+        m.box(a, 0.009, z, 1.07, 0.04, 1.06, '#604633')
+        for (const end of [-1, 1]) {
+          m.box(a, 0.025, z + end * 0.575, 1.25, 0.076, 0.09, '#b2a18f')
+          m.box(a + end * 0.58, 0.025, z, 0.09, 0.076, 1.054, '#9e9285')
+        }
       } else {
         m.shrub(a, 0.83, z, 0.62, 0.64, 0.61, '#516f33', false, 0.91 * k)
         m.shrub(a - 0.12, 1.08, z + 0.04, 0.53, 0.45, 0.5, '#718f3b', true, 0.78 * k)
@@ -413,6 +486,10 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
         m.pole(x, 0.52, z, 0.217, 0.76, enamel)
         m.pole(x, 0.73, z, 0.226, 0.2, amber)
         m.oval(x, 0.905, z, 0.232, 0.153, 0.232, ivory)
+      } else if (m.finishMaps?.forecourt) {
+        // Keep the old caps' seeded rotation. Subsequent trees use the
+        // same sequence for both their geometry and the routing grid.
+        m.fitting('entrance-bollard', entranceBollard, x, floorHeight(x, z, true), z, m.rand() * pi)
       } else {
         m.pole(x, 0.09, z, 0.22, 0.11, '#757676')
         m.pole(x, 0.5, z, 0.147, 0.84, '#c7c7bd')
@@ -809,7 +886,16 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
       }
     }
   }
-  court?.install(m, ctx)
+  court?.install(m, ctx, planting, trees)
+  if (m.finishMaps?.branches) {
+    // B04 / A20. Leave breaks for the three cross walks. This last row
+    // must not change the seeded positions of any earlier trees.
+    for (let i = 0; i < 25; i++) {
+      const x = -82.6 + i * 2.89
+      if ([-77, -46, -14].some((a) => Math.abs(x - a) < 1.84)) continue
+      tree(x, -191.32 + 0.39 * Math.sin(53.2 * i), 1.17, 1)
+    }
+  }
   m.grove?.glade()
   planting.finish(m)
   return trees

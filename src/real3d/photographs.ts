@@ -91,7 +91,7 @@ export function closeups(photo: T.Texture) {
     const round = key === 'round'
     const g = round ? new T.CircleGeometry(0.86, 32) : new T.PlaneGeometry(1.08, 0.59)
     const uv = g.attributes.uv
-    const { width, height } = photo.image as HTMLImageElement
+    const { width, height } = photo.userData.originalSize ?? photo.image
     for (let i = 0; i < uv.count; i++) {
       const u = uv.getX(i),
         v = uv.getY(i)

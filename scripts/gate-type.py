@@ -1,4 +1,4 @@
-"""Build the inscription outlines for the Xuefu gate. Requires fontTools.
+"""Build the lettering for the Xuefu gate and main entrance. Requires fontTools.
 Inputs: ofl/mashanzheng/MaShanZheng-Regular.ttf and
 ofl/librecaslontext/LibreCaslonText[wght].ttf from github.com/google/fonts.
 License files are in public/game/real. No font files are fetched at runtime.
@@ -45,7 +45,7 @@ def subset(path, text):
         yield c, dict(o=' '.join(pen.parts), ha=width, x_min=0, x_max=width)
 
 
-cn = dict(subset(argv[1], '天津外国语大学滨海外事学院'))
+cn = dict(subset(argv[1], '天津外国语大学滨海校区外事学院'))
 en = dict(subset(argv[2], 'Tianjin Foreign Studies University Binhai School of Foreign Affairs'))
 data = dict(glyphs={**cn, **en}, familyName='Gate inscription', ascender=1024,
             descender=-256, underlinePosition=-120, underlineThickness=50,

@@ -1,3 +1,5 @@
+import type { MobileBudget } from '../mobile'
+import { MobileTextures, modelTextures } from '../mobileTextures'
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
@@ -76,12 +78,12 @@ class Rack {
     g.setAttribute('finish', new T.BufferAttribute(finish, 4, true))
     return g
   }
-  async map() {
+  async map(loader: T.TextureLoader) {
     const url = URL.createObjectURL(
       new Blob([this.bytes(this.word()) as Uint8Array<ArrayBuffer>], { type: 'image/webp' }),
     )
     try {
-      const map = await new T.TextureLoader().loadAsync(url)
+      const map = await loader.loadAsync(url)
       map.flipY = false
       map.wrapS = map.wrapT = T.RepeatWrapping
       map.anisotropy = 4
@@ -94,8 +96,13 @@ class Rack {
 
 export type FieldKit = Awaited<ReturnType<typeof loadField>>
 
-export async function loadField(mode: KitMode = 'cod', personal = new Map<ModelSlot, LocalProp>()) {
-  const loader = new T.TextureLoader()
+export async function loadField(
+  mode: KitMode = 'cod',
+  personal = new Map<ModelSlot, LocalProp>(),
+  budget?: MobileBudget,
+  signal?: AbortSignal,
+) {
+  const loader = budget ? new MobileTextures(() => budget.gear, signal) : new T.TextureLoader()
   const resources = new Set<{ dispose(): void }>()
   const track = <T extends { dispose(): void }>(v: T) => {
     resources.add(v)
@@ -108,12 +115,12 @@ export async function loadField(mode: KitMode = 'cod', personal = new Map<ModelS
   // Register every completed load, including siblings of a failed download.
   // The caller can leave for another campus while any of these are in flight.
   const [file, hand, twill, hide] = await Promise.allSettled([
-    fetch(mode === 'cs2' ? strafeUrl : loadoutUrl).then(async response => {
+    fetch(mode === 'cs2' ? strafeUrl : loadoutUrl, { signal }).then(async response => {
       if (!response.ok) throw Error('Failed to load field kit')
       const [binary] = await Promise.all([response.arrayBuffer(), MeshoptDecoder.ready])
       return new Rack(binary)
     }),
-    new GLTFLoader()
+    modelTextures(new GLTFLoader(), budget, signal)
       .setMeshoptDecoder(MeshoptDecoder)
       .loadAsync(handUrl)
       .then(({ scene }) => {
@@ -149,9 +156,9 @@ export async function loadField(mode: KitMode = 'cod', personal = new Map<ModelS
           }
         : undefined
     const [patina, compact, surface] = await Promise.allSettled([
-      rack.map().then(track),
-      rack.map().then(track),
-      rack.map().then(track),
+      rack.map(loader).then(track),
+      rack.map(loader).then(track),
+      rack.map(loader).then(track),
     ])
     if (patina.status === 'rejected') throw patina.reason
     if (compact.status === 'rejected') throw compact.reason

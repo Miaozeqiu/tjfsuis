@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { academicGallery } from './academicGallery'
 import { facadeSections } from './facadeSections'
 import type { Model, XYZ } from '../binhai3d/model'
 import type { WindowMirror } from './windowMirror'
@@ -95,28 +96,47 @@ function bay(
   head: number,
   cols: number,
   color: string,
+  kind?: 'landing',
 ) {
-  const { shell, frameBar, detail, glassPane } = f
-  const h = head - sill,
-    cy = y + (sill + head) * 0.5
-  const recess = 0.238,
-    sash = -recess + 0.04
-  for (const s of [-1, 1]) {
+  const { shell, detail } = f
+  for (const s of [-1, 1])
     shell(u + s * (width + pitch) * 0.25, y + height * 0.5, -0.16, (pitch - width) * 0.5, height, 0.32, color)
+  // The stone cap replaces the top of the spandrel. Coplanar top faces
+  // otherwise flash red through the pale sill as the view moves sideways.
+  const underSill = sill - 0.104
+  shell(u, y + underSill * 0.5, -0.16, width, underSill, 0.32, color)
+  shell(u, y + (height + head) * 0.5, -0.16, width, height - head, 0.32, color)
+  shell(u, y + sill - 0.052, -0.0845, width + 0.16, 0.104, 0.471, ivory)
+  detail(u, y + sill - 0.107, 0.125, width + 0.166, 0.019, 0.047, '#77736a')
+  shell(u, y + head + 0.059, -0.025, width + 0.22, 0.12, 0.24, ivory)
+  detail(u, y + head + 0.121, 0.047, width + 0.23, 0.018, 0.136, '#918980')
+  sashWindow(f, u, y + sill, width, head - sill, cols, -0.238, kind)
+}
+
+// Recessed bays and windows on existing solid walls share the same jambs,
+// aluminium tracks, glass plane and room coordinates.
+function sashWindow(
+  f: Face,
+  u: number,
+  bottom: number,
+  width: number,
+  h: number,
+  cols: number,
+  depth: number,
+  kind?: 'landing',
+) {
+  const { frameBar, detail, glassPane } = f
+  const cy = bottom + h * 0.5
+  const sash = depth + 0.04
+  for (const s of [-1, 1]) {
     const edge = u + s * (width * 0.5 - 0.042)
     frameBar(edge, cy, sash, 0.084, h, 0.102, aluminium)
     frameBar(u, cy + s * (h * 0.5 - 0.041), sash, width, 0.082, 0.097, aluminium)
     detail(edge - s * 0.055, cy, sash - 0.027, 0.024, h - 0.145, 0.046, gasket)
     detail(u, cy + s * (h * 0.5 - 0.092), sash - 0.022, width - 0.156, 0.021, 0.05, gasket)
   }
-  shell(u, y + sill * 0.5, -0.16, width, sill, 0.32, color)
-  shell(u, y + (height + head) * 0.5, -0.16, width, height - head, 0.32, color)
-  shell(u, y + sill - 0.052, -0.064, width + 0.16, 0.104, 0.43, ivory)
-  detail(u, y + sill - 0.107, 0.125, width + 0.166, 0.019, 0.047, '#77736a')
-  shell(u, y + head + 0.059, -0.025, width + 0.22, 0.12, 0.24, ivory)
-  detail(u, y + head + 0.121, 0.047, width + 0.23, 0.018, 0.136, '#918980')
-  glassPane(u, y + sill, width, h, -recess)
-  const rail = y + head - 0.52
+  glassPane(u, bottom, width, h, depth, kind)
+  const rail = bottom + h - 0.52
   frameBar(u, rail, sash + 0.017, width, 0.078, 0.119, aluminium)
   for (let j = 1; j < cols; j++) {
     const a = u + width * (j / cols - 0.5)
@@ -128,12 +148,23 @@ function bay(
     }
   }
   // Raised sliding tracks and the return flange below the operable sash.
-  detail(u, y + sill + 0.081, sash + 0.066, width - 0.16, 0.038, 0.074, '#a3a4a0')
+  detail(u, bottom + 0.081, sash + 0.066, width - 0.16, 0.038, 0.074, '#a3a4a0')
   detail(u, rail - 0.047, sash + 0.039, width - 0.16, 0.023, 0.061, '#6c6d6c')
 }
 
 export function classrooms(maps: Record<string, T.Texture>, mirror: WindowMirror) {
   const sections = facadeSections(maps, mirror, 'classroom', () => cladding(maps))
+  // Third building. The west hall and east gallery have solid existing
+  // wall meshes. Bring the surround forward, leaving the arched roof lights
+  // on their original non-classroom material.
+  function inset(x: number, z: number, y: number, w: number, h: number, yaw: number, cols: number) {
+    const face = sections.position(x, z, yaw)
+    for (const side of [-1, 1])
+      face.shell(side * (w / 2 + 0.036), y + h / 2, 0.106, 0.079, h, 0.25, ivory)
+    face.shell(0, y - 0.052, 0.142, w + 0.24, 0.105, 0.387, ivory)
+    face.shell(0, y + h + 0.022, 0.106, w + 0.18, 0.083, 0.25, ivory)
+    sashWindow(face, 0, y, w, h, cols, 0.026)
+  }
   function wall(
     x: number,
     z: number,
@@ -212,7 +243,10 @@ export function classrooms(maps: Record<string, T.Texture>, mirror: WindowMirror
   }
   function gable(x: number, z: number, yaw: number, shift: number) {
     const f = sections.position(x, z, yaw)
-    for (let j = 0; j < 4; j++) bay(f, shift, 3.68, 3.95 * j, 3.95, 1.72, 1.02, 3.04, 2, terracotta)
+    // The single narrow opening in the gable is perpendicular to the
+    // classroom windows. Do not project a second room through the end wall.
+    for (let j = 0; j < 4; j++)
+      bay(f, shift, 3.68, 3.95 * j, 3.95, 1.72, 1.02, 3.04, 2, terracotta, 'landing')
     for (const s of [-1, 1]) {
       const w = 6 - 1.84 - s * shift
       f.shell(s * (6 - w * 0.5), 7.9, -0.16, w, 15.8, 0.32, terracotta)
@@ -251,5 +285,8 @@ export function classrooms(maps: Record<string, T.Texture>, mirror: WindowMirror
       m.quad('classroom-tile', [p(a, -0.46), p(b, -0.46), p(b, -0.035), p(a, -0.035)], '#a36259')
     }
   }
-  return { wall, gable, low, plinth, crown, finish: sections.finish, update: sections.update }
+  function northGallery(m: Model, x: number, z: number, length: number, height: number) {
+    academicGallery(m, maps, sections.position(x, z, Math.PI), x, z, length, height)
+  }
+  return { wall, gable, low, plinth, crown, inset, northGallery, finish: sections.finish, update: sections.update }
 }

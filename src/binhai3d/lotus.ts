@@ -2,6 +2,7 @@ import * as T from 'three'
 import { lotusBed } from '../campus/lotus'
 import { flowerMaterial, flowerShape } from './flowers'
 import { type Model, pi } from './model'
+import { distantProfile } from './projectedDetail'
 
 // A shallow dished leaf. Alternating light ribs run to the wavy margin.
 // The second ring folds up to catch a thin highlight seen from the bridge.
@@ -30,7 +31,15 @@ function leaf() {
   g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
   g.setIndex(indices)
   g.computeVertexNormals()
-  return g
+  return distantProfile(g, 0.095, () => {
+    // Keep the upturned rim and the original dish centre on the far bank.
+    const far: number[] = []
+    for (let i = 0; i < n; i += 2) {
+      const a = 2 * n + i, b = 2 * n + ((i + 2) % n)
+      far.push(0, b, a, a, b, a + n, b, b + n, a + n)
+    }
+    return far
+  })
 }
 function blossom() {
   const xyz: number[] = [],
@@ -106,6 +115,7 @@ export function lotus(m: Model) {
   const leaves = new T.InstancedMesh(leaf(), m.finishMaps ? waxyLeaf() : material(), plants.length)
   leaves.name = 'lotus-leaves'
   leaves.receiveShadow = true
+  leaves.castShadow = !!m.finishMaps
   const summerLotus = m.grove && m.daylight
   const flowers = new T.InstancedMesh(
     summerLotus ? flowerShape('lotus').geometry() : blossom(),
@@ -131,12 +141,15 @@ export function lotus(m: Model) {
     dummy.updateMatrix()
     leaves.setMatrixAt(i, dummy.matrix)
     leaves.setColorAt(i, deep.clone().lerp(light, tone * tone))
-    if (y > 0.22) m.pole(x, y * 0.5, z, 0.014, y, '#678740')
+    // Submerged stems meet the lowered lake bed and bend optically with
+    // the rest of the opaque scene. Low pads also need a petiole.
+    const root = m.finishMaps ? -3.2 : 0
+    if (y > 0.22 || m.finishMaps) m.pole(x, (y + root) * 0.5, z, 0.014, y - root, '#678740')
     if (!bloom) continue
     const a = x + 0.21,
       b = z - 0.15,
       h = y + 0.4 + 0.18 * Math.cos(turn)
-    m.pole(a, h * 0.5, b, 0.016, h, '#63783b')
+    m.pole(a, (h + root) * 0.5, b, 0.016, h - root, '#63783b')
     if (m.daylight) {
       dummy.position.set(a, h, b)
       dummy.rotation.set(0.21, turn, -0.24)

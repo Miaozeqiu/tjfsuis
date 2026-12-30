@@ -163,7 +163,10 @@ function chooseGroup(g: typeof group.value) {
   if (visible.value.length) selected.value = visible.value[0]
 }
 onMounted(() => dialog.value?.showModal())
-onBeforeUnmount(() => dialog.value?.close())
+onBeforeUnmount(() => {
+  dialog.value?.close()
+  if (overview.value) overview.value.width = 0
+})
 watchEffect(() => {
   const c = overview.value
   if (!c) return

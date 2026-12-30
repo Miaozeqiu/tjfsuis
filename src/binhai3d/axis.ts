@@ -6,7 +6,7 @@ import { auditorium } from './auditorium'
 import { mainDeck, wingTrim, wingPitch } from './rooftop'
 import { libraryPitches } from './tiles'
 import { crest } from './crest'
-import { relief, roofDeck, wingEntry, mainPorch, libraryPlan, towerFront } from './details'
+import { relief, roofDeck, wingEntry, mainPorch, mainStairWalls, libraryPlan, towerFront } from './details'
 import { Model, pi, type XYZ } from './model'
 import { masonry } from './masonry'
 const cream = '#fff4dc',
@@ -306,6 +306,7 @@ function portico(m: Model, x: number, z: number, s: number, w: number, d: number
       m.box(x, j * 0.16 + 0.09, z + (s * (d + 1 - j * 0.45)) / 2, w - 1.2, 0.18, d + 1 - j * 0.45, '#b8ab9b')
   if (s > 0) {
     // P37. The tall, narrow entrance has glass transoms above the doors.
+    if (surveyed) mainStairWalls(m)
     mainLobby(m)
     if (!surveyed) {
       m.wall(x, z + 0.5, 3.88, 7.63, h - 3.92, 0, 'glass', '#859cb0', 6, 2, 0.41)
@@ -316,8 +317,10 @@ function portico(m: Model, x: number, z: number, s: number, w: number, d: number
   } else if (!surveyed) doors(m, x, z, pi, 8.26, 1.11, 3.32, 0.35)
   for (const side of [-1, 1]) {
     const a = x + side * (w / 2 - 1.54)
-    m.box(a, 0.37, end - s * 0.91, 3.58, 0.74, 2.48, shadow)
-    m.box(a, 0.78, end - s * 0.91, 3.76, 0.16, 2.59, cream)
+    if (!surveyed || s < 0) {
+      m.box(a, 0.37, end - s * 0.91, 3.58, 0.74, 2.48, shadow)
+      m.box(a, 0.78, end - s * 0.91, 3.76, 0.16, 2.59, cream)
+    }
     m.box(a, h - 0.45, end - s * 0.91, 3.59, 0.26, 2.11, cream)
     if (side === 1 && !surveyed)
       for (let j = 1; j <= 6; j++)
@@ -395,17 +398,17 @@ function portico(m: Model, x: number, z: number, s: number, w: number, d: number
       m.box(x + side * w * 0.357, h + 1.24, end + 0.27, 0.38, 1.42, 0.4, cream)
       m.box(x + side * (w / 2 - 0.5), h + 1.2, end + 0.29, 0.56, 1.69, 0.45, cream)
     }
-    m.box(x, h + 1.29, end + 0.38, w * 0.687, 1.33, 0.19, '#7c4537')
-    m.sign(x, h + 1.29, end + 0.49, name, w * 0.68, 1.21, 0, '#a32f28', '#ffdf87')
-    if (!surveyed)
+    if (!surveyed) {
+      m.box(x, h + 1.29, end + 0.38, w * 0.687, 1.33, 0.19, '#7c4537')
+      m.sign(x, h + 1.29, end + 0.49, name, w * 0.68, 1.21, 0, '#a32f28', '#ffdf87')
       for (let i = -2; i <= 2; i++) {
         m.box(i * 4.8, h - 0.47, z + d / 2, 0.33, 0.13, d - 1.7, '#d4c9ba')
         m.pole(i * 4.8, h - 0.56, z + d * 0.6, 0.25, 0.06, '#ffedc4')
       }
+    }
   }
 }
 export function buildAxis(m: Model) {
-  m.finishMaps?.shelters?.(m)
   // South is +Z. Main block and return wings open south, library opens north.
   for (const isLibrary of [false, true]) {
     const s = isLibrary ? -1 : 1,

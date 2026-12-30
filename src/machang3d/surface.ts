@@ -272,9 +272,10 @@ export function ground(m: Model, fields: (c: Canvas) => void) {
   a.fillStyle = '#fff'
   a.fillRect(X(84.4), Z(80.15), unit * 9.2, unit * 4.6)
   for (const i of [82, 96]) a.fillRect(X(i - 1.3), Z(83.8), unit * 2.6, unit)
+  const scale = m.budget?.atlasScale ?? 4
   m.tile('terrain', () =>
-    pattern(width * 4, depth * 4, (atlas) => {
-      atlas.scale(4, 4)
+    pattern(width * scale, depth * scale, (atlas) => {
+      atlas.scale(scale, scale)
       atlas.translate(-left, -top)
       const c = m.groundPlan?.record(atlas) ?? atlas
       paving(m, c, atlas)

@@ -11,24 +11,41 @@ import { cityOval } from '../campus/cityTrack'
 import { sports, hardcourt } from '../campus/sports'
 import { lakeSeats, stepPath } from '../campus/lakeWalk'
 import { rootBeds } from './roots'
+import type { Garden } from './shrubForm'
+import {
+  bladeDetail,
+  nearReach,
+  sward,
+  swardSun,
+  swardVertex,
+  tuftSample,
+  turfField,
+  undergrowth,
+} from './sward'
 
 const nx = width * 2,
   nz = depth * 2
+// Match campusVegetation. Lake and window reflections only need the turf
+// surface, so keep both detail passes on the primary camera layer.
+const bladeLayer = 8
 export const lawnUV = `(p-vec2(${left}.,${top}.))/vec2(${width}.,${depth}.)`
 
 // Keep terrain texture slots constant on 16-sampler GPUs. RG retains the
-// lawn field. BA contains off-screen contact from walls and individual trunks.
-function groundContact(field: Uint8Array, blocks: Footprint[], sites: TreeSite[]) {
+// lawn field. BA contains off-screen contact from walls and woody plants.
+function groundContact(field: Uint8Array, blocks: Footprint[], sites: TreeSite[], beds: T.Matrix4[]) {
   const data = new Uint8Array(nx * nz * 4)
   for (let k = 0; k < field.length; k += 2) {
     data[2 * k] = field[k]
     data[2 * k + 1] = field[k + 1]
   }
-  function stamp(x: number, z: number, w: number, d: number, yaw: number, trunk: boolean) {
+  function stamp(x: number, z: number, w: number, d: number, yaw: number, kind: 'wall' | 'tree' | 'shrub') {
+    const shrub = kind === 'shrub'
+    const reach = shrub ? 0.9 : 2.85
+    const falloff = shrub ? 3.8 : kind === 'tree' ? 2.5 : 1.62
     const c = Math.cos(yaw),
       s = Math.sin(yaw)
-    const spanX = Math.abs(c * w) + Math.abs(s * d) + 2.85
-    const spanZ = Math.abs(s * w) + Math.abs(c * d) + 2.85
+    const spanX = Math.abs(c * w) + Math.abs(s * d) + reach
+    const spanZ = Math.abs(s * w) + Math.abs(c * d) + reach
     const endX = Math.min(nx, Math.ceil((x - left + spanX) * 2))
     const endZ = Math.min(nz, Math.ceil((z - top + spanZ) * 2))
     for (let j = Math.max(0, Math.floor((z - top - spanZ) * 2)); j < endZ; j++) {
@@ -38,13 +55,28 @@ function groundContact(field: Uint8Array, blocks: Footprint[], sites: TreeSite[]
         const a = Math.max(0, Math.abs(dx * c - dz * s) - w),
           b = Math.max(0, Math.abs(dx * s + dz * c) - d)
         const dist = Math.sqrt(a * a + b * b)
-        const k = (j * nx + i) * 4 + (trunk ? 3 : 2)
-        data[k] = Math.max(data[k], Math.round(255 * Math.exp(-(trunk ? 2.5 : 1.62) * dist)))
+        const k = (j * nx + i) * 4
+        const channel = k + (kind === 'wall' ? 2 : 3)
+        const weight = Math.exp(-falloff * dist)
+        data[channel] = Math.max(data[channel], Math.round((shrub ? 215 : 255) * weight))
+        if (shrub && field[k / 2]) {
+          // Bare soil under a stool gives way to shorter grass at its rim.
+          // Overlapping cuts take the maximum, so seams never turn black.
+          const g = k / 2 + 1
+          field[g] = data[k + 1] = Math.max(field[g], Math.round(198 * weight * weight))
+        }
       }
     }
   }
-  for (const b of blocks) stamp(b.x, b.z, b.w * 0.5, b.d * 0.5, b.yaw ?? 0, false)
-  for (const t of sites) stamp(t.x, t.z, 0.11, 0.11, 0, true)
+  for (const b of blocks) stamp(b.x, b.z, b.w * 0.5, b.d * 0.5, b.yaw ?? 0, 'wall')
+  for (const t of sites) {
+    const radius = T.MathUtils.clamp(t.width * 0.027, 0.105, 0.31)
+    stamp(t.x, t.z, radius, radius, t.angle, 'tree')
+  }
+  for (const m of beds) {
+    const e = m.elements
+    stamp(e[12], e[14], Math.hypot(e[0], e[2]) * 0.36, Math.hypot(e[8], e[10]) * 0.45, Math.atan2(e[8], e[10]), 'shrub')
+  }
   return new T.DataTexture(data, nx, nz, T.RGBAFormat)
 }
 
@@ -56,6 +88,7 @@ export function lawnField(
   blocks: Footprint[],
   sites: TreeSite[],
   machang: boolean,
+  beds: T.Matrix4[] = [],
 ) {
   const canvas = document.createElement('canvas')
   canvas.width = nx
@@ -103,29 +136,43 @@ export function lawnField(
     }
   }
   const src = c.getImageData(0, 0, nx, nz).data
+  canvas.width = canvas.height = 0
   const field = new Uint8Array(nx * nz * 2)
   for (let i = 0; i < src.length; i += 4) {
     const r = src[i],
       g = src[i + 1],
       b = src[i + 2]
-    if (src[i + 3] === 255 && g > r + 15 && g > b + 44 && r > 96 && g >= 132 && b < 129) field[i / 2] = 255
+    if (src[i + 3] !== 255 || r <= 96 || g < 132) continue
+    // Antialiased border cells mix the grass paint with the stone next
+    // to it. Only the Binhai blade shader can trim individual roots.
+    if (machang ? g > r + 15 && g > b + 44 && b < 129 : g > r + 7 && g > b + 32 && b < 144) field[i / 2] = 255
   }
   const offset = (x: number, z: number) => 2 * (Math.floor((x - left) * 2) + nx * Math.floor((z - top) * 2))
   for (const { x, z, width: w, angle } of sites) {
     const radius = T.MathUtils.clamp(0.177 * w, 0.99, 1.86)
     const u = Math.floor((x - left) * 2),
       v = Math.floor((z - top) * 2)
-    for (let j = v - 4; j <= v + 4; j++)
-      for (let i = u - 4; i <= u + 4; i++) {
+    // Reserve the low end of G for the wider crown. Only the upper end
+    // exposes soil at a trunk. Neither range changes the navigation mask.
+    const crown = machang ? 0 : T.MathUtils.clamp(0.52 * w, 2.6, 5.8)
+    const span = Math.max(4, Math.ceil(2 * crown))
+    const crown2 = crown * crown
+    for (let j = v - span; j <= v + span; j++)
+      for (let i = u - span; i <= u + span; i++) {
         if (i < 0 || i >= nx || j < 0 || j >= nz) continue
         const a = left + 0.5 * i + 0.25 - x,
           b = top + 0.5 * j + 0.25 - z
-        const r = Math.hypot(a, b) * (0.94 + 0.083 * Math.sin(4 * Math.atan2(b, a) + angle))
         const k = 2 * (i + j * nx) + 1
+        const distance2 = a * a + b * b
+        if (distance2 < crown2)
+          field[k] = Math.max(field[k], Math.round(54 * (1 - distance2 / crown2)))
+        // The four-lobed collar has a minimum radial factor of .857.
+        if (distance2 > 1.4 * radius * radius) continue
+        const r = Math.hypot(a, b) * (0.94 + 0.083 * Math.sin(4 * Math.atan2(b, a) + angle))
         field[k] = Math.max(field[k], Math.round(255 * (1 - T.MathUtils.smoothstep(r / radius, 0.18, 1))))
       }
   }
-  const map = machang ? new T.DataTexture(field, nx, nz, T.RGFormat) : groundContact(field, blocks, sites)
+  const map = machang ? new T.DataTexture(field, nx, nz, T.RGFormat) : groundContact(field, blocks, sites, beds)
   map.magFilter = map.minFilter = T.LinearFilter
   map.needsUpdate = true
   function clear(k: number) {
@@ -188,19 +235,43 @@ function grassLayer(
   close: boolean,
   base: number,
   wind: T.IUniform<number>,
+  scan: T.Texture,
 ) {
-  const reach = close ? 7 : 17
+  const cover = base === 0 ? sward(close) : undefined
+  const reach = close ? nearReach : cover ? 33 : 17
+  // Half the cell diagonal plus the allowed motion between frustum updates.
+  const margin = 0.74
   const radius = (reach + 2) * 2
-  const geo = blades(close)
+  const geo = cover?.geometry ?? blades(close)
+  // The 37 x 37 near buffer also fits the two smaller disks of short
+  // leaves. Even at ground level all three disks occupy < 1,250 slots.
   const ids = new T.InstancedBufferAttribute(new Float32Array((2 * radius + 1) ** 2 * 4), 4)
   ids.setUsage(T.DynamicDrawUsage)
   geo.setAttribute('sod', ids)
   geo.instanceCount = 0
-  const mat = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })
-  mat.customProgramCacheKey = () => 'lawn-' + reach
+  const mat = cover?.material ?? new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide })
+  if (cover) {
+    mat.userData.sward = true
+    mat.userData.grove = true
+  }
+  const samples = { value: 0 }
+  if (cover && !close)
+    mat.onBeforeRender = (renderer) => {
+      samples.value = renderer.getRenderTarget()?.samples ?? 0
+    }
+  mat.customProgramCacheKey = () => 'lawn-' + reach + '-' + !!cover
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.lawnTime = wind
+    if (cover) {
+      shader.uniforms.turfScan = { value: scan }
+      shader.uniforms.lawnEdge = { value: lawn.map }
+      shader.uniforms.edgeField = { value: new T.Vector4(left, top, width, depth) }
+    }
     shader.vertexShader =
+      (cover
+        ? 'attribute vec3 roots; varying float turfLight; uniform sampler2D turfScan, lawnEdge; uniform vec4 edgeField;\n' +
+          turfField
+        : '') +
       'attribute vec4 sod;uniform float lawnTime;\n' +
       shader.vertexShader
         .replace(
@@ -220,6 +291,10 @@ function grassLayer(
     vec3 centre=vec3(sod.x,${base.toFixed(3)},sod.y);
     float viewDist=distance(cameraPosition,centre);
     float fade=1.-smoothstep(${reach * 0.55},${reach}.,viewDist);
+    ${
+      cover
+        ? swardVertex
+        : `
     float phase=dot(centre.xz,vec2(.315,.239))+lawnTime*1.78;
     float motion=sin(2.31*phase+position.x)+.41*sin(7.17*phase+position.z*12.);
     vec2 offset=position.xz;
@@ -229,18 +304,31 @@ function grassLayer(
     offset=turn*offset+.213*jitter;
     offset+=vec2(.012,.006)*motion*uv.x*uv.x;
     transformed=centre+vec3(offset.x,(position.y+.012)*sod.z*fade-.012,offset.y);
-    ${
-      base === 0
-        ? `
-    float field=min(min(abs(centre.x)-10.,50.-abs(centre.x)),min(centre.z-101.,156.-centre.z));
-    float bank=min(min(abs(centre.x)-34.,48.-abs(centre.x)),min(centre.z-41.,82.-centre.z));
-    float dry=smoothstep(.45,4.7,max(field,bank));
-    vColor.rgb*=mix(vec3(1.),vec3(1.84,.78,.95),dry*(.49+.49*sod.w));
-    `
-        : ''
-    }
     vColor.rgb*=mix(vec3(.82,1.,.96),vec3(1.22,1.,.82),sod.w)*(.78+.24*sod.z);
+    `
+    }
    `,
+        )
+    if (cover && !close) {
+      shader.uniforms.lawnSamples = samples
+      shader.vertexShader = 'varying vec3 tuftAxis;\n' + shader.vertexShader
+      shader.fragmentShader =
+        'uniform float lawnSamples; varying vec3 tuftAxis;\n' +
+        shader.fragmentShader
+          .replace('#include <map_fragment>', tuftSample)
+          .replace('#include <alphatest_fragment>', '')
+    } else if (cover) {
+      shader.vertexShader = 'varying vec2 bladeProfile;\n' + shader.vertexShader
+      shader.fragmentShader =
+        'varying vec2 bladeProfile;\n' +
+        shader.fragmentShader.replace('#include <color_fragment>', '#include <color_fragment>\n' + bladeDetail)
+    }
+    if (cover)
+      shader.fragmentShader =
+        'varying float turfLight;\n' +
+        shader.fragmentShader.replace(
+          '#include <lights_fragment_end>',
+          '#include <lights_fragment_end>\n reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(.055,.068,.069);',
         )
     shader.fragmentShader = shader.fragmentShader
       .replace(
@@ -248,6 +336,7 @@ function grassLayer(
         `
      #include <normal_fragment_begin>
      normal*=faceDirection;
+     ${cover && !close ? 'normal=normalize(normal+tuftAxis*(fibre.r-.5)*.69);' : ''}
    `,
       )
       .replace(
@@ -256,7 +345,11 @@ function grassLayer(
      #include <lights_fragment_begin>
      #if NUM_DIR_LIGHTS>0
        float back=max(0.,dot(-geometryViewDir,directLight.direction));
-       reflectedLight.directDiffuse+=diffuseColor.rgb*directLight.color*vec3(.107,.101,.057)*back*back;
+       ${
+         cover
+           ? swardSun
+           : 'reflectedLight.directDiffuse+=diffuseColor.rgb*directLight.color*vec3(.107,.101,.057)*back*back;'
+       }
      #endif
    `,
       )
@@ -264,12 +357,19 @@ function grassLayer(
   const mesh = new T.Mesh(geo, mat)
   mesh.frustumCulled = false
   mesh.receiveShadow = true
+  if (cover) mesh.layers.set(bladeLayer)
   mesh.name = close ? 'lawn-fine' : 'lawn-blades'
   scene.add(mesh)
   let xLast = Infinity,
     zLast = Infinity
   const lastLook = new T.Vector3(),
     look = new T.Vector3()
+  const previous = new T.Vector3(Infinity, 0, 0)
+  const rotation = new T.Quaternion()
+  const lens = new T.Matrix4()
+  const clip = new T.Matrix4()
+  const view = new T.Frustum()
+  const cell = new T.Sphere()
   let lastCos = Infinity
   function update(camera: T.PerspectiveCamera) {
     const eye = camera.position
@@ -277,39 +377,76 @@ function grassLayer(
       j = Math.floor((eye.z - top) * 2)
     mesh.visible = eye.y < reach
     if (!mesh.visible) return
-    // Conservative cone encloses the corners of the frustum, with room
-    // to move and turn before the next instance buffer update.
-    camera.getWorldDirection(look)
-    const half = Math.atan(
-      (Math.tan((camera.fov * Math.PI) / 360) * Math.hypot(1, camera.aspect)) / camera.zoom,
-    )
-    const cutoff = Math.cos(half + 0.17)
-    if (
-      Math.abs(i - xLast) < 2 &&
-      Math.abs(j - zLast) < 2 &&
-      lastLook.dot(look) > 0.991 &&
-      cutoff === lastCos
-    )
-      return
-    lastLook.copy(look)
-    lastCos = cutoff
-    xLast = i
-    zLast = j
+    if (cover) {
+      if (
+        previous.distanceToSquared(eye) < 0.36 ** 2 &&
+        Math.abs(rotation.dot(camera.quaternion)) > 0.9998 &&
+        lens.equals(camera.projectionMatrix)
+      )
+        return
+      previous.copy(eye)
+      rotation.copy(camera.quaternion)
+      lens.copy(camera.projectionMatrix)
+      camera.updateMatrixWorld()
+      view.setFromProjectionMatrix(clip.multiplyMatrices(lens, camera.matrixWorldInverse))
+    } else {
+      camera.getWorldDirection(look)
+      const half = Math.atan(
+        (Math.tan((camera.fov * Math.PI) / 360) * Math.hypot(1, camera.aspect)) / camera.zoom,
+      )
+      const cutoff = Math.cos(half + 0.17)
+      if (
+        Math.abs(i - xLast) < 2 &&
+        Math.abs(j - zLast) < 2 &&
+        lastLook.dot(look) > 0.991 &&
+        cutoff === lastCos
+      )
+        return
+      lastLook.copy(look)
+      lastCos = cutoff
+      xLast = i
+      zLast = j
+    }
     let n = 0
     for (let v = Math.max(1, j - radius); v <= Math.min(nz - 2, j + radius); v++)
       for (let u = Math.max(1, i - radius); u <= Math.min(nx - 2, i + radius); u++) {
         const k = 2 * (u + nx * v)
-        if (!lawn.clear(k) || lawn.field[k + 1] > 173 || (u - i) ** 2 + (v - j) ** 2 > radius * radius)
+        const edge = !lawn.clear(k)
+        if (
+          (edge && (!cover || !lawn.field[k])) ||
+          lawn.field[k + 1] > 173 ||
+          (u - i) ** 2 + (v - j) ** 2 > radius * radius
+        )
           continue
-        const hash = (Math.imul(k ^ (k >>> 8), 0x9e3779b1) >>> 0) / 4294967296
+        let bits = Math.imul(k ^ (k >>> 8), 0x9e3779b1)
+        if (cover) bits = Math.imul(bits ^ (bits >>> 16), 0x85ebca6b)
+        const hash = (bits >>> 0) / 4294967296
         const x = left + 0.5 * u + 0.25,
           z = top + 0.5 * v + 0.25
-        const dot = (x - eye.x) * look.x + (base - eye.y) * look.y + (z - eye.z) * look.z
-        const d = Math.sqrt((x - eye.x) ** 2 + (z - eye.z) ** 2 + (base - eye.y) ** 2)
-        if (d > reach + 1.6 || dot < cutoff * d - 2.1) continue
-        const patch = 0.86 + 0.154 * Math.sin(x * 1.426 + z * 0.348) + 0.146 * Math.cos(z * 1.719 - 0.48 * x)
-        const h = patch * (0.71 + 0.52 * hash) * (1 - lawn.field[k + 1] / 268)
-        ids.setXYZW(n++, x, z, h, hash)
+        const d = cell.center.set(x, base, z).distanceTo(eye)
+        if (cover) {
+          // Bound the half-cell diagonal and wind, plus 36 cm of movement
+          // and 0.04 radians of turn before the next instance upload.
+          if (d > reach + margin) continue
+          cell.center.y = 0.08
+          cell.radius = 0.96 + 0.043 * d
+          if (!view.intersectsSphere(cell)) continue
+          // |sod.z| selects the leaf layer. Its sign skips the field lookup
+          // on open grass. Each extra layer uses different, stable roots.
+          const mask = edge || lawn.field[k + 1] ? -1 : 1
+          ids.setXYZW(n++, x, z, mask, hash)
+          if (close && d < undergrowth[0] + margin) {
+            ids.setXYZW(n++, x, z, 2 * mask, (hash + 0.38197) % 1)
+            if (d < undergrowth[1] + margin) ids.setXYZW(n++, x, z, 3 * mask, (hash + 0.7051) % 1)
+          }
+        } else {
+          const dot = (x - eye.x) * look.x + (base - eye.y) * look.y + (z - eye.z) * look.z
+          if (d > reach + 1.6 || dot < lastCos * d - 2.1) continue
+          const patch =
+            0.86 + 0.154 * Math.sin(x * 1.426 + z * 0.348) + 0.146 * Math.cos(z * 1.719 - 0.48 * x)
+          const h = patch * (0.71 + 0.52 * hash) * (1 - lawn.field[k + 1] / 268)
+          ids.setXYZW(n++, x, z, edge ? -h : h, hash)
+        }
       }
     geo.instanceCount = n
     if (n) {
@@ -327,23 +464,25 @@ export function lawnCover(
   sites: TreeSite[],
   blocks: Footprint[],
   machang: boolean,
+  garden?: Garden,
 ) {
   const terrain = scene.getObjectByName(machang ? 'machang-ground' : 'campus-terrain') as
     | T.Mesh<T.BufferGeometry, T.MeshLambertMaterial>
     | undefined
   if (!terrain?.material.map) return
-  const lawn = lawnField(terrain.material.map.image as HTMLCanvasElement, blocks, sites, machang)
+  const lawn = lawnField(terrain.material.map.image as HTMLCanvasElement, blocks, sites, machang, garden?.beds)
   maps.lawn = lawn.map
   const wind = { value: 0 },
     base = machang ? 0.138 : 0
-  const grass = [true, false].map((close) => grassLayer(scene, lawn, close, base, wind))
-  const beds = rootBeds(scene, maps, sites, lawn, machang)
+  const grass = [true, false].map((close) => grassLayer(scene, lawn, close, base, wind, maps.grass))
+  const roots = rootBeds(scene, maps, sites, lawn, machang, garden?.crowns)
   return {
     visible: () => grass.some(({ mesh }) => mesh.visible && mesh.geometry.instanceCount > 0),
     update(camera: T.PerspectiveCamera, time: number) {
       wind.value = time
+      if (!machang) camera.layers.enable(bladeLayer)
       for (const layer of grass) layer.update(camera)
-      beds(camera.position)
+      roots(camera.position)
     },
   }
 }

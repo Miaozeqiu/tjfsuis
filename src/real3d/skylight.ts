@@ -1,4 +1,12 @@
-import { DataUtils, type DataTexture, type Vector3 } from 'three'
+import {
+  DataUtils,
+  DataTexture,
+  LinearFilter,
+  LinearMipmapLinearFilter,
+  RedFormat,
+  RepeatWrapping,
+  type Vector3,
+} from 'three'
 
 // The bright gap in kloppenheim_06 is at column 1255 of 2048. Register
 // it before the first upload so the dome, water, glazing and PMREM all
@@ -54,9 +62,57 @@ export const horizonColour = `
 
 // The panorama contains a field and buildings very close to the horizon.
 // Replace them with the same distant air in the main and reflected views.
+// A single periodic, mipmapped channel for the fine cloud edges that
+// fall below a texel in the 2K panorama at street level.
+// Generate once on load rather than running a noise loop on every pixel.
+export function cloudField() {
+  const width = 512
+  const field = new Float32Array(width * width)
+  let seed = 36871
+  let weight = 0
+  for (let n = 8; n <= 256; n *= 2) {
+    const grid = new Float32Array(n * n)
+    for (let i = 0; i < grid.length; i++) grid[i] = (seed = (seed * 16807) % 2147483647) / 2147483647
+    const scale = n / width,
+      amplitude = (8 / n) ** 0.7
+    weight += amplitude
+    for (let y = 0; y < width; y++) {
+      const row = Math.floor(y * scale)
+      const a = row * n,
+        b = ((row + 1) % n) * n
+      const dy = y * scale - row,
+        ty = dy * dy * (3 - 2 * dy)
+      for (let x = 0; x < width; x++) {
+        const col = Math.floor(x * scale),
+          last = (col + 1) % n
+        const dx = x * scale - col,
+          tx = dx * dx * (3 - 2 * dx)
+        const lo = grid[a + col] * (1 - tx) + grid[a + last] * tx
+        const hi = grid[b + col] * (1 - tx) + grid[b + last] * tx
+        field[y * width + x] += (lo + ty * (hi - lo)) * amplitude
+      }
+    }
+  }
+  const texture = new DataTexture(
+    Uint8Array.from(field, (x) => (255 * x) / weight),
+    width,
+    width,
+    RedFormat,
+  )
+  texture.wrapS = texture.wrapT = RepeatWrapping
+  texture.magFilter = LinearFilter
+  texture.minFilter = LinearMipmapLinearFilter
+  texture.generateMipmaps = true
+  texture.needsUpdate = true
+  return texture
+}
+
 export const skyDome = `
   varying vec3 pos;
   uniform sampler2D panorama;
+  #ifdef MORNING_SKY
+  uniform sampler2D cloudNoise;
+  #endif
   uniform vec3 solar;
   ${horizonColour}
   void main(){
@@ -70,6 +126,22 @@ export const skyDome = `
     vec3 sky=incident*vec3(.49,.69,.94)/(.91+.52*y);
     float rim=smoothstep(.52,1.,sunward)*smoothstep(.55,1.45,y);
     sky+=vec3(.26,.17,.07)*rim;
+    #ifdef MORNING_SKY
+      // Intersect the view ray with a high cloud layer. Shrink the
+      // features towards the horizon and retain the HDR sun opening.
+      vec2 p=d.xz*vec2(.208,.188)/max(.085,d.y+.048);
+      vec2 drift=vec2(texture2D(cloudNoise,.57*p).r,texture2D(cloudNoise,.43*p.yx).r)-.5;
+      p+=drift*.11;
+      float bank=texture2D(cloudNoise,p).r;
+      float curl=texture2D(cloudNoise,3.73*vec2(p.y,-p.x)).r-.5;
+      float fleck=texture2D(cloudNoise,p*10.1).r-.5;
+      float density=bank+.53*curl+.34*fleck+.079*clamp(y-.8,-.24,1.);
+      float cover=smoothstep(.459,.745,density)*smoothstep(.085,.21,d.y);
+      float thickness=smoothstep(.39,.72,bank-.27*curl);
+      vec3 scattered=mix(vec3(1.58,1.49,1.34),vec3(.675,.751,.858),thickness);
+      scattered+=vec3(.45,.315,.18)*sunward+.21*fleck;
+      sky=mix(sky,scattered,cover*(.612-.5*smoothstep(.78,1.,sunward)));
+    #endif
     gl_FragColor=vec4(mix(horizonColour(sunward),sky,smoothstep(.02,.175,d.y)),1.);
     #include <colorspace_fragment>
   }

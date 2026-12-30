@@ -70,13 +70,26 @@ export function exposureMeter(image: T.Texture, depth: T.DepthTexture) {
       uniforms.street.value = street
       changed = true
     },
-    measure(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, size: T.Vector2) {
-      if (!changed && exposure.value && world.equals(camera.matrixWorld) && lens.equals(camera.projectionMatrix)) return
+    measure(
+      renderer: T.WebGLRenderer,
+      camera: T.PerspectiveCamera,
+      size: T.Vector2,
+      source?: T.WebGLRenderTarget,
+    ) {
+      if (
+        !changed &&
+        exposure.value &&
+        world.equals(camera.matrixWorld) &&
+        lens.equals(camera.projectionMatrix)
+      )
+        return
       const cut = changed || !exposure.value || eye.distanceToSquared(camera.position) > 36
       changed = false
       world.copy(camera.matrixWorld)
       lens.copy(camera.projectionMatrix)
       eye.copy(camera.position)
+      uniforms.image.value = source?.texture ?? image
+      uniforms.depth.value = source?.depthTexture ?? depth
       uniforms.cut.value = cut
       uniforms.level.value = Math.max(0, Math.log2(Math.min(size.x / 12, size.y / 8)) - 0.7)
       uniforms.skyDepth.value = (1 - camera.near / (camera.far * 0.78)) / (1 - camera.near / camera.far)

@@ -1,3 +1,4 @@
+import { modelTextures } from '../mobileTextures'
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { Agent, Wardrobe } from './wardrobe'
@@ -26,8 +27,8 @@ function release(model: T.Group) {
 
 // Only mounted inside the character tab. The campus stays paused behind it.
 export function agentScene(canvas: HTMLCanvasElement, wardrobe: Wardrobe) {
-  const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true })
-  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio))
+  const renderer = new T.WebGLRenderer({ canvas, antialias: !wardrobe.budget, alpha: true })
+  renderer.setPixelRatio(Math.min(wardrobe.budget?.ratio ?? 2, window.devicePixelRatio))
   const view = new T.PerspectiveCamera(27, 1, 0.05, 50)
   const scene = new T.Scene()
   const hemi = new T.HemisphereLight(0xdff2ff, 0xd4c6b3, 1.65)
@@ -97,7 +98,9 @@ export function agentScene(canvas: HTMLCanvasElement, wardrobe: Wardrobe) {
       const { signal } = request
       const response = await fetch(agent.url, { signal })
       if (!response.ok) throw Error('Model unavailable')
-      const model = await new GLTFLoader().parseAsync(await response.arrayBuffer(), '')
+      const model = await modelTextures(new GLTFLoader(), wardrobe.budget, signal).parseAsync(
+        await response.arrayBuffer(), '',
+      )
       if (signal.aborted) {
         release(model.scene)
         return false
@@ -130,6 +133,7 @@ export function agentScene(canvas: HTMLCanvasElement, wardrobe: Wardrobe) {
       media.removeEventListener('change', animate)
       clear()
       renderer.dispose()
+      if (wardrobe.budget && !renderer.getContext().isContextLost()) renderer.forceContextLoss()
     },
   }
 }

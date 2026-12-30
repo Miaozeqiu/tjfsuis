@@ -60,7 +60,17 @@
       const span = (eave(35.45, 37.97, 9.46)[0] - eave(-35.45, 37.97, 9.46)[0]) / 1596
       check(Math.abs(span - 268 / 998) < 0.012, 'South approach framing ' + span)
       const court = photo.windows.westCourt
-      check(m.scene.getObjectByName('west-court-wall') && !paths.free(-87, 38), 'Unprotected wall')
+      const wall = m.scene.getObjectByName('west-court-wall')
+      const letters = m.scene.getObjectByName('west-court-letters')
+      check(wall?.castShadow && wall.receiveShadow && !paths.free(-87, 38), 'Unprotected wall')
+      check(letters?.castShadow && !paths.free(-85.3, 41), 'Missing or unprotected sculpture')
+      check(m.scene.getObjectByName('west-court-standing-seam'), 'Missing shelter')
+      check(m.scene.getObjectByName('classroom-shell-north-gallery'), 'Missing gallery')
+      const history = photo.places.find((p) => p.name === '校史墙')
+      check(history && !places.some((p) => p.name === history.name), 'Real campus destination')
+      const lens = project(photo.viewpoint(history, 'history'), 1440, 1080)
+      const [sx, sy] = lens(-86.6, 2.18, 38)
+      check(Math.abs(sx - 814) < 26 && Math.abs(sy - 658) < 26, 'Seal out of frame ' + [sx, sy])
       check(!trees.some(([x, z]) => court.paved(x, z)), 'Tree in west court')
       for (let z = 34; z <= 42; z++)
         for (let x = -84; x <= -67; x++) check(paths.free(x, z), 'Court obstructed ' + [x, z])
@@ -138,7 +148,7 @@
       const photo = await loadScene(machang)
       const m = new Model(true, photo.windows)
       try {
-        const targets = machang ? city.places : places
+        const targets = machang ? city.places : photo.places
         const { trees, nav } = machang
           ? city.build(m)
           : (() => {

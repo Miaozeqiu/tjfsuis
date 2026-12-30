@@ -87,11 +87,14 @@ export function bakeCourtLight(
           west = 0,
           south = 0,
           north = 0
-        for (const ray of rays) {
+        for (let r = 0; r < rays.length; r++) {
+          const ray = rays[r]
           let sum = 0,
             transmission = 1
-          rayMarch: for (const sample of ray.samples) {
-            for (const step of sample.through) {
+          rayMarch: for (let s = 0; s < ray.samples.length; s++) {
+            const sample = ray.samples[s]
+            for (let j = 0; j < sample.through.length; j++) {
+              const step = sample.through[j]
               const obstruction = height[k + step.offset]
               if (obstruction > step.height) break rayMarch
               if (-obstruction > step.height) transmission = 0.52

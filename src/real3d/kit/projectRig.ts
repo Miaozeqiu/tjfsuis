@@ -1,3 +1,5 @@
+import type { MobileBudget } from '../mobile'
+import { modelTextures } from '../mobileTextures'
 import * as T from 'three'
 import { armPose, sourceWeight } from './armPose'
 import { fireEffects } from './fireEffects'
@@ -77,8 +79,8 @@ function entry() {
   return { clips, timing, variants, choices, profile: undefined as FireProfile | undefined }
 }
 
-export async function loadProjectRig(url: string) {
-  const { scene, animations } = await new GLTFLoader().loadAsync(url)
+export async function loadProjectRig(url: string, signal?: AbortSignal, budget?: MobileBudget) {
+  const { scene, animations } = await modelTextures(new GLTFLoader(), budget, signal).loadAsync(url)
   const mixer = new T.AnimationMixer(scene)
   const pose = armPose(scene, animations)
   const catalog = new Map(belt.map(i => [i, entry()]))
@@ -171,7 +173,7 @@ export async function loadProjectRig(url: string) {
   // These are templates for the transient ejection layer only.
   const casings = [0, 1].map(i => scene.getObjectByName('slot' + i + '_casing') as T.Mesh | undefined)
   for (const casing of casings) casing?.removeFromParent()
-  const uniforms = wardrobe(scene)
+  const uniforms = wardrobe(scene, budget, signal)
   const [effects] = await Promise.all([fireEffects(scene, casings), uniforms?.restore()])
   const hooks = [...materials].map(material => {
     const { onBeforeCompile, customProgramCacheKey } = material

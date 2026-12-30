@@ -41,7 +41,7 @@ async page => {
     if (route.request().resourceType() !== 'fetch') return route.continue()
     csRequests++
     if (csRequests === 1) await late
-    if (csRequests === 2) return route.fulfill({ status: 503, body: '' })
+    if (csRequests === 2 || csRequests === 3) return route.fulfill({ status: 503, body: '' })
     await route.continue()
   })
   await page.goto(url.href)
@@ -52,7 +52,7 @@ async page => {
   await page.getByRole('button', { name: /武器加载失败/ }).waitFor()
   await page.locator('.mode .active', { hasText: '步行' }).waitFor()
   const pending = page.waitForRequest(req => req.resourceType() === 'fetch' && binary.test(req.url()))
-  await mode('COD 模式').click()
+  await page.getByRole('button', { name: /武器加载失败，重新加载/ }).click()
   const request = await pending
   try {
     await page.locator('.kit-notice', { hasText: '正在载入' }).waitFor()
@@ -68,7 +68,7 @@ async page => {
     throw Error('Stale load changed the mode')
   await mode('COD 模式').click()
   await loadout.filter({ hasText: 'HK416' }).waitFor()
-  if (attempts !== 2) throw Error('Did not reuse the pending download')
+  if (attempts !== 2 || grassRequests !== 2) throw Error('Did not reuse the pending download or campus')
   if (csRequests || atlases) throw Error('COD loaded both sets')
   const cs = page.locator('.match .belt')
   const next = page.waitForRequest(req => req.resourceType() === 'fetch' && csFile.test(req.url()))
@@ -92,12 +92,18 @@ async page => {
   await page.goto(url.href)
   await ready()
   await mode('CS2 模式').click()
-  const retry = page.getByRole('button', { name: /武器加载失败/ })
+  const retry = page.getByRole('button', { name: /武器加载失败，重新加载/ })
   await retry.waitFor()
   await page.locator('.mode .active', { hasText: '步行' }).waitFor()
+  const visit = await page.evaluate(() => performance.timeOrigin)
   await retry.click()
+  const reload = page.getByRole('button', { name: /武器加载失败，刷新重试/ })
+  await reload.waitFor()
+  if (csRequests !== 3 || visit !== await page.evaluate(() => performance.timeOrigin))
+    throw Error('First equipment retry reloaded the page')
+  await reload.click()
   await cs.waitFor({ timeout: 90000 })
-  if (csRequests !== 3 || attempts !== 2 || new URL(page.url()).searchParams.get('mode') !== 'cs2')
+  if (csRequests !== 4 || attempts !== 2 || new URL(page.url()).searchParams.get('mode') !== 'cs2')
     throw Error('Retry used the wrong equipment')
   // A real-scene URL reached via the cartoon campus may retain its actor.
   // Exercise the toolbar from a cold walk, then suspend and resume via the map.
@@ -106,7 +112,7 @@ async page => {
   await page.setViewportSize({ width: 1076, height: 1023 })
   await page.goto(url.href)
   await ready()
-  if (attempts !== 2 || csRequests !== 3 || atlases !== loaded) throw Error('Walk requested a loadout early')
+  if (attempts !== 2 || csRequests !== 4 || atlases !== loaded) throw Error('Walk requested a loadout early')
   truncate = true
   await mode('CS2 模式').click()
   await cs.waitFor()
@@ -141,7 +147,7 @@ async page => {
   await page.keyboard.press('y')
   await knife.waitFor()
   if (atlases !== loaded + 2) throw Error('Re-fetched a successful lightmap')
-  if (attempts !== 2 || csRequests !== 4) throw Error('Walk round trip downloaded another loadout')
+  if (attempts !== 2 || csRequests !== 5) throw Error('Walk round trip downloaded another loadout')
   if (errors.length) throw Error(errors.join(' | '))
   return { attempts, csRequests, atlases, fallback: true, lateLoad: true, walkRoundTrip: true }
 }

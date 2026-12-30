@@ -26,6 +26,11 @@ https://you.ctrip.com/travels/154/3977896.html
 树木几何和近景枝叶
 EZ-Tree 1.1.0 · Daniel Greenheck · MIT，许可全文见 ez-tree-license.txt
 https://github.com/dgreenheck/ez-tree
+滨海枝叶图集 branchlets-v1.png、leaf-frames-v1.png 和 leaf-veins-v1.png 由 scripts/grow-branchlets.mjs 生成，包含法线、局部方向、叶脉密度、粗糙度、色素和覆盖率。
+滨海植被间接光 binhai-grove-v1.bin 由 scripts/campus-light/grove.py 根据校园几何和日照方向计算。
+
+滨海窗内场景
+教室、阅览室与宿舍由本项目根据校园照片建模。binhai-rooms-v1.webp 由这些模型在 Blender Cycles 中渲染并合成。
 
 马场道校区
 《工商学院教学楼2》 · TJArchi-Studio
@@ -51,8 +56,8 @@ https://polyhaven.com/license
 步道     https://polyhaven.com/a/concrete_pavers_02
 铺地     https://polyhaven.com/a/concrete_pavement
 草地     https://polyhaven.com/a/leafy_grass
-树皮     https://polyhaven.com/a/bark_platanus
-图书馆前乔木、树皮与复叶  Rico Cilliers · https://polyhaven.com/a/jacaranda_tree
+树皮颜色、法线、遮蔽、粗糙度和高度图  https://polyhaven.com/a/bark_platanus
+图书馆前乔木及树干、侧枝与复叶材质  Rico Cilliers · https://polyhaven.com/a/jacaranda_tree
 树穴与落叶  Rob Tuytel · https://polyhaven.com/a/brown_mud_leaves_01
 南门中文字形  Ma Shan Zheng · https://github.com/google/fonts/tree/main/ofl/mashanzheng · mashanzheng-OFL.txt
 南门英文字形  Libre Caslon Text · https://github.com/google/fonts/tree/main/ofl/librecaslontext · librecaslontext-OFL.txt

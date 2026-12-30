@@ -4,14 +4,14 @@ import { castLayer } from './portrait'
 import { Parts } from './vehicleParts'
 import { pattern, pi } from './model'
 import type { Driving } from './drive'
-import { halfWheelbase, halfTrack, rover, tyreRadius } from './rover'
+import { halfWheelbase as roverBase, halfTrack as roverTrack, rover, tyreRadius as roverRadius } from './rover'
 
 const cream = '#fff1cf',
   ink = '#352440'
 const half = pi / 2
 // A single contact texture follows the road surface below all four tyres.
 // The moving shadow pass supplies the directional silhouette above it.
-function contactShadow() {
+function contactShadow(halfTrack: number, halfWheelbase: number) {
   const w = 3.54,
     d = 5.18
   const map = pattern(192, 256, (c) => {
@@ -58,7 +58,8 @@ function softShadow() {
   mesh.rotation.x = -half
   return mesh
 }
-export function makeCart(scene: T.Scene, surface?: typeof floorHeight, real = false, sky?: T.Texture) {
+type Vehicle = ReturnType<typeof import('../real3d/parkedCars').parkedCars>['drive']
+export function makeCart(scene: T.Scene, surface?: typeof floorHeight, real = false, sky?: T.Texture, vehicle?: Vehicle) {
   const root = new T.Group(),
     body = new T.Group()
   scene.add(root)
@@ -67,7 +68,11 @@ export function makeCart(scene: T.Scene, surface?: typeof floorHeight, real = fa
   root.add(body)
   // Only the illustrated campus has the extra moving-shadow pass.
   const cast = !real && !surface
-  const { tyre, signals } = rover(body, sky, cast ? castLayer : undefined)
+  const road = vehicle?.(body)
+  const { tyre, signals } = road ?? rover(body, sky, cast ? castLayer : undefined)
+  const halfTrack = road?.halfTrack ?? roverTrack
+  const halfWheelbase = road?.halfWheelbase ?? roverBase
+  const tyreRadius = road?.tyreRadius ?? roverRadius
   const wheels: { pivot: T.Group; mesh: T.Mesh; front: boolean }[] = []
   for (const x of [-halfTrack, halfTrack])
     for (const z of [-halfWheelbase, halfWheelbase]) {
@@ -96,7 +101,7 @@ export function makeCart(scene: T.Scene, surface?: typeof floorHeight, real = fa
     casters.frustumCulled = false
     root.add(casters)
   }
-  const shadow = contactShadow()
+  const shadow = contactShadow(halfTrack, halfWheelbase)
   root.add(shadow)
   const dust = new T.InstancedMesh(
     new T.IcosahedronGeometry(1, 0),
@@ -137,7 +142,7 @@ export function makeCart(scene: T.Scene, surface?: typeof floorHeight, real = fa
     // outside wheel stays inside its arch under hard braking in a bend.
     const dive = car.pitch - 0.65 * car.bump
     const travel = Math.abs(dive) * halfWheelbase + Math.abs(car.roll) * halfTrack
-    const damping = 0.083 / (0.083 + 0.55 * travel)
+    const damping = road ? 0.057 / (0.057 + travel) : 0.083 / (0.083 + 0.55 * travel)
     body.rotation.set(pitch + damping * dive, 0, bank + damping * car.roll, 'ZXY')
     body.position.set(0, -tyreRadius, 0).applyQuaternion(body.quaternion)
     const bounce = 0.013 * Math.sin(car.spin * 1.73) * Math.min(1, Math.abs(car.speed) / 5)
@@ -153,7 +158,7 @@ export function makeCart(scene: T.Scene, surface?: typeof floorHeight, real = fa
         const steer = Math.tan(car.steer * 0.49)
         pivot.rotation.y = -Math.atan2(steer, 1 - (pivot.position.x * steer) / (2 * halfWheelbase))
       }
-      mesh.rotation.x = -car.spin
+      mesh.rotation.x = -car.spin * (road ? 0.424 / tyreRadius : 1)
       if (casters) {
         pivot.updateMatrix()
         casters.setMatrixAt(i, pivot.matrix)

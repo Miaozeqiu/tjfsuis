@@ -1,3 +1,4 @@
+import type { MobileBudget } from '../real3d/mobile'
 import { paintSign } from './lettering'
 import { clayRoof, firedClay } from './kiln'
 import { sash } from './sashes'
@@ -7,6 +8,7 @@ import { GroundPlan } from './groundDetail'
 import { largeGlobe, mouldedBox, smallGlobe } from './softCampus'
 import { campusReflection } from './reflection'
 import { Windows, type WindowFinish } from './windows'
+import { MeshFloats, quadIndex } from './meshBuffers'
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 
@@ -14,11 +16,21 @@ export type XZ = [number, number]
 export type XYZ = [number, number, number]
 export type Footprint = { yaw?: number; roof?: string; x: number; z: number; w: number; d: number; h: number }
 export const pi = Math.PI
-export function pattern(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void) {
+export function pattern(
+  w: number,
+  h: number,
+  draw: (c: CanvasRenderingContext2D) => void,
+  limit = Infinity,
+) {
+  // Draw directly at the atlas resolution. Shrinking a finished 4K canvas
+  // still reserves its entire backing store during campus construction.
   const canvas = document.createElement('canvas')
-  canvas.width = w
-  canvas.height = h
-  draw(canvas.getContext('2d')!)
+  const scale = Math.min(1, limit / Math.max(w, h))
+  canvas.width = Math.max(1, Math.round(w * scale))
+  canvas.height = Math.max(1, Math.round(h * scale))
+  const context = canvas.getContext('2d')!
+  if (scale < 1) context.scale(canvas.width / w, canvas.height / h)
+  draw(context)
   const map = new T.CanvasTexture(canvas)
   map.colorSpace = T.SRGBColorSpace
   map.wrapS = map.wrapT = T.RepeatWrapping
@@ -133,9 +145,16 @@ function surface(key: string, soft: boolean) {
     }
   })
 }
-type Batch = { positions: number[]; uv: number[]; colors: number[]; indices: number[] }
-type Instance = { transforms: T.Matrix4[]; colors: T.Color[]; geo: T.BufferGeometry; cast: boolean }
+type Batch = { positions: MeshFloats; uv: MeshFloats; colors: MeshFloats; inlays?: number[] }
+type Instance = {
+  transforms: T.Matrix4[]
+  colors: T.Color[]
+  geo: T.BufferGeometry
+  cast: boolean
+  paving?: number[]
+}
 const sashColour = '#e1ccba'
+const randomFactor = 1664525, randomIncrement = 1013904223
 export class Model {
   scene = new T.Scene()
   blocks: Footprint[] = []
@@ -153,9 +172,11 @@ export class Model {
   readonly reflection: T.Texture
   readonly daylight: boolean
   readonly soft: boolean
+  readonly budget?: MobileBudget
   readonly grove?: Grove
   readonly groundPlan?: GroundPlan
-  constructor(daylight = true, finishMaps?: WindowFinish, soft = false) {
+  constructor(daylight = true, finishMaps?: WindowFinish, soft = false, budget?: MobileBudget) {
+    this.budget = budget
     this.soft = soft
     if (soft) {
       this.grove = new Grove(daylight)
@@ -169,8 +190,19 @@ export class Model {
   private seed = 513
   private transform = new T.Object3D()
   rand() {
-    this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0
+    this.seed = (Math.imul(this.seed, randomFactor) + randomIncrement) >>> 0
     return this.seed / 4294967296
+  }
+
+  // Advance the affine PRNG by powers of two. A smaller ground texture
+  // consumes fewer noise samples, but must not move trees or parked cars.
+  skipRandom(draws: number) {
+    let factor = randomFactor, increment = randomIncrement
+    for (; draws > 0; draws >>>= 1) {
+      if (draws & 1) this.seed = (Math.imul(this.seed, factor) + increment) >>> 0
+      increment = Math.imul(increment, factor + 1)
+      factor = Math.imul(factor, factor)
+    }
   }
   private instance(
     key: string,
@@ -187,6 +219,8 @@ export class Model {
     rx = 0,
     cast = true,
   ) {
+    const paving = key === 'paving-block'
+    if (paving) key = 'box'
     // Split common props into neighbourhoods so a close chase camera can
     // cull whole streets without submitting their geometry to the GPU.
     if (['box', 'mould', 'leaves', 'globe', 'post'].includes(key)) {
@@ -197,6 +231,10 @@ export class Model {
     if (!batch) {
       batch = { geo: make(), transforms: [], colors: [], cast }
       this.geometries.set(key, batch)
+    }
+    if (paving) {
+      batch.paving ??= []
+      batch.paving.push(batch.transforms.length)
     }
     const o = this.transform
     o.position.set(x, y, z)
@@ -215,6 +253,10 @@ export class Model {
     if (this.soft && this.boxBatch === 'box' && Math.min(w, h, d) > 0.24 && Math.max(w, h, d) > 1.3)
       return this.round(x, y, z, w, h, d, c, ry, rz, rx)
     this.instance(this.boxBatch, () => new T.BoxGeometry(), x, y, z, w, h, d, c, ry, rz, rx)
+  }
+  pavingBlock(x: number, y: number, z: number, w: number, h: number, d: number, c: string) {
+    if (!this.finishMaps?.plaza) return this.box(x, y, z, w, h, d, c)
+    this.instance('paving-block', () => new T.BoxGeometry(), x, y, z, w, h, d, c)
   }
   round(x: number, y: number, z: number, w: number, h: number, d: number, c: string, ry = 0, rz = 0, rx = 0) {
     this.instance('mould', mouldedBox, x, y, z, w, h, d, c, ry, rz, rx)
@@ -321,13 +363,20 @@ export class Model {
     v0 = 0,
     topU?: [number, number],
   ) {
+    // Keep the draw order and shared solid batch. Road paint and stone
+    // inlays use its vertex colours but have a different surface finish.
+    const inlay = key === 'paving-inlay'
+    if (inlay) key = 'solid'
     let b = this.batches.get(key)
     if (!b) {
-      b = { positions: [], uv: [], colors: [], indices: [] }
+      b = { positions: new MeshFloats(), uv: new MeshFloats(), colors: new MeshFloats() }
       this.batches.set(key, b)
     }
-    const k = b.positions.length / 3,
-      tint = new T.Color(color)
+    if (inlay && this.finishMaps?.plaza) {
+      b.inlays ??= []
+      b.inlays.push(b.positions.length / 3)
+    }
+    const tint = new T.Color(color)
     pts.forEach((v) => {
       b.positions.push(...v)
       b!.colors.push(tint.r, tint.g, tint.b)
@@ -335,7 +384,6 @@ export class Model {
     // A hip roof tapers towards the ridge. Its tiles keep a constant
     // width if the upper and lower edges can use different UV spans.
     b.uv.push(u0, v0, us, v0, topU?.[1] ?? us, vs, topU?.[0] ?? u0, vs)
-    b.indices.push(k, k + 1, k + 2, k, k + 2, k + 3)
   }
   // Independent reveals on masonry that spans several storeys.
   sash(x: number, y: number, z: number, w: number, h: number, arch: number, angle: number) {
@@ -537,7 +585,9 @@ export class Model {
     // Keep the photo scene's original sign materials and dimensions.
     const width = this.finishMaps ? 512 : Math.round(Math.min(1024, 128 * w / h))
     const height = this.finishMaps ? 128 : Math.round(width * h / w)
-    const map = pattern(width, height, (c) => {
+    const scale = this.budget ? 0.5 : 1
+    const map = pattern(width * scale, height * scale, (c) => {
+      if (this.budget) c.scale(scale, scale)
       if (!this.finishMaps) return paintSign(c, text, bg, fg)
       if (bg) {
         c.fillStyle = bg
@@ -582,10 +632,15 @@ export class Model {
     this.windows.finish(this.scene, this.reflection, this.finishMaps, this.soft)
     for (const [key, b] of this.batches) {
       const g = new T.BufferGeometry()
-      g.setAttribute('position', new T.Float32BufferAttribute(b.positions, 3))
-      g.setAttribute('color', new T.Float32BufferAttribute(b.colors, 3))
-      g.setAttribute('uv', new T.Float32BufferAttribute(b.uv, 2))
-      g.setIndex(b.indices)
+      g.setIndex(quadIndex(b.positions.length / 3))
+      g.setAttribute('position', b.positions.attribute(3))
+      g.setAttribute('color', b.colors.attribute(3))
+      g.setAttribute('uv', b.uv.attribute(2))
+      if (b.inlays) {
+        const mask = new Uint8Array(g.attributes.position.count)
+        for (const i of b.inlays) mask.fill(1, i, i + 4)
+        g.setAttribute('dryPaving', new T.BufferAttribute(mask, 1))
+      }
       g.computeVertexNormals()
       const mesh = new T.Mesh(
         g,
@@ -613,6 +668,11 @@ export class Model {
           trim.get(cell)!.push(b.geo.clone().applyMatrix4(matrix))
         }
         continue
+      }
+      if (b.paving) {
+        const mask = new Uint8Array(b.transforms.length)
+        for (const i of b.paving) mask[i] = 1
+        b.geo.setAttribute('dryPaving', new T.InstancedBufferAttribute(mask, 1))
       }
       const mesh = new T.InstancedMesh(
         b.geo,

@@ -2,6 +2,7 @@ import * as T from 'three'
 import { sunflowers, roses } from '../campus/binFlowers'
 import { flowerMaterial, flowerShape } from './flowers'
 import { pi, type Model } from './model'
+import { distantProfile } from './projectedDetail'
 import type { Planting } from './scenery'
 
 // The western approaches to BS and BT. Longitudinal gaps align with
@@ -53,20 +54,20 @@ function medianSprig() {
   // of the vertical approach. Fan the blade down from its central vein.
   for (let k = 0; k < 4; k++) {
     const a = k * 2.43, c = Math.cos(a), s = Math.sin(a)
-    const base = positions.length / 3, size = 0.837 - 0.065 * k
+    const base = positions.length / 3, size = 0.744 - 0.049 * k
     for (const [u, v, h, light] of [
-      [0.052, 0, 0.046, 1.14], [0, 0, 0, 0.37], [0.022, 0.016, 0.015, 0.58],
-      [0.051, 0.023, 0.034, 0.81], [0.079, 0.016, 0.047, 0.94],
-      [0.102, 0, 0.057, 1.11], [0.078, -0.015, 0.047, 0.91],
-      [0.051, -0.022, 0.032, 0.73], [0.022, -0.015, 0.014, 0.52],
+      [0.049, 0, 0.032, 1.09], [0, 0, 0, 0.34], [0.028, 0.017, 0.012, 0.58],
+      [0.059, 0.023, 0.024, 0.84], [0.084, 0.015, 0.027, 0.92],
+      [0.094, 0, 0.028, 1.03], [0.084, -0.015, 0.026, 0.87],
+      [0.059, -0.022, 0.022, 0.76], [0.028, -0.018, 0.012, 0.56],
     ]) {
-      positions.push((u * c - v * s) * size, k * 0.037 + h, (v * c + u * s) * size)
-      colors.push(light * (0.46 + 0.28 * k), light * (0.71 + 0.13 * k), light * 0.88)
+      positions.push((u * c - v * s) * size, k * 0.027 + h * (0.77 + k * 0.17), (v * c + u * s) * size)
+      colors.push(light * (0.49 + 0.18 * k), light * (0.68 + 0.12 * k), light * 0.88)
     }
     for (let j = 1; j <= 8; j++) indices.push(base, base + j, base + (j % 8) + 1)
   }
   const stem = positions.length / 3
-  for (const y of [0, 0.114]) for (const x of [-0.0021, 0.0021]) {
+  for (const y of [-0.036, 0.082]) for (const x of [-0.0021, 0.0021]) {
     positions.push(x,y,0)
     colors.push(.52,.43,.17)
   }
@@ -76,7 +77,13 @@ function medianSprig() {
   g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
   g.setIndex(indices)
   g.computeVertexNormals()
-  return g
+  return distantProfile(g, 0.033, () => {
+    const far: number[] = []
+    // Preserve the tip, shoulders, root and colour gradient of each blade.
+    for (let i = 0; i < stem; i += 9)
+      for (const j of [1, 2, 8, 2, 4, 8, 8, 4, 6, 4, 5, 6]) far.push(i + j)
+    return far
+  })
 }
 
 export function medianFlowers(m: Model) {
@@ -92,25 +99,32 @@ export function medianFlowers(m: Model) {
   const shoot = () => {
     o.updateMatrix()
     growth.setMatrixAt(index, o.matrix)
-    growth.setColorAt(index++, tint.multiplyScalar(1.27))
+    growth.setColorAt(index++, tint)
   }
   // Keep the number and order of draws fixed for the surrounding trees.
   for (let i = 0; i < count; i++) {
     const x = (m.rand() - 0.5) * 1.33, z = 110.31 + m.rand() * 43.38
-    const y = 0.72 - 0.077 * x * x + 0.013 * Math.sin(z * 2.8) + 0.046 * m.rand()
+    const y = 0.729 - 0.075 * x * x + 0.014 * Math.sin(z * 2.8) + 0.042 * m.rand()
     const gold = 0.5 + 0.29 * Math.sin(z * 1.34 + 6 * x) + 0.21 * Math.cos(11 * x - z * 0.61)
     o.position.set(x, y, z)
     o.rotation.set(0.35 - 0.7 * m.rand(), m.rand() * pi * 2, 0.29 - 0.58 * m.rand(), 'YXZ')
     o.scale.setScalar(0.79 + 0.28 * m.rand())
-    tint.setHSL(0.212 - 0.072 * gold, 0.85, 0.36 + 0.12 * gold)
+    tint.setHSL(0.232 - 0.062 * gold, 0.57, 0.194 + 0.087 * gold)
     shoot()
     for (let j = 0; j < 8; j++) {
-      o.position.set(x + (m.rand() - 0.5) * 0.193, y - 0.037, z + (m.rand() - 0.5) * 0.274)
+      o.position.set(x + (m.rand() - 0.5) * 0.193, y - 0.021, z + (m.rand() - 0.5) * 0.274)
       o.rotation.set(0.58 - 1.16 * m.rand(), 2 * pi * m.rand(), 0.67 - m.rand() * 1.34)
       o.scale.setScalar(0.77 + 0.34 * m.rand())
-      tint.setHSL(0.222 - 0.073 * gold + 0.046 * m.rand(), 0.85, 0.23 + 0.157 * m.rand() + 0.101 * gold)
+      tint.setHSL(0.244 - 0.064 * gold + 0.042 * m.rand(), 0.54, 0.112 + 0.089 * m.rand() + 0.055 * gold)
       shoot()
     }
+  }
+  // Backlit shoots transmit a little of the warm light through the lamina.
+  growth.material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      'outgoingLight += diffuseColor.rgb * vec3(.14,.18,.11);\n#include <opaque_fragment>',
+    )
   }
   growth.receiveShadow = true
   m.scene.add(growth)

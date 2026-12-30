@@ -6,7 +6,7 @@ import { pattern } from '../binhai3d/model'
 // The distant fronts are only a few pixels per window. Bake the reveals,
 // frames, enclosed balconies and curtain variations into one repeating atlas.
 // Floor and bay counts still follow the dimensions of each individual block.
-function fronts() {
+function fronts(limit?: number) {
   return pattern(1024, 1024, (c) => {
     let seed = 163
     const random = () => (seed = Math.imul(seed, 16807) >>> 0) / 4294967296
@@ -70,7 +70,7 @@ function fronts() {
         }
       c.restore()
     }
-  })
+  }, limit)
 }
 
 type Part = {
@@ -95,6 +95,7 @@ export function district(
   road: T.Texture,
   sun: T.Vector3,
   branches?: T.Texture,
+  limit?: number,
 ) {
   const shadows: { x: number; z: number; w: number; h: number; d: number }[] = []
   let seed = 229
@@ -490,10 +491,10 @@ export function district(
       )
         plots.push(part)
     }
-  outskirts(scene, plots, sun)
+  outskirts(scene, plots, sun, limit)
   if (branches) windbreaks(scene, branches)
-  residentialGround(scene, shadows, sun, road)
-  const atlas = fronts()
+  residentialGround(scene, shadows, sun, road, limit)
+  const atlas = fronts(limit)
   // Explicit gradients keep the atlas stable as individual windows
   // shrink below a pixel. Skip its window sample for roofs and trim.
   const material = new T.MeshLambertMaterial({ map: atlas })

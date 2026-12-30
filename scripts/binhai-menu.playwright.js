@@ -52,26 +52,17 @@
   }
   await visit('map=machangdao&at=钟楼&mode=drive')
   await checkPlay()
-  await page.keyboard.down('w')
-  await page.waitForFunction(() => Number(document.querySelector('.meter strong')?.textContent) > 6)
-  await page.keyboard.down('Escape')
-  await page.keyboard.down('Escape')
-  await page.keyboard.up('Escape')
-  await page.keyboard.up('w')
-  await checkPaused('.meter strong')
-  await menu.getByRole('button', { name: '驾驶', pressed: true }).waitFor()
-  await menu.getByRole('button', { name: '朝北' }).waitFor()
-  await menu.getByRole('button', { name: '操作说明' }).waitFor()
+  await escape()
+  await checkMenu()
+  const legacy = new URL(page.url()).searchParams
+  if (legacy.get('map') !== 'binhai' || legacy.has('at') || oldModes.test(await menu.innerText()))
+    throw Error('Old cartoon bookmark should start in Binhai companion mode')
   await menu.getByRole('button', { name: '平面地图' }).click()
   await map.getByRole('searchbox').fill('图书馆')
   await escape()
   // Map styles are loaded on demand. They must not restyle the pause menu.
   await checkMenu()
   await page.keyboard.press('Enter')
-  await checkPlay()
-  await page.keyboard.down('Space')
-  await page.locator('.meter.braking').waitFor()
-  await page.keyboard.up('Space')
   await checkPlay()
 
   await visit('map=binhai&at=图书馆&mode=walk')
@@ -158,5 +149,5 @@
   await menu.getByRole('button', { name: '继续漫游' }).click()
   await page.keyboard.press('Space')
   await checkPlay()
-  return { cursor: true, driving: true, navigation: true, mapReturn: true, avatar: true }
+  return { cursor: true, legacyBookmark: true, navigation: true, mapReturn: true, avatar: true }
 }

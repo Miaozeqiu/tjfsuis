@@ -2,7 +2,7 @@
 // changes between draws. Separate glossy colour transfer from diffuse bounce.
 ;async (page) =>
   page.evaluate(async () => {
-    const T = await import('/node_modules/three/build/three.module.js')
+    const T = await import('/scripts/graphics.mjs')
     const { createBounce } = await import('/src/real3d/bounce.ts')
     const renderer = new T.WebGLRenderer()
     const w = 256,

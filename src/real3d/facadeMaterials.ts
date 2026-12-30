@@ -1,32 +1,39 @@
 import * as T from 'three'
 import atlas from './atlas.json'
 import { frontLights, stackedSash } from './mainStonework'
+import { interiorShader, type RoomUse } from './interiors'
 
 import type { WindowMirror } from './windowMirror'
 type Maps = Record<string, T.Texture>
 
 // Local reflection probes are views from just outside each elevation, at
 // 90 degrees vertical FOV. At grazing angles continue into the HDR sky.
-export function glass(maps: Maps, mirror: WindowMirror, housing = false, clear = false) {
+export function glass(maps: Maps, mirror: WindowMirror, use: RoomUse | 'clear' | 'plain' = 'plain') {
+  const housing = use === 'residence', clear = use === 'clear'
+  const rooms = !!maps.interiors && !clear && use !== 'plain'
   return new T.ShaderMaterial({
     transparent: clear,
     uniforms: {
       ...mirror.uniforms,
+      ...(rooms ? { roomAtlas: { value: maps.interiors } } : {}),
       filmGrain: { value: maps.render },
       ...Object.fromEntries(['south', 'north', 'east', 'west', 'sky'].map((k) => [k, { value: maps[k] }])),
     },
     vertexShader: `
     attribute vec4 room;
+    ${rooms ? 'attribute vec4 paneRoom; flat varying vec4 chamber;' : ''}
     flat varying vec4 bay;
     varying vec3 world, outward;
     varying vec2 pane;
     void main(){
       bay=room; pane=uv;
+      ${rooms ? 'chamber=paneRoom;' : ''}
       world=position;
       outward=normal;
       gl_Position=projectionMatrix*viewMatrix*vec4(position,1.);
     }`,
     fragmentShader: `
+    ${rooms ? 'flat varying vec4 chamber;\n' + interiorShader : ''}
     uniform sampler2D south,north,east,west,sky,reflectedCourt,filmGrain;
     uniform float mirrorMix;
     uniform mat4 mirrorMatrix;
@@ -40,7 +47,9 @@ export function glass(maps: Maps, mirror: WindowMirror, housing = false, clear =
       vec2 xy=(pane-.5)*size;
       // Keep the per-pane type flat across oblique triangles. Negative
       // codes select an entry (-1), clear door (-2), oculus (-3) or
-      // continuous upper gallery (-4). Positive values are arch heights.
+      // upper gallery (-4), draped porch (-5), clear clerestory (-6)
+      // or a landing at the end of the teaching wing (-7).
+      // Positive values are arch heights.
       // Round lights share the four-corner mirror probe of the other bays.
       if(abs(cap+3.)<.5 && length(pane-.5)>.5)discard;
       if(cap>0. && xy.y>size.y*.5-cap && length(vec2(2.*xy.x/size.x,(xy.y-size.y*.5+cap)/cap))>1.)discard;
@@ -66,13 +75,29 @@ export function glass(maps: Maps, mirror: WindowMirror, housing = false, clear =
         float lamp=step(abs(hit.x),.61)*step(abs(t-2.35),.115)*step(0.,ray.y);
         inside+=lamp*vec3(.84,.82,.75)*(.18+.73*lit);
       }else inside*=.4+.53*exp(-.7*t);
+      float furnished=0.;
+      ${rooms ? `
+      // Fade on the actual projected footprint, so zooming in restores
+      // the same room without an extra pass or any new scene objects.
+      vec2 footprint=vec2(length(fwidth(xy)),length(fwidth(ray)));
+      furnished=step(1.,chamber.z)*(1.-smoothstep(.064,.19,footprint.x))
+                 *smoothstep(.12,.34,normalEye);
+      if (furnished>0.) {
+        inside=mix(inside,roomView(chamber,xy,ray,size.y,footprint),furnished);
+      }
+      ` : ''}
       vec2 shade=pane+ray*.16/size;
       float fold=.67+.23*sin(shade.x*87.+seed*52.)+.09*sin(shade.x*179.);
       float curtain=step(.53,seed)*step(min(shade.x,1.-shade.x),.24*fract(7.*seed));
       float blind=step(.65,fract(5.3*seed))*step(.46+.44*seed,shade.y);
-      inside=mix(inside,vec3(.26,.24,.195)*fold,curtain);
+      vec3 clothTint=vec3(.26,.24,.195);
+      ${rooms && use === 'classroom' ? `
+      // P43. Muted blue drapes run along the courtyard windows.
+      clothTint=mix(clothTint,vec3(.098,.176,.213),furnished);
+      ` : ''}
+      inside=mix(inside,clothTint*fold,curtain);
       float slat=.78+.17*sin(132.*shade.y)*(1.-smoothstep(.006,.027,fwidth(shade.y)));
-      inside=mix(inside,vec3(.28,.29,.27)*slat,blind);
+      inside=mix(inside,vec3(.28,.29,.27)*slat,blind*(1.-.74*furnished));
       ${
         housing
           ? `
@@ -80,7 +105,7 @@ export function glass(maps: Maps, mirror: WindowMirror, housing = false, clear =
       float drape=1.-smoothstep(-.025,.025,shade.x-(.08+.59*fract(seed*7.33)));
       float gauze=step(.63,seed);
       vec3 cloth=mix(vec3(.38,.348,.29),vec3(.29,.335,.36),step(.55,fract(seed*42.)));
-      inside=mix(inside,cloth*fold*.71,max(drape*.82,gauze*.38));
+      inside=mix(inside,cloth*fold*.71,max(drape*.82,gauze*.38)*(1.-.41*furnished));
       `
           : ''
       }
@@ -99,12 +124,12 @@ export function glass(maps: Maps, mirror: WindowMirror, housing = false, clear =
         vec3 fabric=mix(vec3(.066,.077,.059),vec3(.106,.116,.091),seed);
         fabric*=.81+.74*(stripe-.5)*visibility-.24*strings;
         fabric*=.72+.31*smoothstep(-.5,.8,-behind.y);
-        inside=mix(vec3(.022,.025,.021)+.21*inside,fabric,rail);
+        inside=mix(mix(vec3(.022,.025,.021)+.21*inside,inside,furnished),fabric,rail*(1.-.13*furnished));
         float tube=(1.-smoothstep(.16,.20,abs(mod(hit.x+1.5,3.)-1.5)))*
           (1.-smoothstep(.08,.124,abs(t-1.46)))*step(0.,ray.y)*step(dst.y,dst.x);
-        inside+=vec3(.78,.73,.54)*tube*(1.-rail)*step(.25,seed);
+        inside+=vec3(.78,.73,.54)*tube*(1.-rail)*step(.25,seed)*(1.-furnished);
       }
-      if(cap< -2.5){
+      if(cap< -2.5 && cap> -4.5){
         // The upper gallery behind the hall lights is continuous across
         // mullions. Keep its shadows fixed in world space across panes.
         float screen=world.z+ray.x*t*X.z;
@@ -146,16 +171,8 @@ export function glass(maps: Maps, mirror: WindowMirror, housing = false, clear =
         vec3 fabric=mix(vec3(.222,.231,.209),vec3(.31,.254,.189),fract(floorId*.618));
         fabric*=(.69+.41*fract(seed*6.73))*(.92+.14*pleat-.58*bottom);
         inside=mix(inside,fabric,cover);
-        // A second window on the far wall receives light from the rear
-        // court. Keep its opening fixed as the eye moves past the reveal.
-        vec2 farPlane=xy+ray*back;
-        vec2 backEdge=abs(farPlane-vec2((seed-.5)*.96,.14))-vec2(.67,.89);
-        float w=.016+min(.25,length(fwidth(farPlane))*.51);
-        float windowLight=(1.-smoothstep(-w,w,max(backEdge.x,backEdge.y)))*(1.-cover);
-        float divider=abs(mod(farPlane.x+.335,.67)-.335);
-        windowLight*=smoothstep(.012,.046+w,divider)*smoothstep(.075,.32,fract(seed*21.));
-        inside+=vec3(.092,.114,.129)*windowLight;
-        inside*=mix(.52,1.11,smoothstep(.105,.83,fract(seed*87.3)));
+        // The wall across the room opens to an indoor corridor.
+        inside*=mix(mix(.52,1.11,smoothstep(.105,.83,fract(seed*87.3))),1.,furnished);
       }else if(groundArch){
         // P37–38. Dark lower lights, with a pale band behind the middle
         // row of the wing windows. Fix its height to the springing, not
@@ -172,7 +189,7 @@ export function glass(maps: Maps, mirror: WindowMirror, housing = false, clear =
         vec3 textile=mix(vec3(.139,.145,.142),vec3(.243,.254,.244),fall);
         textile+=vec3(.026,.024,.022)*pleat;
         textile=mix(textile,vec3(.51,.522,.492),wing*band);
-        inside=mix(inside,textile,cover);
+        inside=mix(inside,textile,cover*(1.-.82*furnished*(1.-wing*band)));
       }
       // Individual lights have slight differences in plane and curvature.
       // Anchor the displacement to the glazing bars, including the high rail.
@@ -261,7 +278,11 @@ export function glass(maps: Maps, mirror: WindowMirror, housing = false, clear =
         float aperture=smoothstep(.09,.56,min(edge.x,edge.y));
         f*=mix(.64,1.,aperture);
       }
-      vec3 color=mix(inside*vec3(.75,.92,1.),reflection*vec3(.75,.93,1.04),f+.046*seed);
+      // Keep reflected trees and passers-by, but a nearly head-on view
+      // transmits substantially more of the room than a grazing view.
+      float coated=.062+.022*seed+.074*film+.82*pow(1.-normalEye,4.);
+      float weight=mix(f+.046*seed,coated,furnished);
+      vec3 color=mix(inside*vec3(.75,.92,1.),reflection*vec3(.75,.93,1.04),weight);
       if(cap>=0.){
         // Contact shade from the reveal and the projecting stone head.
         float head=size.y*(1.-pane.y);
@@ -272,7 +293,8 @@ export function glass(maps: Maps, mirror: WindowMirror, housing = false, clear =
         float clear=1.-smoothstep(.43,.92,normalEye);
         if(readingRoom){
           float fresnel=.243+.45*pow(1.-normalEye,3.)+.066*seed;
-        reflection*=vec3(.96,.873,.741);
+          fresnel=mix(fresnel,coated+.026,furnished);
+          reflection*=vec3(.96,.873,.741);
           color=mix(inside*vec3(.87,.95,.92),reflection*vec3(.89,.952,.981),fresnel);
           color*=mix(vec3(.86,.91,.94),vec3(1.),clear)*(1.-shelter);
         }else {
@@ -301,14 +323,38 @@ export function glass(maps: Maps, mirror: WindowMirror, housing = false, clear =
       ${
         clear
           ? `
+      if (abs(cap+5.)<.5) {
+        // The porch curtain is hung just behind the outer glass. Pleats
+        // stay fixed on the rail as the viewer moves past the return.
+        float u=xy.x+ray.x*.112;
+        float drape=u+.006*sin(4.*xy.y+seed*6.)+.004*sin(u*17.+xy.y*5.);
+        float pleat=sin(38.*drape+seed*11.);
+        float fold=.81+.135*pleat+.07*sin(79.*drape)-.078*pow(max(0.,-pleat),3.);
+        float shade=smoothstep(.016,.14,min(edge.x,edge.y));
+        vec3 linen=mix(vec3(.24,.214,.157),vec3(.33,.325,.29),seed)*fold;
+        color=mix(linen,reflection,.19+.54*pow(1.-normalEye,3.))*(.55+.45*shade);
+        gl_FragColor=vec4(color,1.);
+      }
       // These panes have a modelled interior. Blend its
       // radiance through the glass and transition to opaque probes beyond
       // the furniture range. Depth still terminates at the glazing.
-      if(abs(cap+2.)<.5){
+      bool clerestory=abs(cap+6.)<.5;
+      if(abs(cap+2.)<.5 || clerestory){
         float farView=smoothstep(37.,54.,distance(cameraPosition,world));
         float weight=.125+.77*pow(1.-normalEye,4.)+.028*seed;
         float opacity=mix(weight+.085+.63*dust,1.,farView);
         vec3 coat=reflection*vec3(.77,.89,.98)*weight+vec3(.003,.008,.008)+veil*dust*.63;
+        if (clerestory) {
+          // A tall light without blinds sees the unsaturated HDR reflection.
+          // Preserve the sun instead of flattening it into the LDR probe.
+          float glare=max(0.,env.r-1.51);
+          float reveal=smoothstep(.008,.068,min(edge.x,edge.y));
+          float glow=max(0.,env.r-.46);
+          vec3 glint=(glare*vec3(.98,.753,.39)+glow*vec3(.22,.146,.056))*reveal;
+          coat+=glint;
+          color+=glint;
+          opacity=max(opacity,min(.94,glare+.21*glow));
+        }
         gl_FragColor=vec4(mix(coat,color,farView)/opacity,opacity);
       }
       `
@@ -485,7 +531,7 @@ function weather(
   }
 }
 
-export function facadeMaterials(maps: Maps, mirror: WindowMirror) {
+export function facadeMaterials(maps: Maps, mirror: WindowMirror, use?: RoomUse) {
   const brick = new T.MeshStandardMaterial({
     map: maps.faceBrick,
     normalMap: maps.faceNormal,
@@ -696,5 +742,5 @@ export function facadeMaterials(maps: Maps, mirror: WindowMirror) {
     `,
       )
   }
-  return { brick, stone, metal, glass: glass(maps, mirror) }
+  return { brick, stone, metal, glass: glass(maps, mirror, use) }
 }

@@ -9,6 +9,7 @@
     const { squareLevel, fountainLevel } = await import('/src/binhai3d/roads.ts')
     const { jetsPlan } = await import('/src/campus/binhaiPlan.ts')
     const { makeCart } = await import('/src/binhai3d/cart.ts')
+    const { wheelRadius } = await import('/src/real3d/roadWheel.ts')
     const { Driving } = await import('/src/binhai3d/drive.ts')
     const photo = await (await import('/src/real3d/index.ts')).loadScene(false)
     const m = new Model(true, photo.windows)
@@ -54,7 +55,7 @@
         }
       }
       const car = new Driving({ free: () => true }, [], undefined, true)
-      const cart = makeCart(m.scene, undefined, true)
+      const cart = makeCart(m.scene, undefined, true, undefined, photo.vehicle)
       let poses = 0
       for (const heading of [0, Math.PI / 2, Math.PI / 4]) {
         for (let i = 0; i <= 56; i++) {
@@ -63,7 +64,7 @@
           car.heading = heading
           cart.pose(car, 1 / 60)
           for (const o of cart.root.children.filter((o) => o.name.endsWith('-wheel'))) {
-            const y = cart.root.position.y + o.position.y - 0.432
+            const y = cart.root.position.y + o.position.y - wheelRadius(true)
             if (Math.abs(y - squareLevel) > 0.001) throw Error('Tyre contact ' + [y, d, heading])
           }
           poses++

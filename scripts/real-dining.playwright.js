@@ -18,9 +18,30 @@
         saloon(m, -9.81, -243, '#454853', false, true)
         m.finish()
       }
-      for (const k of ['blocks', 'obstacles']) {
-        if (JSON.stringify(model[k]) !== JSON.stringify(classic[k])) throw Error(k + ' changed')
+      // The surveyed outer porch, stair and two posts extend the first
+      // hall. Every other original obstacle and building must still match.
+      if (JSON.stringify(model.blocks) !== JSON.stringify(classic.blocks))
+        throw Error('Building footprint changed')
+      const existing = classic.obstacles.map((o) => JSON.stringify(o))
+      const extra = []
+      let next = 0
+      for (const obstacle of model.obstacles) {
+        if (JSON.stringify(obstacle) === existing[next]) next++
+        else extra.push(obstacle)
       }
+      if (next !== existing.length || extra.length !== 5) throw Error('Unexpected collision changes')
+      const { contains } = await import('/src/binhai3d/footprint.ts')
+      for (const [x, z] of [
+        [-12.1, -246],
+        [-12.1, -253],
+        [-13.5, -260.7],
+        [-4.53, -254.86],
+        [-4.47, -253.19],
+      ])
+        if (extra.filter((o) => contains(o, x, z)).length !== 1) throw Error('Missing barrier ' + [x, z])
+      for (const x of [-11.3, -11.94, -12.6, -13.25])
+        for (const z of [-250.17, -249.68, -249.14])
+          if (model.obstacles.some((o) => contains(o, x, z, 0.36))) throw Error('Blocked doorway ' + [x, z])
       const scene = model.scene
       photo.apply(scene, new T.Mesh(), new T.DirectionalLight(), new T.HemisphereLight(), model.blocks)
       scene.updateMatrixWorld(true)
@@ -39,13 +60,17 @@
         v = new T.Vector3()
       ray.far = 1
       let clear = 0,
+        clerestories = 0,
+        curtains = 0,
         windows = 0,
         doors = 0
       for (const mesh of parts('dining-glass-')) {
         const { position, normal, room } = mesh.geometry.attributes
         if (!mesh.material.transparent) throw Error('Opaque dining room')
         for (let i = 0; i < position.count; i += 4) {
-          if (room.getW(i) !== -2) continue
+          const kind = room.getW(i)
+          if (kind === -5) curtains++
+          if (kind !== -2 && kind !== -6) continue
           clear++
           const mid = new T.Vector3()
             .fromBufferAttribute(position, i)
@@ -53,6 +78,11 @@
           const n = new T.Vector3().fromBufferAttribute(normal, i)
           const across = new T.Vector3(n.z, 0, -n.x)
           const width = room.getX(i)
+          if (kind === -6) {
+            clerestories++
+            ray.set(mid.clone().addScaledVector(n, 0.79), n.clone().negate())
+            if (ray.intersectObjects(walls, false)[0]?.distance < 0.79) throw Error('Blocked clerestory')
+          }
           if (width > 5) doors++
           if (width < 4.4) continue
           for (const s of [-1, 1]) {
@@ -73,8 +103,8 @@
           if (width < 5) windows++
         }
       }
-      if (clear !== 92 || doors !== 2 || windows !== 72)
-        throw Error(JSON.stringify({ clear, doors, windows }))
+      if (clear !== 92 || doors !== 2 || windows !== 72 || clerestories !== 8 || curtains !== 18)
+        throw Error(JSON.stringify({ clear, doors, windows, clerestories, curtains }))
       const cam = new T.PerspectiveCamera()
       cam.position.set(-8, 2, -251)
       photo.windows.dining.update(cam)
@@ -86,6 +116,8 @@
       return {
         windows,
         clear,
+        clerestories,
+        curtains,
         doors,
         interiors: rooms.length,
         obstacles: model.obstacles.length,

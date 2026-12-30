@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { canopyShadow } from './branchlets'
+import { groveIrradiance } from './groveLight'
 import { softSun } from './lighting'
 import { panelAtlas, reflectionAtlas, surfaceAtlas } from './lightAtlas'
 import { contains } from '../binhai3d/footprint'
@@ -96,14 +98,17 @@ export function bakeSky(
         let up = 0, down = 0, leaves = 0, bounce = 0
         let avgX = 0, avgZ = 0, diffX = 0, diffZ = 0
         if (layer < ny - 1) {
-          for (const ray of rays) {
+          // Avoid allocating iterators for every sample on mobile engines.
+          for (let r = 0; r < rays.length; r++) {
+            const ray = rays[r]
             if (floor) {
               const below = k + ray.floor[layer]
               down += height[below] > 0 ? 1 : Math.min(1, floor[below] * 0.18)
             }
             let steep = 0,
               wall = false
-            for (const sample of ray.samples) {
+            for (let s = 0; s < ray.samples.length; s++) {
+              const sample = ray.samples[s]
               const h = height[k + sample.offset]
               const slope = (Math.abs(h) - y) * sample.scale
               if (slope > steep) {
@@ -167,7 +172,7 @@ export function bakeHorizon(height: Float32Array, sun: T.Vector3) {
     const reach = Math.min(Math.ceil(64 / slope), Math.max(length, width))
     const steps = Array.from({ length: reach }, (_, i) => {
       const d = i + 1
-      return [Math.round((sun.x * d) / scale), Math.round((sun.z * d) / scale), slope * d]
+      return { x: Math.round((sun.x * d) / scale), z: Math.round((sun.z * d) / scale), drop: slope * d }
     })
     for (let j = 0; j < length; j++)
       for (let i = 0; i < width; i++) {
@@ -176,7 +181,7 @@ export function bakeHorizon(height: Float32Array, sun: T.Vector3) {
         if (h === 0) continue
         const top = h < 0 ? -h * 0.92 : h
         for (let s = 0; s < steps.length; s++) {
-          const [x, z, drop] = steps[s]
+          const { x, z, drop } = steps[s]
           if (drop >= top || x > i || z > j || i - x >= width || j - z >= length) break
           const at = k - x - z * width
           pixels[at] = Math.max(pixels[at], Math.min(255, Math.round((top - drop) * 4)))
@@ -360,6 +365,7 @@ export function applySky(
   footprint?: T.IUniform<T.Vector2>,
   field?: T.IUniform<T.Data3DTexture>,
   panels = false,
+  vegetation?: { field?: T.Data3DTexture; wind: T.IUniform<T.Vector4> },
 ) {
   if (!(material instanceof T.MeshStandardMaterial || material instanceof T.MeshLambertMaterial)) return
   const ground = volume.image.depth > skyLayers
@@ -367,45 +373,66 @@ export function applySky(
   const key = material.customProgramCacheKey()
   const solid =
     !!footprint && material instanceof T.MeshStandardMaterial && !material.transparent && !material.alphaTest
-  const baked = !!field && !!outer && !material.transparent && !material.alphaTest
-  const reflective = baked && material instanceof T.MeshStandardMaterial &&
-    (material.roughness < .8 || material.metalness > .08)
+  const grove = material.userData.grove ? vegetation?.field : undefined
+  const grass = !!footprint && !!vegetation && !!material.userData.sward
+  const baked = !grove && !!field && !!outer && !material.transparent && !material.alphaTest
+  const reflective =
+    baked &&
+    material instanceof T.MeshStandardMaterial &&
+    (material.roughness < 0.8 || material.metalness > 0.08)
   material.customProgramCacheKey = () =>
-    key + ':sky-volume-' + binhai + ':' + !!outer + ':' + solid + ':' + ground + ':' + baked + ':' + reflective + ':' + panels
+    key +
+    ':sky-volume-' +
+    [binhai, !!outer, solid, ground, baked, reflective, panels, !!grove, !!vegetation, grass].join(':')
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer)
-    if (solid) {
+    if (solid || grass) {
       shader.uniforms.sunFootprint = footprint!
-      shader.fragmentShader = shader.fragmentShader
-        .replace('#include <shadowmap_pars_fragment>', '#include <shadowmap_pars_fragment>\n' + softSun)
-        .replace(
+      if (vegetation) shader.uniforms.shadowWind = vegetation.wind
+      const flags = (vegetation ? '#define TREE_SHADE\n' : '') + (grass ? '#define GRASS_SHADE\n' : '')
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <shadowmap_pars_fragment>',
+        '#include <shadowmap_pars_fragment>\n' + flags + softSun,
+      )
+      if (solid)
+        shader.fragmentShader = shader.fragmentShader.replace(
           '#include <opaque_fragment>',
           '#include <opaque_fragment>\n gl_FragColor.rgb=min(gl_FragColor.rgb,vec3(18.)); gl_FragColor.a=clamp(roughnessFactor,.16,1.);',
         )
     }
     if (outer) {
       shader.uniforms.outerShade = { value: outer }
+      const leaves = !!shader.uniforms.canopySun
+      if (leaves)
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <shadowmap_pars_fragment>',
+          '#include <shadowmap_pars_fragment>\n' + canopyShadow,
+        )
+      const filter = solid || grass ? 'campusDisc' : leaves ? 'leafShadow' : 'getShadow'
+
       shader.fragmentShader =
         distantShadow +
         shader.fragmentShader.replace(
           '#include <lights_fragment_begin>',
-          sampleSurface + (solid
-            ? direct.replace('getShadow( directionalShadowMap', 'campusDisc( directionalShadowMap')
-            : direct),
+          sampleSurface +
+            direct.replace('getShadow( directionalShadowMap', filter + '( directionalShadowMap'),
         )
     }
-    shader.uniforms.skyVolume = field ?? { value: volume }
+    shader.uniforms.skyVolume = grove ? { value: grove } : (field ?? { value: volume })
     if (panels) {
       shader.vertexShader =
         'attribute vec2 campusPanel; varying vec2 vCampusPanel;\n' +
-        shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCampusPanel=campusPanel;')
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvCampusPanel=campusPanel;',
+        )
     }
     const charts = panels ? '#define CAMPUS_PANELS\n' + panelAtlas : surfaceAtlas
     shader.fragmentShader =
       probeShader +
       (reflective ? reflectionAtlas(binhai) : '') +
       (baked ? '#define CAMPUS_SURFACE_ATLAS\n' + charts : '') +
-      shader.fragmentShader.replace('#include <lights_fragment_end>', irradiance(binhai, ground))
+      shader.fragmentShader.replace('#include <lights_fragment_end>', grove ? groveIrradiance : irradiance(binhai, ground))
   }
 }
 

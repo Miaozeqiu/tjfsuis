@@ -44,7 +44,7 @@ export function courtSurface(
     d = q.rows * q.h
   const mat = light
     ? indoor(light, maps, true)
-    : new T.MeshStandardMaterial({ roughness: 0.8, envMapIntensity: 0.3 })
+    : new T.MeshPhysicalMaterial({ roughness: 0.9, specularIntensity: 0.13, envMapIntensity: 0.3 })
   const apply = mat.onBeforeCompile
   mat.customProgramCacheKey = () => 'acrylic-' + kind
   mat.onBeforeCompile = (sh, r) => {
@@ -101,7 +101,8 @@ export function courtSurface(
       #include <normal_fragment_maps>
       vec2 grainNormal=texture2D(acrylicNormal,p/1.08).xy-.5;
       normal=normalize(normal+mat3(viewMatrix)*vec3(grainNormal.x,0.,grainNormal.y)*.29);
-      roughnessFactor=clamp(.82-.21*used+.28*(grains-.13),.55,.89);
+      // Faded acrylic still has a granular finish at the baselines.
+      roughnessFactor=clamp(.9-.038*used+.14*(grains-.13)-.02*lines,.815,.97);
     `,
         )
   }

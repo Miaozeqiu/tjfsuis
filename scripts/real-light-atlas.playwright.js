@@ -3,8 +3,7 @@
 async page => page.evaluate(async () => {
   const { readLightAtlas, attachAtlas, surfaceAtlas, movingAtlas, reflectionAtlas, panelAtlas, unwrapPanels } =
     await import('/src/real3d/lightAtlas.ts')
-  const module = performance.getEntriesByType('resource').find(e => /\/three\.js(\?|$)/.test(e.name))
-  const T = await import(module.name)
+  const T = await import('/scripts/graphics.mjs')
   const assert = (ok, why) => { if (!ok) throw Error(why) }
   const renderer = new T.WebGLRenderer()
   const errors = []
@@ -71,7 +70,36 @@ async page => page.evaluate(async () => {
         const open = samples.open = probe(0, .095, 66)
         const porch = samples.porch = probe(0, 1.15, 14)
         assert(open[3] > 245 && open[2] > 245 && open[1] > open[0] + 24, 'Square lost daylight ' + open)
-        assert(porch[3] > 245 && porch[2] < 8 && porch[0] > 30 && porch[1] < open[1] * .7, 'Portico ' + porch)
+        // Follow the sun back to the paving from the two former roof
+        // rows. Avoid the fixed vine beams, allowing filtered tree shade.
+        const aisles = samples.aisles = []
+        for (const [x, dz] of [[27.7, 2.575], [-27.7, 2.075]]) {
+          for (let i = 0; i < 7; i++) {
+            const tile = probe(x - dz * 322 / 320, .095, 41.6 + 3.1 * i - dz)
+            assert(tile[3] > 245 && tile[2] > 200, 'Stale canopy shadow ' + [x, i, tile])
+            aisles.push(tile[2])
+          }
+        }
+        assert(aisles.reduce((a, b) => a + b) > 240 * aisles.length, 'Shaded square aisles ' + aisles)
+        // The low key reaches under the portico, but the sky is still
+        // occluded. The two east columns shade separate points at z=14.
+        assert(porch[3] > 245 && porch[2] > 245 && porch[0] > 30 && porch[1] < open[1] * .7, 'Portico ' + porch)
+        const { mainPorch } = await import('/src/binhai3d/details.ts')
+        const { width, depth } = mainPorch(true)
+        const shadowOffset = (9 + depth - .91 - 14) * 322 / 320
+        for (const inset of [.9, 2.33]) {
+          const shade = probe(width / 2 - inset - shadowOffset, 1.15, 14)
+          assert(shade[3] > 245 && shade[2] < 8 && shade[0] > 30 && shade[1] < open[1] * .7,
+            'Column light leak ' + shade)
+        }
+        const court = samples.court = probe(-83, .03, 38)
+        const vestibule = samples.vestibule = probe(-14, .1, -250)
+        // The diagonal shaft reaches the paving beside the raised threshold.
+        const entrance = samples.entrance = probe(-14, .025, -252)
+        assert(entrance[3] > 245 && entrance[2] > 245, 'Doorway lost direct sun ' + entrance)
+        assert(court[3] > 245 && court[2] > 245 && court[1] > court[0], 'History court in shade ' + court)
+        assert(vestibule[3] > 245 && vestibule[2] < 8 && vestibule[1] < court[1] * .5,
+          'Missing dining porch shade ' + vestibule)
         const lamp = samples.lamp = probe(0, 1.14, 4)
         const aisle = samples.aisle = probe(0, 1.14, 0)
         assert(lamp[3] > 245 && aisle[3] > 245 && lamp[2] < 8 && lamp[0] > aisle[0] + 30 && lamp[0] > lamp[1],
@@ -80,7 +108,9 @@ async page => page.evaluate(async () => {
         // column need dedicated texels, even where the world axis changes.
         const { Model } = await import('/src/binhai3d/model.ts')
         const { mainLobby } = await import('/src/binhai3d/lobby.ts')
-        const model = new Model()
+        // Use the detailed lobby's continuous cladding, as in collect.mjs.
+        // No other building or exterior texture is needed for these panels.
+        const model = new Model(true, { elevations: {} })
         try {
           mainLobby(model)
           model.finish()
@@ -90,13 +120,17 @@ async page => page.evaluate(async () => {
           const pos = wall.getAttribute('position')
           const centres = new Set()
           let strips = 0
+          const grain = wall.getAttribute('uv')
           for (let i = 0; i < pos.count; i += 4) {
             const x = (uv.getX(i) + uv.getX(i + 2)) / 2
             const y = (uv.getY(i) + uv.getY(i + 2)) / 2
             const pixel = probe(x, y, 0, 3)
             assert(pixel[3] === 255 && pixel[0] > 10, 'Unlit panel ' + i / 4 + ' ' + pixel)
             centres.add(x + ',' + y)
-            if (Math.hypot(pos.getX(i) - pos.getX(i + 1), pos.getZ(i) - pos.getZ(i + 1)) < .23) strips++
+            if (Math.hypot(pos.getX(i) - pos.getX(i + 1), pos.getZ(i) - pos.getZ(i + 1)) < .23) {
+              assert(Math.abs(grain.getX(i) - (strips % 24) / 12) < .001, 'Broken column grain')
+              strips++
+            }
           }
           samples.strips = strips
           assert(centres.size === pos.count / 4 && strips === 48, 'Shared lobby UVs')
@@ -111,11 +145,20 @@ async page => page.evaluate(async () => {
             floor.material.onBeforeRender()
             const albedo = floor.material.map
             assert(albedo && albedo !== original.map, 'Reused painted lighting')
-            const canvas = albedo.image, ctx = canvas.getContext('2d')
-            // Both spots sit on one tile, including the centre of a painted
-            // light in the fallback. Their albedo must be identical.
-            const tile = x => ctx.getImageData((x + 10) * canvas.width / 20, 5.5 * canvas.height / 17, 1, 1).data
-            assert(tile(1.93).join() === tile(1.42).join(), 'Fixed highlight on the lit lobby floor')
+            // Both spots sit on one tile. Neither the walk fallback nor
+            // the lit material may contain a fixed lamp reflection.
+            for (const map of [original.map, albedo]) {
+              const canvas = map.image, ctx = canvas.getContext('2d')
+              const tile = x => ctx.getImageData((x + 10) * canvas.width / 20, 5.5 * canvas.height / 17, 1, 1).data
+              // The unlit fallback includes a broad ambient colour wash.
+              // Allow its gentle gradient and canvas dithering, but no
+              // sharp ring at the old lamp position. Lit albedo stays flat.
+              const reference = tile(1.42), tolerance = map === albedo ? 0 : 4
+              for (const x of [1.78, 1.93]) {
+                const color = tile(x)
+                assert(color.every((v, i) => Math.abs(v - reference[i]) <= tolerance), 'Fixed highlight on the lobby floor')
+              }
+            }
             lighting.enable(false)
             assert(floor.material === original, 'Lost original floor on exit')
           } finally {

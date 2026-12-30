@@ -193,7 +193,7 @@ export function layPaint(m: Model, strips: Paint[], height: (x: number, z: numbe
     const draw = (t: number, trim = 0) => {
       const c = pt(t, 1, trim),
         d = pt(t, -1, trim)
-      m.quad('solid', [a, b, c, d], ink)
+      m.quad('paving-inlay', [a, b, c, d], ink)
       a = d
       b = c
     }

@@ -1,9 +1,15 @@
+import { leafTag } from './treeShade'
+
 // Penumbra width in shadow-map pixels, estimated from blocker-to-receiver
 // distance in light space. Use the current orthographic span, including when
 // crossing from the aerial shadow volume into the short walking frustum.
 export const softSun = `
 #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
 uniform vec2 sunFootprint;
+#ifdef TREE_SHADE
+uniform vec4 shadowWind;
+${leafTag}
+#endif
 float campusDisc(sampler2D atlas,vec2 resolution,float intensity,float bias,float radius,vec4 coord){
   vec3 p=coord.xyz/coord.w;
   vec3 a=dFdx(p), b=dFdy(p);
@@ -17,36 +23,65 @@ float campusDisc(sampler2D atlas,vec2 resolution,float intensity,float bias,floa
   vec2 dir=vec2(.619,.785);
   mat2 spiral=mat2(-.737369,.67549,-.67549,-.737369);
   float blockers=0.,separation=0.;
+  float foliage=0.,thin=0.;
   float scan=clamp( .31*sunFootprint.x, 2., 7.);
-  for(int k=0;k<8;k++){
-    vec2 tap=p.xy+dir*texel*scan*(float(k)/7.);
+  #ifdef GRASS_SHADE
+    const int searchCount=4, pairCount=5;
+  #else
+    const int searchCount=6, pairCount=8;
+  #endif
+  for(int k=0;k<searchCount;k++){
+    vec2 tap=p.xy+dir*texel*scan*(float(k)/float(searchCount-1));
     vec2 centre=(floor(tap*resolution)+.5)*texel;
-    float stored=unpackRGBAToDepth(texture2D(atlas,centre));
+    vec4 record=texture2D(atlas,centre);
+    float stored=unpackRGBAToDepth(record);
     float d=p.z+dot(centre-p.xy,slope)-stored;
     float blocked=step(.000035,d);
     blockers+=blocked;
     separation+=blocked*max(0.,d);
+    #ifdef TREE_SHADE
+      float leaf=blocked*isLeaf(record);
+      foliage+=leaf;
+      thin+=leaf*(92.-255.*record.a)/14.;
+    #endif
     dir=spiral*dir;
   }
   // Nearby contacts retain a compact filtered edge. The receiver gradient
   // removes acne on the sloping road as taps move across the shadow map.
   float metres=separation*sunFootprint.y/max(1.,blockers);
   float reach=clamp(.94+.0063*metres*sunFootprint.x,1.05,7.6);
-  if(reach<1.28)return getShadow(atlas,resolution,intensity,bias,radius,coord);
+  float passLight=0.;
+  #ifdef TREE_SHADE
+    if(foliage>0.){
+      // Foliage is a porous, distributed blocker. A nearby building or
+      // fence must not sway or become translucent at the canopy edge.
+      float leavesOnly=1.-step(.5,blockers-foliage);
+      passLight=leavesOnly*(.036+.176*thin/foliage)*smoothstep(.07,1.1,metres);
+      reach=mix(reach,clamp(.68+.0047*metres*sunFootprint.x,1.05,6.4),leavesOnly);
+      vec3 world=cameraPosition-vViewPosition*mat3(viewMatrix);
+      float phase=dot(world.xz,vec2(.315,.239))+metres*.335+3.5;
+      float delta=dot(shadowWind.xy,vec2(cos(phase),sin(phase)));
+      float h=clamp(world.y+.51*metres,0.,14.);
+      p.xy-=texel*sunFootprint.x*shadowWind.zw*(.68*h*delta*leavesOnly);
+    }
+  #endif
+  #ifndef GRASS_SHADE
+  if(reach<1.28 && foliage==0.)return getShadow(atlas,resolution,intensity,bias,radius,coord);
+  #endif
   // Opposite taps cancel the bias at a straight edge. A small light-space
   // rotation breaks up distant bands without crawling as the viewer moves.
   float phase=.39*fract(dot(floor(p.xy*resolution),vec2(.754877,.56984)));
   dir=vec2(cos(phase),sin(phase));
   float v=0.;
-  for(int k=0;k<12;k++){
-    vec2 delta=dir*texel*reach*sqrt((float(k)+.5)/12.);
+  for(int k=0;k<pairCount;k++){
+    vec2 delta=dir*texel*reach*sqrt((float(k)+.5)/float(pairCount));
     vec2 c0=(floor((p.xy+delta)*resolution)+.5)*texel;
     vec2 c1=(floor((p.xy-delta)*resolution)+.5)*texel;
     v+=step(p.z+dot(c0-p.xy,slope),unpackRGBAToDepth(texture2D(atlas,c0)));
     v+=step(p.z+dot(c1-p.xy,slope),unpackRGBAToDepth(texture2D(atlas,c1)));
     dir=spiral*dir;
   }
-  return mix(1.,v/24.,intensity);
+  return mix(1.,v/float(2*pairCount),intensity*(1.-passLight));
 }
 #endif
 `

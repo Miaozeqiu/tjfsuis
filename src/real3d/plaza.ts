@@ -2,7 +2,7 @@ import * as T from 'three'
 import { jetsPlan } from '../campus/binhaiPlan'
 import type { Model } from '../binhai3d/model'
 import { floorHeight, squareLevel } from '../binhai3d/roads'
-import { squareShade } from './square'
+import { dryStone } from './groundFinish'
 
 // A13/A17 and the side view in 5831-2 show continuous paving between the
 // nozzle field and the coloured borders. One skin includes the perimeter
@@ -167,12 +167,32 @@ const paving = `
   slope=mix(slope,vec2(slope.x-slope.y,slope.x+slope.y)*.70710678,motif);
 `
 
+// The permanent arbours at x = ±31.25 have open sides. Account for the
+// overhead vines only where the offline light atlas doesn't cover them.
+const arbourShade = `
+  #include <aomap_fragment>
+  float across=abs(abs(photoCoord.x)-31.25);
+  if(across<5.7){
+    float arbor=(1.-smoothstep(.35,5.7,across))*(1.-smoothstep(18.,22.8,abs(photoCoord.z-61.)));
+    float post=42.+4.22*clamp(floor((photoCoord.z-42.)/4.22+.5),0.,9.);
+    float column=length(max(abs(vec2(across-1.41,photoCoord.z-post))-.16,0.));
+    float contact=1.-.72*exp(-column*6.5);
+    float shade=1.-.57*arbor;
+    #ifdef CAMPUS_SURFACE_ATLAS
+      shade=mix(shade,1.,surfaceLight.a);
+    #endif
+    reflectedLight.indirectDiffuse*=shade*contact;
+    reflectedLight.indirectSpecular*=shade*shade*contact;
+    reflectedLight.directDiffuse*=contact;
+    reflectedLight.directSpecular*=contact;
+  }
+`
+
 export function plazaPaving(m: Model, maps: Record<string, T.Texture>) {
   // A flamed finish scatters low sunlight. Control the grazing Fresnel
   // reflection separately from the diffuse sky lighting on the stone.
   const stone = new T.MeshPhysicalMaterial({
-    roughness: 0.91,
-    specularIntensity: 0.1,
+    ...dryStone,
     envMapIntensity: 0.64,
   })
   stone.customProgramCacheKey = () => 'yuexin-granite'
@@ -184,9 +204,12 @@ export function plazaPaving(m: Model, maps: Record<string, T.Texture>) {
       shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n photoCoord=position;')
     shader.fragmentShader =
       'uniform sampler2D granite,stoneNormal; varying vec3 photoCoord;\n' +
-      shader.fragmentShader.replace('#include <color_fragment>', paving).replace(
-        '#include <normal_fragment_maps>',
-        `
+      shader.fragmentShader
+        .replace('#include <color_fragment>', paving)
+        .replace('#include <aomap_fragment>', arbourShade)
+        .replace(
+          '#include <normal_fragment_maps>',
+          `
         #include <normal_fragment_maps>
         vec2 chips=textureGrad(stoneNormal,uvStone,dFdx(p)*.49,dFdy(p)*.49).xy*2.-1.;
         vec2 delta=chips*.29+slope*.44;
@@ -195,9 +218,8 @@ export function plazaPaving(m: Model, maps: Record<string, T.Texture>) {
         // above the glossy reflection pass cutoff.
         roughnessFactor=clamp(roughnessFactor+.045*grout+.035*(seed-.5)+.085*(grit-.27)-.21*damp-.03*path,.805,.98);
       `,
-      )
+        )
   }
-  squareShade(stone)
   const plane = new T.Mesh(pavingGeometry(), stone)
   plane.name = 'yuexin-paving'
   plane.userData.surface = 'squarePavers'

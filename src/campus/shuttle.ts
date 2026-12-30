@@ -1,3 +1,4 @@
+import { machangdaoOpen } from './access'
 import { illuminated } from './lighting'
 import { paint } from './paint'
 
@@ -54,6 +55,6 @@ export function shuttle(toCity: boolean, night: boolean) {
   for (let j = 0; j < 6; j++) box(50 + j * 4, 4, 2, 2, '#765044')
   box(43, 25, 39, 12, ink)
   box(44, 26, 37, 10, '#245653')
-  title(62, 31, toCity ? '马场道' : '滨海', white, 8)
+  title(62, 31, machangdaoOpen && toCity ? '马场道' : '滨海', white, 8)
   return canvas
 }

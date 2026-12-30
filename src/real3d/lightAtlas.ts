@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { assetUrl } from '../assetUrl'
+import { lightAssetUrl } from '../assetUrl'
 
 // Layout shared with scripts/campus-light/bake.py. Append the baked data
 // to the sky volume: the detailed brick and ground materials already use
@@ -21,7 +21,7 @@ function allocate(header: DataView, machang: boolean) {
 
 export async function readLightAtlas(machang: boolean, signal: AbortSignal) {
   const name = machang ? 'machangdao' : 'binhai'
-  const file = await fetch(assetUrl('/game/real/' + name + '-light-v1.bin'), { signal })
+  const file = await fetch(lightAssetUrl(name + '-light-v1.bin'), { signal })
   if (!file.ok || !file.body) throw Error('Campus lighting unavailable')
   // Decode into the final texture, one slab at a time. Don't keep another
   // uncompressed campus in memory, or wait for the last packet to unfilter it.

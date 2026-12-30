@@ -108,6 +108,10 @@ def tiles(points, normals, receiver, campus):
     size[(focus < 47) & (centre[:, 1] < 34)] = 32
     if campus == 'binhai':
         size[(np.abs(centre[:, 0]) < 38) & (np.abs(centre[:, 2] - 64) < 27) & (centre[:, 1] < 3)] = 32
+        # Resolve the strip of sunlight between the two curtained vestibule
+        # returns. A distant eight-sample chart would span most of the door.
+        entrance = (abs(centre[:, 0] + 13) < 7) & (abs(centre[:, 2] + 251) < 10)
+        size[entrance & (centre[:, 1] < 7)] = 32
     for axis in range(3):
         dominant = receiver & (np.abs(normals[:, axis]) > .86)
         field = scene(points[dominant])

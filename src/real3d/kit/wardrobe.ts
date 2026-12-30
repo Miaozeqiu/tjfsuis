@@ -1,3 +1,5 @@
+import type { MobileBudget } from '../mobile'
+import { MobileTextures } from '../mobileTextures'
 import * as T from 'three'
 import { belt, type Item } from '../strafe'
 
@@ -67,7 +69,7 @@ function save(id: string, value: string) {
   }
 }
 export type Wardrobe = NonNullable<ReturnType<typeof wardrobe>>
-export function wardrobe(root: T.Group) {
+export function wardrobe(root: T.Group, budget?: MobileBudget, signal?: AbortSignal) {
   const nodes = (name: string) => root.getObjectByName(name)
   const suits = ['bureau', 'field', 'diver']
   const optional = suits.flatMap(s => ['hands_' + s, 'sleeve_' + s])
@@ -96,7 +98,7 @@ export function wardrobe(root: T.Group) {
     }
   }
   dress()
-  const loader = new T.TextureLoader()
+  const loader = budget ? new MobileTextures(() => budget.gear, signal) : new T.TextureLoader()
   async function texture(url: string | undefined, color = false) {
     if (!url) return
     const map = await loader.loadAsync(url)
@@ -180,6 +182,7 @@ export function wardrobe(root: T.Group) {
   })
   return {
     agents,
+    budget,
     // The supplied full-body idle holds a rifle. Its skeleton includes
     // cliprelease, which the older paintable AK mesh also animates.
     dressRifle(actor: T.Group) {

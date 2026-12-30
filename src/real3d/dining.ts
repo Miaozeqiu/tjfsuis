@@ -4,6 +4,7 @@ import type { Restaurant } from '../campus/dining'
 import type { WindowMirror } from './windowMirror'
 import { facadeSections } from './facadeSections'
 import { cladding } from './classrooms'
+import { firstRefectory } from './firstRefectory'
 import { refectory } from './refectory'
 
 type Face = ReturnType<ReturnType<typeof facadeSections>['position']>
@@ -166,9 +167,12 @@ export function diningFacades(maps: Record<string, T.Texture>, mirror: WindowMir
     const { z, side: s } = hall
     rooms.push(refectory(z, h))
     for (const side of [-1, 1]) sides(sections.position(cx, z + side * half, side === 1 ? 0 : pi), h)
-    entrance(m, sections.position(east, z, pi / 2), h, z)
+    if (hall.levels === 2) {
+      firstRefectory(m, maps, sections, east, z, h)
+    } else entrance(m, sections.position(east, z, pi / 2), h, z)
     const rear = sections.position(-61, z, -pi / 2)
     rear.shell(0, h / 2, -0.145, 18.3, h, 0.29, '#d6cbbc')
+    if (hall.levels === 2) return
     // Keep the landing and tower inside the route's collision envelopes.
     const bridge = sections.position(-14.02, z + s * 9.13, pi / 2)
     bridge.shell(0, (h - 3.4) * 0.5, -1.85, 2.15, h - 3.4, 3.7, red)

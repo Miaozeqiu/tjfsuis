@@ -28,10 +28,10 @@ export interface WindowFinish {
   }
   plaza?: (m: Model) => void
   westCourt?: ReturnType<typeof import('../real3d/westCourt').westCourt>
-  shelters?: (m: Model) => void
   vines?: (scene: T.Scene, clusters: Array<[number, number, number, number, number, number]>) => void
   forecourt?: (m: Model) => void
   auditorium?: (scene: T.Scene) => void
+  basketball?: ReturnType<typeof import('../real3d/basketball').courtEquipment>
   car?: ReturnType<typeof import('../real3d/parkedCars').parkedCars>['add']
   boyu?: typeof import('../real3d/boyu').stonePool
   retail?: ReturnType<typeof import('../real3d/retail').retail>

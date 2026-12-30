@@ -34,7 +34,7 @@ try {
         const { start } = await import('/src/binhai3d/tour.ts')
         const { loadScene } = await import('/src/real3d/index.ts')
         const { places } = await import('/src/binhai3d/routes.ts')
-        const T = await import(performance.getEntriesByType('resource').find(e => /\/three\.js(\?|$)/.test(e.name)).name)
+        const T = await import('/scripts/graphics.mjs')
         const city = machang ? (await import('/src/machang3d/index.ts')).city : undefined
         const photo = await loadScene(machang)
         const canvas = document.body.appendChild(document.createElement('canvas'))
@@ -77,7 +77,7 @@ try {
           }
           // These buffers are recentered on the eye, or belong to the car.
           // Baking their last visible instances would leave phantom occluders.
-          if (/^(lawn-|buttress-roots|tree-pit-soil|leaf-litter|shrub-sprigs|hedge-shoots|rover-|saloon-|stop-lights|reverse-lights|front-wheel|rear-wheel)/.test(o.name)) return
+          if (/^(lawn-|buttress-roots|tree-pit-|basket-cord|bay-stops|road-wheel|vehicle-tags|parked-trim-|leaf-litter|shrub-sprigs|hedge-shoots|rover-|saloon-|stop-lights|reverse-lights|front-wheel|rear-wheel)/.test(o.name)) return
           if (o.userData.plant || o.userData.sprays || !o.receiveShadow && !o.castShadow ||
             /^(distant-|library-(limbs|tree|clay)|lotus-|approach-privet|leaves:|plaza-flowers|shop-stock|grass|residence-details|classroom-details)/.test(key)) return
           meshes.push(o)
@@ -123,7 +123,7 @@ try {
           }
           const n = index?.count ?? vertices.count
           const kind = key === 'campus-terrain' || key === 'machang-ground' ? 1 :
-            key === 'hedge-core' || key === 'square-canvas' || key === 'main-lobby-ceiling' ? 2 :
+            key === 'hedge-core' || key === 'main-lobby-ceiling' ? 2 :
             /^(squarePavers|forecourt|class-pavers|garden-stone-walks|main-lobby-floor)$/.test(key) ? 3 : 0
           for (let i = 0; i < (o.isInstancedMesh ? o.count : 1); i++) {
             if (o.isInstancedMesh) {

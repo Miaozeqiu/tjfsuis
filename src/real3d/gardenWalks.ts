@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { circles, walkRadius } from '../campus/entranceGarden'
+import { dryStone } from './groundFinish'
 
 // Four rings with stone setts laid radially rather than a rectangular
 // paving texture stretched over the turn. Dark vertical arrises and
@@ -92,12 +93,12 @@ export function gardenWalks(scene: T.Scene, maps: Record<string, T.Texture>) {
   g.computeVertexNormals()
   const mesh = new T.Mesh(
     g,
-    new T.MeshStandardMaterial({
+    new T.MeshPhysicalMaterial({
       vertexColors: true,
       map: maps.slab,
       normalMap: maps.pavingNormal,
       normalScale: new T.Vector2(0.115, 0.115),
-      roughness: 0.748,
+      ...dryStone,
       envMapIntensity: 0.38,
     }),
   )

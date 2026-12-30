@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { lakeSeats, lakeSteps } from '../campus/lakeWalk'
+import { dryStone } from './groundFinish'
 
 // Bevelled granite slabs with independent grain, wider joints across the
 // two rows and a shadow line under the overhanging edge of each seat.
@@ -100,12 +101,12 @@ export function lakeWalk(scene: T.Scene, maps: Record<string, T.Texture>) {
   geo.computeVertexNormals()
   const mesh = new T.Mesh(
     geo,
-    new T.MeshStandardMaterial({
+    new T.MeshPhysicalMaterial({
       vertexColors: true,
       map: maps.render,
       normalMap: maps.trimNormal,
       normalScale: new T.Vector2(0.18, 0.18),
-      roughness: 0.8,
+      ...dryStone,
       envMapIntensity: 0.4,
     }),
   )

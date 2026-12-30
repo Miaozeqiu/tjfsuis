@@ -76,9 +76,10 @@ export function ground(m: Model) {
   a.clip(path(boundary))
   a.fillRect(left, top, width, depth)
   const turf = lawn(m)
+  const scale = m.budget?.atlasScale ?? 4
   m.tile('terrain', () =>
-    pattern(width * 4, depth * 4, (atlas) => {
-      atlas.scale(4, 4)
+    pattern(width * scale, depth * scale, (atlas) => {
+      atlas.scale(scale, scale)
       atlas.translate(-left, -top)
       const c = m.groundPlan?.record(atlas) ?? atlas
       const stone = m.soft ? pavementPattern(atlas, 'sandstone') : undefined
@@ -293,8 +294,10 @@ export function ground(m: Model) {
         if (paint) saloon(m, x, z, paint, !!side, true)
       }
       for (const { z } of dining) {
-        rect(-15, z - 10, 11.1, 20, stone ?? '#cdb69b')
-        area(-15, z - 10, 11.1, 20)
+        // Run the apron past the side steps to the corner of the stair tower.
+        const start = m.finishMaps?.dining && z === dining[0].z ? 15.25 : 10
+        rect(-15, z - start, 11.1, start + 10, stone ?? '#cdb69b')
+        area(-15, z - start, 11.1, start + 10)
         rect(-14.93, z - 3.86, 10.2, 7.72, brick ?? '#b98672')
         rect(-13.52, z - 3.57, 8.44, 7.14, '#dfc8a3')
         for (let j = -4; j <= 4; j += m.soft ? 2 : 1)
@@ -303,6 +306,8 @@ export function ground(m: Model) {
       rect(-73, -237, 65, 11, '#9c9390')
       area(-73, -237, 65, 11)
       for (const { x, z, across, color } of diningBays) {
+        // The first hall now has a projecting vestibule and steps here.
+        if (m.finishMaps?.dining && across && Math.abs(z - dining[0].z) < 10) continue
         stall(x, z, across ? 5.12 : 2.96, across ? 2.85 : 5.09)
         if (color) saloon(m, x, z, color, x < -41, across)
       }
@@ -549,6 +554,7 @@ export function ground(m: Model) {
         for (let j = 0; j < 3; j++) pixels.data[i + j]! += noise
       }
       atlas.putImageData(pixels, 0, 0)
+      if (scale < 4) m.skipRandom(width * depth * (16 - scale * scale))
     }),
   )
   // P20, P39. Keep the middle path to the court separate.
@@ -652,7 +658,7 @@ function forecourt(m: Model) {
       if (m.soft && a !== 18) continue
       const x = side * a
       m.quad(
-        'solid',
+        'paving-inlay',
         [
           [x - t / 2, 0.048, 30],
           [x + t / 2, 0.048, 30],

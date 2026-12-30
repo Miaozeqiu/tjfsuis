@@ -33,6 +33,7 @@ function roof(m: Model, z: number, h: number, first: boolean) {
     )
     m.box(center, h - 0.046, z + s * 9.38, 46.64, 0.2, 0.25, tile)
     m.box(center, high, z + s * top, 46.77, 0.17, 0.18, tile)
+    if (first && s === 1 && m.finishMaps?.dining) continue
     const x = center + s * 23.22
     m.quad(
       m.finishMaps?.dining ? 'classroom-tile' : 'brick',
@@ -56,6 +57,7 @@ function roof(m: Model, z: number, h: number, first: boolean) {
       m.box(x, high + 0.33, z, 1.36, 0.69, 1.14, '#76635a')
       m.box(x, high + 0.7, z, 1.59, 0.12, 1.31, '#b99b81')
     }
+  if (first && m.finishMaps?.dining) return
   const end = east + 0.26
   if (first || m.finishMaps?.dining) {
     m.box(end, high - 0.86, z, 0.35, 3.23, 0.29, ash)
@@ -74,6 +76,11 @@ function front(m: Model, hall: Restaurant, h: number) {
   const { name, z } = hall
   const x = east + 1.05
   m.footprint(east + 0.55, z, 1.14, 6.38, h)
+  if (hall.levels === 2 && m.finishMaps?.dining) {
+    // The two posts are now inside the glazed porch.
+    for (const s of [-1, 1]) m.obstacles.push({ x: x + 2.01, z: z + s * 3.09, w: 0.48, d: 0.54, h: 3.16 })
+    return
+  }
   if (!m.finishMaps?.dining) {
     const wall = east + 0.06
     for (const s of [-1, 1]) {

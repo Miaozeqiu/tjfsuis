@@ -86,7 +86,7 @@ function medallion(c: CanvasRenderingContext2D) {
   }
   c.restore()
 }
-export function hallFloor(soft: boolean, albedoOnly = false) {
+export function hallFloor(soft: boolean, albedoOnly = false, limit?: number) {
   const tile = pattern(1792, 1536, (c) => {
     c.scale(1792 / 20, 1536 / 17)
     c.translate(10, 8)
@@ -103,7 +103,6 @@ export function hallFloor(soft: boolean, albedoOnly = false) {
       medallion(c)
       c.restore()
     }
-    if (!soft && !albedoOnly) crest()
     const step = soft ? 2 : 1
     for (let i = -10; i <= 10; i += step) {
       c.fillStyle = soft ? '#96867636' : '#96867655'
@@ -115,7 +114,7 @@ export function hallFloor(soft: boolean, albedoOnly = false) {
       }
     }
     // Inlaid as one piece, with no grout crossing the clock or letters.
-    if (soft || albedoOnly) crest()
+    crest()
     // With a lightmap the lamps and column contacts are already present.
     // A painted reflection would stay locked to the floor as the eye moves.
     if (albedoOnly) return
@@ -125,7 +124,7 @@ export function hallFloor(soft: boolean, albedoOnly = false) {
       c.scale(w, d)
       const g = c.createRadialGradient(0, 0, 0, 0, 0, 1)
       g.addColorStop(0, col)
-      g.addColorStop(1, 'transparent')
+      g.addColorStop(1, soft ? 'transparent' : col.slice(0, 7) + '00')
       c.fillStyle = g
       c.fillRect(-1, -1, 2, 2)
       c.restore()
@@ -136,13 +135,9 @@ export function hallFloor(soft: boolean, albedoOnly = false) {
         glow(4.37 * s, z, 1.36, 0.95, '#4a2b1dbb')
         glow(4.37 * s, z + 1, 0.6, 1.98, '#7b362135')
       }
-      if (!soft) {
-        for (const x of [1.93, 6.77])
-          for (let j = 0; j < 5; j++) glow(x * s, -5.6 + 3.1 * j, 0.33, 0.73, '#ffffff9a')
-      }
     }
     glow(0, -5.23, 4.1, 3.6, '#af241e30')
-  })
+  }, limit)
   return tile
 }
 // A softly lit ceiling panel. Recessed lamps are baked into the
@@ -183,7 +178,7 @@ function ceiling(m: Model) {
         for (let j = 0; j < 15; j++) c.fillRect(x - 0.4 + 0.056 * j, z - 0.12, 0.021, 0.24)
       }
     }
-  })
+  }, m.budget?.atlasEdge)
   const ceiling = new T.Mesh(new T.PlaneGeometry(20, 18), new T.MeshBasicMaterial({ map: tex }))
   ceiling.rotation.x = pi / 2
   ceiling.position.y = soffit - 0.03
@@ -192,6 +187,46 @@ function ceiling(m: Model) {
     ceiling.userData.downlights = lamps
   }
   m.scene.add(ceiling)
+  return tex
+}
+
+// P42. The polished inlay sees the ceiling fixtures at a grazing angle.
+// Trace the reflected direction to the existing ceiling sheet. The lit
+// mode swaps in its own material, so the two effects never stack.
+function lobbySheen(material: T.MeshBasicMaterial, ceilingSheet: T.Texture) {
+  material.customProgramCacheKey = () => 'lobby-ceiling-sheen'
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.hallCeiling = { value: ceilingSheet }
+    shader.fragmentShader =
+      'uniform sampler2D hallCeiling;\n' +
+      shader.fragmentShader.replace(
+        '#include <map_fragment>',
+        `
+        #include <map_fragment>
+        vec2 floorAt=(vMapUv-.5)*vec2(20.,-17.)+vec2(0.,.5);
+        vec2 eyeRay=floorAt-cameraPosition.xz;
+        float rise=max(.05,cameraPosition.y-${level});
+        vec2 hit=floorAt+eyeRay*(${soffit - 0.03 - level}/rise);
+        vec2 edge=vec2(9.5,8.)-abs(hit-vec2(0.,.53));
+        float mask=smoothstep(.0,.55,min(edge.x,edge.y));
+        vec2 uv=clamp(.5+hit/vec2(20.,18.),.001,.999);
+        vec3 ceiling=texture2D(hallCeiling,uv,1.25).rgb;
+        float angle=rise/length(vec3(eyeRay,rise));
+        diffuseColor.rgb+=mask*max(ceiling-.745,0.)*(.11+.57*pow(1.-angle,2.));
+      `,
+      )
+  }
+}
+
+function plaque(m: Model, x: number, y: number, z: number, w: number, h: number, d: number, color: string) {
+  if (m.finishMaps?.elevations) {
+    m.box(x, y, z - 0.012, w + 0.052, h + 0.052, d, '#614637')
+    for (const s of [-1, 1]) {
+      m.box(x + s * (w / 2 - 0.018), y, z + d / 2, 0.012, h - 0.024, 0.012, '#d4ad70')
+      m.box(x, y + s * (h / 2 - 0.018), z + d / 2, w - 0.026, 0.012, 0.012, '#d4ad70')
+    }
+  }
+  m.box(x, y, z, w, h, d, color)
 }
 function marble(soft: boolean) {
   return pattern(384, 384, (c) => {
@@ -199,32 +234,103 @@ function marble(soft: boolean) {
     for (let y = 0; y < 384; y++)
       for (let x = 0; x < 384; x++) {
         const i = (y * 384 + x) * 4
-        const u =
-          x * 0.047 +
-          y * 0.056 +
-          Math.sin(y * 0.034) * 0.94 +
-          0.68 * Math.cos(x * 0.074) +
-          0.47 * Math.sin((x - y) * 0.097)
-        const v =
-          225 +
-          3 * Math.sin(u * 2) +
-          2 * Math.sin(13 * u) -
-          12 * Math.pow(Math.abs(Math.sin(0.63 * u + 0.36 * Math.sin(x * 0.16))), 14) +
-          6 * Math.sin(x * 13 + y * 51)
-        const tone = soft ? 219 + (v - 225) * 0.36 : v
+        let tone
+        if (soft) {
+          const grain = Math.sin(x * 13 + y * 51)
+          const u =
+            x * 0.047 +
+            y * 0.056 +
+            Math.sin(y * 0.034) * 0.94 +
+            0.68 * Math.cos(x * 0.074) +
+            0.47 * Math.sin((x - y) * 0.097)
+          const v =
+            3 * Math.sin(u * 2) +
+            2 * Math.sin(13 * u) -
+            12 * Math.pow(Math.abs(Math.sin(0.63 * u + 0.36 * Math.sin(x * 0.16))), 14) +
+            6 * grain
+          tone = 219 + v * 0.36
+        } else {
+          // Periodic across the cut edges. Let mineral seams branch and
+          // fade rather than repeating a row of diagonal black stripes.
+          const a = x * ((2 * pi) / 384)
+          const b = y * ((2 * pi) / 384)
+          // A single sampled sine aliases into diagonal stripes up close.
+          const grain = Math.sin(
+            97 * a + 71 * b + 9 * Math.sin(44 * a - 61 * b) + 3 * Math.cos(37 * b + 31 * a),
+          )
+          const band = Math.sin(a + 2 * b) + 0.68 * Math.sin(4 * a - b) + 0.25 * Math.cos(a - b * 7)
+          const seam = Math.sin(
+            a * 2 + b + 1.18 * band + 0.08 * Math.sin(13 * b + a) + 0.044 * Math.cos(27 * a - 9 * b),
+          )
+          const vein = Math.max(0, 1 - Math.abs(seam + 0.05 * grain) * 12)
+          tone = 228 + 3.2 * band + 1.8 * grain - (9 + 4 * band) * vein
+        }
         px.data[i] = tone + (soft ? 18 : 5)
         px.data[i + 1] = tone + 1
         px.data[i + 2] = tone - (soft ? 17 : 5)
         px.data[i + 3] = 255
       }
     c.putImageData(px, 0, 0)
-    c.fillStyle = soft ? '#90867824' : '#90867842'
+    c.fillStyle = soft ? '#90867824' : '#90867836'
     for (let i = 0; i < 384; i += 128) {
       c.fillRect(0, i, 384, 1)
       c.fillRect(i, 0, 1, 384)
     }
   })
 }
+
+// P42. The pairs in the side walls are closed. Keep the reveal, the
+// inset vision panels and their seals separate from the facade shader.
+function sideDoors(m: Model, side: number, z: number) {
+  const batch = m.boxBatch
+  const paint = '#ddd9cc',
+    steel = '#b8b5aa',
+    seal = '#423f39'
+  const part = (x: number, y: number, offset: number, w: number, h: number, d: number, color: string) =>
+    m.box(side * x, y, z + offset, w, h, d, color)
+
+  part(9.456, 2.46, 0, 0.083, 2.63, 2.32, seal)
+  for (const s of [-1, 1]) {
+    const centre = s * 0.538
+    // The pane sits inside a real aperture, 17 mm behind the painted face.
+    part(9.378, 1.777, centre, 0.08, 1.234, 1.064, paint)
+    part(9.378, 3.514, centre, 0.08, 0.308, 1.064, paint)
+    for (const edge of [-1, 1]) part(9.378, 2.877, centre + edge * 0.363, 0.08, 0.966, 0.338, paint)
+    part(9.396, 2.877, centre, 0.062, 0.966, 0.388, seal)
+    part(9.393, 2.439, s * 1.116, 0.178, 2.59, 0.082, '#827563')
+  }
+  part(9.393, 3.74, 0, 0.178, 0.12, 2.314, '#827563')
+  m.boxBatch = 'lobby-door-glass'
+  for (const s of [-1, 1]) part(9.36, 2.877, s * 0.538, 0.01, 0.892, 0.316, '#334149')
+  m.boxBatch = 'lobby-hardware'
+  part(9.365, level + 0.007, 0, 0.224, 0.014, 2.17, steel)
+  for (const s of [-1, 1]) {
+    const centre = s * 0.538
+    for (const edge of [-1, 1]) {
+      part(9.342, 2.877, centre + edge * 0.185, 0.026, 0.97, 0.032, steel)
+      part(9.342, 2.877 + edge * 0.466, centre, 0.026, 0.031, 0.338, steel)
+      part(9.297, 2.219 + edge * 0.187, s * 0.126, 0.094, 0.03, 0.032, steel)
+    }
+    part(9.25, 2.219, s * 0.126, 0.034, 0.422, 0.036, '#b4a593')
+    part(9.333, 1.283, centre, 0.012, 0.19, 1.031, '#a4a299')
+  }
+  m.boxBatch = batch
+}
+
+function columnBase() {
+  return new T.LatheGeometry(
+    [
+      new T.Vector2(0.845, 0),
+      new T.Vector2(0.845, 0.044),
+      new T.Vector2(0.826, 0.061),
+      new T.Vector2(0.826, 0.28),
+      new T.Vector2(0.811, 0.3),
+      new T.Vector2(0.76, 0.3),
+    ],
+    48,
+  )
+}
+
 function lobbyJoinery(m: Model) {
   const red = '#a3392d',
     wood = '#a35436'
@@ -273,7 +379,12 @@ function lobbyJoinery(m: Model) {
   m.box(0, 4.293, 0.158, 19.37, 0.077, 0.094, amber)
 }
 export function mainLobby(m: Model) {
-  const floor = hallFloor(m.soft)
+  // The default outdoor box shader adds brick or limestone to every face.
+  // Keep the painted doors, signs, vents and ceiling trim in one interior batch.
+  const batch = m.boxBatch
+  const detailed = !!m.finishMaps?.elevations
+  if (detailed) m.boxBatch = 'lobby-lacquer'
+  const floor = hallFloor(m.soft, false, m.budget?.atlasEdge)
   const plane = new T.Mesh(new T.PlaneGeometry(20, 17), new T.MeshBasicMaterial({ map: floor }))
   plane.name = 'main-lobby-floor'
   plane.rotation.x = -pi / 2
@@ -282,14 +393,14 @@ export function mainLobby(m: Model) {
   const slab = m.tile('veined-marble', () => marble(m.soft))
   // The full mass still casts shadows, blocks vehicles and appears on the
   // campus plan. Only pedestrians have a passage through the two open leaves.
-  const outer = m.finishMaps?.elevations ? 35 : 44
+  const outer = detailed ? 35 : 44
   m.obstacles.push({ x: 0, z: -8.33, w: 20, d: 2.09, h: soffit })
   for (const s of [-1, 1]) {
     m.obstacles.push(
       { x: (s * (outer + 9.62)) / 2, z: 0, w: outer - 9.62, d: 18, h: soffit },
       { x: s * 5.58, z: 8.75, w: 8.54, d: 1.16, h: soffit },
     )
-    if (!m.finishMaps?.elevations) {
+    if (!detailed) {
       doors(m, s * 2.57, 9, 0, 2.5, 1.13, 2.7, 0.37)
       m.box(2.55 * s, 2.49, 8.75, 2.54, 2.81, 0.14, '#82969c')
       m.box(2.55 * s, 1.33, 8.66, 2.54, 0.36, 0.12, metal)
@@ -297,7 +408,7 @@ export function mainLobby(m: Model) {
       m.box(1.33 * s, 2.51, 8.77, 0.116, 2.8, 1.3, metal)
     }
     m.wall(6.68 * s, 8.6, level, 5.72, soffit - level, pi, slab, '#fffafa', 2, 1.15)
-    if (!m.finishMaps?.elevations) {
+    if (!detailed) {
       m.wall(2.56 * s, 8.67, level + 0.26, 2.45, 2.37, pi, 'glass', '#7e8a98', 2, 1, 0.66)
       for (const t of [1.32, 2.56, 3.79]) m.box(s * t, 2.51, 8.501, 0.08, 2.72, 0.058, metal)
       m.box(s * 2.55, 3.86, 8.62, 2.62, 0.19, 0.43, metal)
@@ -305,6 +416,10 @@ export function mainLobby(m: Model) {
       m.box(s * 2.55, 2.32, 8.476, 2.56, 0.062, 0.08, '#efe2c9')
     }
     for (const z of [-3.25, 3.91]) {
+      if (detailed) {
+        sideDoors(m, s, z)
+        continue
+      }
       const x = 9.42 * s
       m.box(x, 2.5, z, 0.22, 2.76, 2.36, m.soft ? enamel : '#8e867c')
       for (const t of [-1, 1]) {
@@ -325,9 +440,28 @@ export function mainLobby(m: Model) {
       m.obstacles.push({ x: a, z, w: 1.51, d: 1.51, h: soffit })
       if (z > 0) {
         m.pole(a, 2.95, z, 0.78, 3.66, stone)
-        m.pole(a, 1.29, z, 0.826, 0.3, '#563b2d')
+        if (detailed) m.fitting('lobby-skirting', columnBase, a, level, z)
+        else m.pole(a, 1.29, z, 0.826, 0.3, '#563b2d')
         for (let i = 0; i < 24; i++) {
           const t = (i * pi) / 12
+          if (detailed) {
+            // Continue the same stone sheet around the column instead of
+            // restarting its first few centimetres on each of 24 strips.
+            const rim = (edge: number, y: number): [number, number, number] => [
+              a + 0.796 * Math.sin(t + (edge * pi) / 24),
+              y,
+              z + 0.796 * Math.cos(t + (edge * pi) / 24),
+            ]
+            m.quad(
+              slab,
+              [rim(-1, 1.44), rim(1, 1.44), rim(1, 4.7), rim(-1, 4.7)],
+              '#ffffff',
+              (i + 1) / 12,
+              1,
+              i / 12,
+            )
+            continue
+          }
           m.wall(
             a + 0.789 * Math.sin(t),
             z + 0.789 * Math.cos(t),
@@ -341,7 +475,7 @@ export function mainLobby(m: Model) {
             1,
           )
         }
-        if (!m.soft) m.box(a, 2.9, z + 0.797, 0.77, 2.78, 0.04, '#af3022')
+        if (!m.soft) plaque(m, a, 2.9, z + 0.797, 0.77, 2.78, 0.04, '#af3022')
         for (const [i, letter] of [...(s === 1 ? '中外求索' : '德业竞进')].entries())
           m.sign(a, 3.91 - i * 0.626, z + (m.soft ? 0.911 : 0.826), letter, 0.519, 0.551, 0, '', '#fff2c8')
       } else {
@@ -350,23 +484,26 @@ export function mainLobby(m: Model) {
       }
     }
   }
-  if (!m.finishMaps?.elevations) {
+  if (!detailed) {
     m.box(0, 4.39, 8.77, 3.03, 1.16, 0.4, stone)
     m.box(0, 3.82, 8.88, 3.05, 0.15, 0.83, metal)
   }
   m.wall(0, -7.34, level, 19.5, soffit - level, 0, slab, '#fcfcff', 6.2, 1.15)
   m.wall(0, 0.15, 4.11, 19.6, 0.74, 0, slab, '#fffdfb', 5.3, 0.25)
-  m.box(0, 4.48, -0.35, 19.46, 0.74, 1, stone)
+  // Recess the lintel behind its marble facing at z = .15.
+  m.box(0, 4.48, detailed ? -0.365 : -0.35, 19.46, 0.74, 1, stone)
   m.box(0, 4.839, 0, 20, 0.151, 18, stone)
   for (const u of [-7.3, -2.45, 2.45, 7.3]) {
     m.box(u, 4.49, 0.171, 1.07, 0.184, 0.036, '#51483d')
     for (let k = -9; k <= 9; k++) m.box(u + k * 0.055, 4.49, 0.197, 0.021, 0.181, 0.045, '#cca993')
   }
-  ceiling(m)
+  const ceilingSheet = ceiling(m)
+  if (detailed) lobbySheen(plane.material, ceilingSheet)
   for (const x of [-3.46, 3.46]) m.box(x, 4.65, -3.94, 0.37, 0.22, 5.75, '#f4e9d4')
   for (const z of [-6.8, -1.12]) m.box(0, 4.65, z, 7.3, 0.22, 0.33, '#f4e9d4')
   if (m.soft) lobbyJoinery(m)
-  else m.box(0, 3.02, -7.26, 6.93, 2.16, 0.15, '#813a33')
+  else plaque(m, 0, 3.02, -7.26, 6.93, 2.16, 0.15, detailed ? '#942b23' : '#813a33')
+  m.boxBatch = batch
   const face = m.soft ? -6.853 : -7.156
   m.sign(0, 3.27, face, '天津外国语大学', 5.62, 1.17, 0, '', '#f9d69b')
   m.sign(0, 2.56, face, '滨 海 校 区', 2.52, 0.47, 0, '', '#f8dcae')

@@ -2,10 +2,14 @@ import { campusPrint } from './campusPrint'
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js'
+import { prepareView } from './mobileShaders'
+import { campusAsset, mobileBudget, sheets } from './mobile'
+import { roomSheet } from './textureLimits'
+import { campusTextures, fitSky, compactCampus } from './mobileTextures'
 import { daylightPass } from './daylight'
-import { alignSky, skyDome } from './skylight'
-import { assetUrl } from '../assetUrl'
+import { alignSky, cloudField, skyDome } from './skylight'
 import { glazing, skyReflection, closeups } from './photographs'
+import { gardenPlants } from './shrubForm'
 import { clippedHedges } from './hedges'
 import { libraryGrove } from './libraryGrove'
 import { photoTrees } from './trees'
@@ -14,8 +18,10 @@ import { courtWindows } from './courtWindows'
 import { elevations } from './elevations'
 import { raster, bakeHorizon, bakeSky, applySky, lobbyLighting } from './irradiance'
 import { readLightAtlas, attachAtlas, unwrapPanels } from './lightAtlas'
+import { readGroveLight } from './groveLight'
+import { barkDetail, libraryDetail, treeStorage } from './treeMaps'
+import { shadowWind } from './treeShade'
 import { shrubLeaves, vineLeaves } from './shrub'
-import { shelters } from './square'
 import { plazaPaving } from './plaza'
 import { westCourt } from './westCourt'
 import { forecourt } from './forecourt'
@@ -29,13 +35,15 @@ import { district } from './district'
 import { residences } from './residences'
 import { classrooms } from './classrooms'
 import { retail } from './retail'
+import { courtEquipment } from './basketball'
 import { parkedCars } from './parkedCars'
 import { stonePool } from './boyu'
 import { diningFacades } from './dining'
 import { gym } from './gym'
 import { stadium } from './stadium'
-import { viewpoint, walkView } from './viewpoints'
+import { realBinhaiPlaces, viewpoint, walkView } from './viewpoints'
 import { walkVisibility } from './visibility'
+import { projectedDetail } from '../binhai3d/projectedDetail'
 import { FirstPerson, type KitMode } from './firstPerson'
 import type { viewRig, fieldAudio } from './viewRig'
 import type { CampusLight } from './kit/sunlight'
@@ -94,22 +102,30 @@ function canopy(mat: T.MeshBasicMaterial, maps: Record<string, T.Texture>) {
 
 export type PhotoScene = Awaited<ReturnType<typeof loadScene>>
 
-export async function loadScene(machang: boolean, report?: (progress: number) => void, initialKit?: KitMode) {
-  // A daylight key clears the avenue canopy. The main entrances of the two
-  // campuses face opposite ways, so each has its own solar bearing.
-  const sunOffset = machang ? new T.Vector3(-282, 358, -128) : new T.Vector3(-244, 352, 196)
+export async function loadScene(
+  machang: boolean,
+  report?: (progress: number) => void,
+  initialKit?: KitMode,
+  sceneRequests = new AbortController(),
+  budget = mobileBudget(),
+) {
+  sceneRequests.signal.throwIfAborted()
+  // Morning on the Binhai avenue. Keep the sun in the sky, the glass,
+  // the probe bake and the shadow camera on the same side of the street.
+  const sunOffset = machang ? new T.Vector3(-282, 358, -128) : new T.Vector3(322, 269, 320)
   const manager = new T.LoadingManager()
-  manager.onProgress = (_, done, total) => report?.(done / total)
-  const loader = new T.TextureLoader(manager)
+  manager.onProgress = (_, done, total) => report?.((done / total) * (budget ? 0.72 : 1))
+  const loader = budget ? campusTextures(budget, sceneRequests.signal, manager) : new T.TextureLoader(manager)
   // A reset on a single CDN stream shouldn't cancel the entire campus.
   // Retry just that asset once, retaining the other completed downloads.
   async function loadRequired<Asset>(source: T.Loader<Asset>, name: string) {
-    const path = assetUrl('/game/real/' + name)
+    const path = campusAsset(name, budget)
     try {
       return await source.loadAsync(path)
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') throw error
       await new Promise(resolve => setTimeout(resolve, 250))
+      sceneRequests.signal.throwIfAborted()
       return source.loadAsync(path)
     }
   }
@@ -149,15 +165,16 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
     kit.labels = labels
   }
   let audio: ReturnType<typeof fieldAudio> | undefined
-  const lightingRequest = new AbortController()
   let requested = false
   let atlasData: Uint8Array | undefined
   let detailed: T.Data3DTexture | undefined
+  let grove: T.Data3DTexture | undefined
   const dispose = () => {
     released = true
-    lightingRequest.abort()
+    sceneRequests.abort()
     atlasData = undefined
     detailed?.dispose()
+    grove?.dispose()
     for (const kit of Object.values(equipment)) kit.dispose()
     audio?.dispose()
     Object.values(maps).forEach((t) => t.dispose())
@@ -173,8 +190,8 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
   if (!machang) {
     files.push(
       ...Object.entries({
-        jacaranda: 'jacaranda_tree_trunk_diff',
-        jacarandaNormal: 'jacaranda_tree_trunk_nor_gl',
+        ...barkDetail,
+        ...libraryDetail,
         faceBrick: 'brick-color',
         faceNormal: 'brick-normal',
         faceArm: 'brick-arm',
@@ -193,31 +210,43 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
   // The lightmaps are optional, independent of the equipment request. A late
   // response may populate the cache, but never change the active mode.
   function loadLighting() {
-    if (requested || typeof DecompressionStream === 'undefined') return
+    if (budget || requested || typeof DecompressionStream === 'undefined') return
     requested = true
-    readLightAtlas(machang, lightingRequest.signal).then(bytes => {
+    readLightAtlas(machang, sceneRequests.signal).then(bytes => {
       if (!released) atlasData = bytes
     }).catch(error => {
       requested = false
       if (!released && import.meta.env.DEV) console.warn('Using sky lighting for this visit', error)
     })
   }
-  let prefetched = initialKit === 'cs2'
+  // Never overlap campus construction with a second set of model images
+  // on mobile. The mode selected by the first frame joins the same promise.
+  let preparing: Promise<void> | undefined
+  let prefetched = !budget && initialKit === 'cs2'
   if (prefetched) loadLighting()
   function loadGear(mode: KitMode) {
     return pending[mode] ??= import('./viewRig').then(async module => {
-      if (released) return
-      // Overlap the sound bank with the model download. Starting it after
-      // the rig is ready loses the first few cues on a cold CDN connection.
-      audio ??= module.fieldAudio()
-      if (walker.kit === mode) audio.select(mode)
-      else void audio.prepare(mode)
-      const kit = await module.loadEquipment(mode)
+      if (released || sceneRequests.signal.aborted) return
+      if (budget) {
+        await preparing
+        await new Promise(requestAnimationFrame)
+        sceneRequests.signal.throwIfAborted()
+      }
+      // Only desktop overlaps the sound bank with model decoding. A tap
+      // during a mobile download must not unlock the wrong bank early.
+      const sound = () => audio ??= module.fieldAudio()
+      if (!budget) {
+        if (walker.kit === mode) sound().select(mode)
+        else void sound().prepare(mode)
+      }
+      const kit = await module.loadEquipment(mode, sceneRequests.signal, budget)
       if (released) {
         kit.dispose()
         return
       }
-      if (kit.project) audio.bind(w => kit.builtIn(w.item) ? kit.project?.clipName(w) : undefined)
+      const bank = sound()
+      if (budget && walker.kit === mode) bank.select(mode)
+      if (kit.project) bank.bind(w => kit.builtIn(w.item) ? kit.project?.clipName(w) : undefined)
       equipment[mode] = kit
       if (mode === 'cs2') syncMotions()
       makeRig = module.viewRig
@@ -226,22 +255,29 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
       throw error
     })
   }
+  // Don't hold the campus loading screen at 100% while gear is in flight.
+  // On entry tactical() joins this request and owns the loading/error HUD.
+  if (initialKit && !budget) void loadGear(initialKit).catch(() => undefined)
   const results = await Promise.allSettled([
-    // A failed optional download must still leave the campus walkable.
-    // The activation path below the loading screen handles retry/feedback.
-    initialKit ? loadGear(initialKit).catch(() => undefined) : undefined,
     ...files.map(async ([key, file]) => {
       const map = await texture(file)
+      // Mortar depth is scalar. Paving roughness and occlusion use RG
+      // only, and the ground shaders read only the two normal slopes.
+      // Maps bound to Three's standard normalMap keep all three axes.
+      if (key === 'faceHeight') map.format = T.RedFormat
+      else if (key === 'faceArm' || key === 'roadArm' || key === 'roadNormal' || key === 'grassNormal')
+        map.format = T.RGFormat
+      else treeStorage(key, map)
       if (key !== 'alpha' && !key.endsWith('Normal') && !key.endsWith('Arm') && !key.endsWith('Height'))
         map.colorSpace = T.SRGBColorSpace
       map.wrapS = map.wrapT = file.startsWith('court-') ? T.ClampToEdgeWrapping : T.RepeatWrapping
-      map.anisotropy = key === 'leaves' || key === 'alpha' ? 1 : key.startsWith('face') ? 8 : 4
+      map.anisotropy = key.startsWith('leaves') || key === 'alpha' ? 1 : key.startsWith('face') ? 8 : 4
       maps[key] = map
     }),
     loadRequired(new GLTFLoader(manager), 'campus-trees.glb').then((gltf) => {
       models = gltf.scene
     }),
-    ...['ash', 'oak', 'branches', ...(machang ? [] : ['facades'])].map(async (id) => {
+    ...['ash', 'branches', machang ? 'oak' : 'facades'].map(async (id) => {
       const tex = await texture(id === 'ash' || id === 'oak' ? id + '.png' : 'binhai-' + id + '.webp')
       tex.colorSpace = T.SRGBColorSpace
       tex.anisotropy = id === 'facades' ? 8 : 2
@@ -250,6 +286,38 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
     ...(machang
       ? []
       : [
+          texture(roomSheet).then((map) => {
+            map.colorSpace = T.SRGBColorSpace
+            maps.interiors = map
+          }).catch((error) => {
+            // A missing optional sheet must not lock a visitor out of the campus.
+            if (import.meta.env.DEV && !sceneRequests.signal.aborted)
+              console.warn('Using procedural window interiors', error)
+          }),
+          texture('branchlets-v1.png').then((map) => {
+            // Linear packed directions, pigment and coverage, not sRGB.
+            map.anisotropy = 2
+            maps.branchlets = map
+          }),
+          texture('leaf-veins-v1.png').then((map) => {
+            map.anisotropy = 4
+            maps.veins = map
+          }),
+          texture('leaf-frames-v1.png').then((map) => {
+            // Frames are lookups, not colours. Averaging across a branch
+            // would rotate the veins of unrelated leaves into one another.
+            map.generateMipmaps = false
+            map.minFilter = T.LinearFilter
+            maps.frames = map
+          }),
+          readGroveLight(sceneRequests.signal)
+            .then((field) => {
+              grove = field
+            })
+            .catch((error) => {
+              if (import.meta.env.DEV && !sceneRequests.signal.aborted)
+                console.warn('Using the campus sky for vegetation', error)
+            }),
           loadRequired(new GLTFLoader(manager), 'jacaranda.glb').then((gltf) => {
             jacaranda = gltf.scene
           }),
@@ -268,15 +336,21 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
     }),
     texture(machang ? 'M36.jpg' : 'B05.png').then((map) => {
       map.colorSpace = T.SRGBColorSpace
+      if (budget) map.userData.originalSize = sheets?.[machang ? 'M36.jpg' : 'B05.png'] ?? map.userData.originalSize
       maps.photo = map
     }),
     loadRequired(new HDRLoader(manager), 'kloppenheim_06.hdr').then((map) => {
       map.wrapS = T.RepeatWrapping
       map.mapping = T.EquirectangularReflectionMapping
       alignSky(map, sunOffset)
+      if (budget) fitSky(map, budget.sky)
       maps.sky = map
     }),
   ])
+  if (sceneRequests.signal.aborted) {
+    dispose()
+    sceneRequests.signal.throwIfAborted()
+  }
   for (const result of results)
     if (result.status === 'rejected') {
       dispose()
@@ -285,19 +359,29 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
   if (!machang) {
     for (const key of ['P41', 'G05', 'G06'] as const) maps[key] = campusPrint(key)
   }
-  const pass = daylightPass(true)
+  // The brick, room and grove maps can first enter the camera together
+  // in a turn from the lake. Phones keep the staged, first-view-only path.
+  const preload = machang || budget ? undefined : [
+    'interiors', 'faceBrick', 'faceNormal', 'faceArm', 'faceHeight',
+    ...Object.keys(libraryDetail), 'leaves', 'alpha',
+  ].flatMap(key => maps[key] ?? [])
+  const pass = daylightPass(true, preload, budget)
   const facades = facadeDetail(maps)
   const court = machang ? courtWindows(maps, facades.mirror) : undefined
   const south = machang ? undefined : gatehouses(maps, facades.mirror)
   const shops = machang ? undefined : retail(maps, facades.mirror)
   const tennis = machang ? undefined : gym(maps)
+  const basketball = machang ? undefined : courtEquipment()
   const cars = machang ? undefined : parkedCars(maps)
   const dining = machang ? undefined : diningFacades(maps, facades.mirror)
   const school = machang ? undefined : classrooms(maps, facades.mirror)
   const housing = machang ? undefined : residences(maps, facades.mirror)
-  const hedges = clippedHedges(maps.ash)
-  const trees = photoTrees(models!, maps, !machang)
   const footprint = { value: new T.Vector2() }
+  const dapple = machang ? undefined : shadowWind(sunOffset)
+  const trees = photoTrees(models!, maps, !machang, footprint, budget)
+  const garden = machang ? undefined : gardenPlants(maps, trees.wind, footprint, budget)
+  let gardenVisible = false
+  const hedges = clippedHedges(maps.ash, garden, budget)
   let sunlight: T.DirectionalLight
   const usualSun = new T.Color()
   let usualPower = 0
@@ -313,6 +397,7 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
   let visibility: ReturnType<typeof walkVisibility> | undefined
   let rig: ReturnType<typeof viewRig> | undefined
   let active: KitMode | undefined
+  let detail: ReturnType<typeof projectedDetail> | undefined
   function hands(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, now: number) {
     if (!makeRig || !walker.kit) return
     const kit = equipment[walker.kit]
@@ -323,11 +408,12 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
       active = walker.kit
     }
     rig ??= makeRig(kit, light, pass.target)
-    return rig.draw(renderer, camera, walker, now, still.matches)
+    return rig.draw(renderer, camera, walker, now, still.matches, pass.sceneDepth, pass.sampleShift)
   }
 
   return {
     sunOffset,
+    budget,
     walker,
     setKit(mode: KitMode | false) {
       walker.kit = mode
@@ -365,15 +451,16 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
     resetExposure: pass.resetExposure,
     adapt: pass.adapt,
     lightingChanged: () => walker.kit === 'cs2' && !!atlasData,
+    pending: pass.pending,
     recompose: pass.recompose,
     redrawHands(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera) {
       // The previous HDR scene, depth, bounce and shadows are still valid.
       // Ambient updates and any changes to the lens take the full path.
       pass.compose(renderer, hands(renderer, camera, performance.now()))
     },
-    animate: () => trees.near() || !!groundCover?.visible(),
+    animate: () => trees.near() || !!groundCover?.visible() || gardenVisible,
     render(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera,
-      walking = false, reflection?: T.Frustum | null) {
+      walking = false, reflection?: T.Frustum | null, trim = walking, rippling = false) {
       const match = walking && walker.kit === 'cs2'
       if (match !== street || (match && atlasData)) {
         if (match && atlasData) {
@@ -409,34 +496,62 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
       school?.update(camera)
       dining?.update(camera)
       cars?.update(camera)
+      basketball?.update(camera)
       shops?.update(camera)
       south?.update(camera)
       hedges.update(camera)
+      detail?.(camera, renderer.domElement.height)
       shrubs?.(camera.position)
       const now = performance.now()
+      dapple?.update(still.matches ? 0 : now / 1000, renderer.shadowMap.needsUpdate)
       libraryTrees?.update(still.matches ? 0 : now / 1000)
-      const updateTrees = (view: T.PerspectiveCamera) =>
-        trees.update(view, still.matches ? 0 : now / 1000, renderer.domElement.height)
+      const windTime = still.matches ? 0 : now / 1000
       groundCover?.update(camera, still.matches ? 0 : now / 1000)
-      facades.mirror.update(renderer, scene, camera, now, updateTrees)
+      if (budget && !preparing) {
+        trees.update(camera, windTime, renderer.domElement.height)
+        pass.frameHeight(renderer, camera, false)
+        report?.(0.8)
+        preparing = prepareView(renderer, pass.target, scene, camera, sceneRequests.signal,
+          fraction => report?.(0.8 + 0.18 * fraction))
+        return preparing
+      }
+      // A glass probe looks away from the facade. Compute its own draw
+      // list and restore it before the lake and main camera are prepared.
+      facades.mirror.update(renderer, scene, camera, now, (view, height) => {
+        const probe = trim && !renderer.shadowMap.needsUpdate ? visibility : undefined
+        try {
+          probe?.hide(view, undefined, 'window')
+          trees.update(view, windTime, Math.min(renderer.domElement.height, height), probe?.skipTree, undefined, false)
+          renderer.render(scene, view)
+        } finally {
+          probe?.restore()
+        }
+      }, !!budget)
       // The water mirror runs inside the main draw. Keep its contributors
       // too, and never trim a frame that refreshes the shadow map.
-      const clip = walking && reflection !== null && !renderer.shadowMap.needsUpdate ? visibility : undefined
+      const clip = trim && reflection !== null && !renderer.shadowMap.needsUpdate ? visibility : undefined
       try {
-        clip?.hide(camera, reflection)
-        trees.update(camera, still.matches ? 0 : now / 1000, renderer.domElement.height, clip?.skipTree)
+        const reflected = clip ? clip.hide(camera, reflection) : reflection
         const foreground = walking && walker.tactical ? () => hands(renderer, camera, now) : undefined
+        // Reconstruct the moving world, never the independent foreground.
+        // Preserve native samples for scopes, aiming and the equipment preview.
+        const resolve = !machang && trim && (!foreground || (!walker.preview && walker.zoom === 1))
+        const height = pass.frameHeight(renderer, camera, resolve, rippling)
+        trees.update(camera, windTime, height, clip?.skipTree, reflected)
+        gardenVisible = !!garden && !trees.near() && !groundCover?.visible() && garden.inView(camera)
         if (!foreground) rig?.park()
         pass.draw(renderer, scene, camera, sunlight, foreground)
       } finally {
         clip?.restore()
       }
     },
+    places: machang ? undefined : realBinhaiPlaces,
     viewpoint: viewpoint.bind(null, machang),
     walkView: walkView.bind(null, machang),
     arrival: machang
       ? { angle: 164, tilt: 2.5, elevation: 9.4, distance: 57 }
       : { angle: -12, tilt: 5, elevation: 17, distance: 117 },
+    vehicle: cars?.drive,
     windows: {
       court,
       photo: maps.photo,
@@ -446,7 +561,6 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
       south: south ? { lodge: south.lodge, finish: (scene: T.Scene) => gateFinish(scene, maps) } : undefined,
       plaza: machang ? undefined : (m: import('../binhai3d/model').Model) => plazaPaving(m, maps),
       westCourt: machang ? undefined : westCourt(),
-      shelters: machang ? undefined : shelters,
       vines: machang
         ? undefined
         : (scene: T.Scene, clusters: Parameters<typeof vineLeaves>[2]) =>
@@ -457,6 +571,7 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
       dining,
       retail: shops,
       car: cars?.add,
+      basketball,
       boyu: machang ? undefined : stonePool,
       gym: tennis,
       stadium: machang ? undefined : stadium(maps),
@@ -482,12 +597,13 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
       school?.finish(scene)
       dining?.finish(scene)
       cars?.finish(scene)
+      basketball?.finish(scene)
       shops?.finish(scene)
       south?.finish(scene)
       court?.finish(scene)
       facades.finish(scene)
       hedges.finish(scene)
-      shrubs = shrubLeaves(scene, maps.ash)
+      shrubs = shrubLeaves(scene, maps.ash, garden)
       trees.outerBelt(scene)
       if (!machang) lakeWalk(scene, maps)
 
@@ -497,21 +613,26 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
         panorama: { value: maps.sky },
         solar: { value: sunOffset.clone().normalize() },
       }
-      sky.material.fragmentShader = skyDome
-      sun.color.set(machang ? '#fff1e0' : '#ffefda')
-      sun.intensity = machang ? 3.95 : 4.05
-      fill.color.set(machang ? '#dceaff' : '#d1e5ff')
+      if (!machang) {
+        maps.clouds ??= cloudField()
+        sky.material.uniforms.cloudNoise = { value: maps.clouds }
+      }
+      sky.material.fragmentShader = machang ? skyDome : '#define MORNING_SKY\n' + skyDome
+      sun.color.set(machang ? '#fff1e0' : '#ffebcc')
+      sun.intensity = machang ? 3.95 : 4.21
+      fill.color.set(machang ? '#dceaff' : '#cbe2ff')
       fill.groundColor.set(machang ? '#d8cfc1' : '#dbcebb')
-      fill.intensity = machang ? 1.58 : 1.66
+      fill.intensity = machang ? 1.58 : 1.42
       const spray = scene.getObjectByName('clock-court-spray') as
         | T.Mesh<T.BufferGeometry, T.ShaderMaterial>
         | undefined
       const sites = trees.sites()
       if (!machang) {
-        libraryTrees = libraryGrove(scene, maps, jacaranda!)
+        libraryTrees = libraryGrove(scene, maps, jacaranda!, footprint, budget)
         sites.push(...libraryTrees.sites)
       }
-      groundCover = lawnCover(scene, maps, sites, blocks, machang)
+      groundCover = lawnCover(scene, maps, sites, blocks, machang, garden)
+      if (garden) garden.beds.length = 0
       const height = raster(blocks, sites)
       outer = bakeHorizon(height, this.sunOffset)
       skyVolume = bakeSky(blocks, sites, this.sunOffset, height, { binhai: !machang, horizon: outer })
@@ -524,24 +645,31 @@ export async function loadScene(machang: boolean, report?: (progress: number) =>
         hall: tennis?.light,
       }
       const visited = new Set<T.Material>()
+      const vegetation = dapple && { field: grove, wind: dapple.uniform }
       scene.traverse((mesh) => {
         if (!(mesh instanceof T.Mesh) || visited.has(mesh.material)) return
         visited.add(mesh.material)
         if (mesh.userData.sprays) canopy(mesh.material, maps)
         else surface(mesh, maps, spray?.material.uniforms.time)
-        const panels = !machang && mesh.userData.surface === 'veined-marble' && unwrapPanels(mesh.geometry)
-        if (skyVolume) applySky(mesh.material, skyVolume, !machang, outer, footprint, light.volume, panels)
+        const panels = !budget && !machang && mesh.userData.surface === 'veined-marble' && unwrapPanels(mesh.geometry)
+        if (skyVolume)
+          applySky(mesh.material, skyVolume, !machang, outer, footprint, budget ? undefined : light.volume, panels, vegetation)
       })
-      if (!machang) lobby = lobbyLighting(scene, light.volume, outer, footprint)
+      if (!machang && !budget) lobby = lobbyLighting(scene, light.volume, outer, footprint)
       facades.bind()
-      if (!machang) district(scene, maps.roof, maps.road, this.sunOffset, maps.branches)
-      if (!machang) visibility = walkVisibility(scene, blocks)
+      if (!machang) district(scene, maps.roof, maps.road, this.sunOffset, maps.branches, budget?.atlasEdge)
+      if (budget) compactCampus(scene, budget)
+      if (!machang) {
+        visibility = walkVisibility(scene, blocks)
+        detail = projectedDetail(scene)
+      }
     },
     dispose() {
       rig?.dispose()
       lobby?.dispose()
       facades.mirror.dispose()
       tennis?.dispose()
+      cars?.dispose()
       outer?.dispose()
       skyVolume?.dispose()
       pass.dispose()

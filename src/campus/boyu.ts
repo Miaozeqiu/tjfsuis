@@ -28,6 +28,30 @@ export const stones = Array.from({ length: 30 }, (_, j) => {
   )
   .filter(({ x, z }) => Math.hypot(x - cx, z - cz) < 7.92)
 
+// The photographed pool and its water use the same pier footprints.
+export const detailedStones = (() => {
+  // Smooth, spaced arcs traced from the pool photograph. Keep clear of
+  // the rim and avoid intersecting stone caps where two paths converge.
+  const placed: { x: number; z: number; r: number }[] = []
+  function arc(a: number, b: number, pathRadius: number, start: number, end: number, n: number) {
+    for (let i = 0; i <= n; i++) {
+      const t = start + ((end - start) * i) / n
+      const u = a + pathRadius * Math.sin(t),
+        v = b + pathRadius * Math.cos(t)
+      if (
+        Math.hypot(u, v) > basin.r - 0.43 ||
+        placed.some((p) => Math.hypot(cx + u - p.x, cz + v - p.z) < 0.69)
+      )
+        continue
+      placed.push({ x: cx + u, z: cz + v, r: 0.305 + 0.014 * Math.cos(37 * i) })
+    }
+  }
+  arc(1.34, 2.46, 3.73, -0.58, 4.33, 22)
+  arc(1.34, 2.46, 2.05, -0.22, 4.31, 11)
+  arc(-5.06, -5, 5.19, -0.59, 1.73, 11)
+  return placed
+})()
+
 export const squareGardens = [
   [-72, -370, 42, 19],
   [-27, -367, 15, 16],

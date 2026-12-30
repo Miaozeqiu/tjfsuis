@@ -254,6 +254,7 @@ export function buildWest(m: Model) {
         for (const f of [-1, 1])
           m.round(x + s * (w / 2 - 0.23), h / 2, z + f * (d / 2 - 0.23), 0.86, h, 0.87, '#ffd39f')
     }
+    if (kind === 'arches') m.finishMaps?.westCourt?.shelter(m, x, z, w, d, h)
     if (flat) {
       m.box(x, h + 0.12, z, w + 0.65, 0.34, d + 0.65, maroon)
       m.box(x, h + 0.34, z, w - 0.51, 0.18, d - 0.52, '#97918a')

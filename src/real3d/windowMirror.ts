@@ -40,7 +40,8 @@ export function windowMirror() {
     scene: T.Scene,
     camera: T.PerspectiveCamera,
     time: number,
-    prepare: (mirror: T.PerspectiveCamera) => void,
+    draw: (mirror: T.PerspectiveCamera, height: number) => void,
+    mobile = false,
   ) {
     if (!windows.length) return
     camera.updateMatrixWorld()
@@ -71,7 +72,7 @@ export function windowMirror() {
     const plane = uniforms.mirrorPlane.value
     const planeChanged = Math.abs(plane.w - offset) > 0.11 || plane.x * normal.x + plane.z * normal.z < 0.99
     const movement = lastEye.distanceTo(eye)
-    const small = renderer.domElement.clientWidth < 700
+    const small = mobile || renderer.domElement.clientWidth < 700
     if (
       renderer.shadowMap.needsUpdate ||
       planeChanged ||
@@ -122,9 +123,8 @@ export function windowMirror() {
       uniforms.reflectedCourt.value = null
       if (water) water.visible = false
       try {
-        prepare(mirror)
         renderer.setRenderTarget(target)
-        renderer.render(scene, mirror)
+        draw(mirror, target.height)
       } finally {
         renderer.setRenderTarget(previous)
         renderer.shadowMap.needsUpdate = refresh
