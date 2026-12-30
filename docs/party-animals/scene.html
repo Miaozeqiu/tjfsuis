@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8f6ee">
+  <title>场景美术设计规范 · 《猛兽派对》风格研究与滨海校园实作</title>
+  <meta name="description" content="拖动查看四组原创场景精修前后，逐步检查造型、材质和光影，再用同一方法审视滨海校区。含测量表与 36 页研究手册。">
+  <meta property="og:title" content="《猛兽派对》场景美术风格研究 · 四景精修与滨海校园">
+  <meta property="og:image" content="https://miaozeqiu.github.io/tjfsuis/party-animals/images/scenes/train-final.jpg">
+  <link rel="icon" href="../preview/tower.svg">
+  <link rel="stylesheet" href="scene.css">
+  <script src="scene.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#color">直接看对照图</a>
+  <header class="wrap top" id="top">
+    <a class="home" href="../index.html#books">校园漫游<span>设计手册</span></a>
+    <nav aria-label="资料">
+      <a href="https://github.com/Miaozeqiu/tjfsuis/blob/main/docs/party-animals/scene.md">图文规范</a>
+      <a href="reference/scene/场景美术生产规范与精修经验.pdf">研究手册 PDF</a>
+    </nav>
+  </header>
+  <main>
+    <div class="wrap intro">
+      <div>
+        <p class="kicker">《猛兽派对》风格研究 <span> / </span> 图册 01</p>
+        <h1>场景美术设计规范</h1>
+      </div>
+      <p>缩小看方向，走近看结构，转身看反光。<br>从四组原创场景的精修前后，练习判断先改哪一处。</p>
+    </div>
+    <nav class="wrap contents" aria-label="目录">
+      <a href="#color">01　配色</a><a href="#form">02　造型</a><a href="#surface">03　材质</a>
+      <a href="#exposure">04　布光</a><a href="#campus">05　校园</a><a href="#exercise">06　练习</a>
+    </nav>
+    <noscript><p class="wrap">本页的对照工具需要 JavaScript。可直接阅读<a href="reference/scene/场景美术生产规范与精修经验.pdf">带图的 36 页手册</a>。</p></noscript>
+
+    <section class="wrap chapter first" id="color" aria-labelledby="color-title">
+      <h2 class="sr" id="color-title">四景配色对照</h2>
+      <div class="viewer" data-view="color"></div>
+      <div class="footnote">
+        <p>比较同机位全图。Y′ 取 8 位显示明度，S 取 HSV 饱和度。高饱和面积按 S 大于 60% 统计。色条列出材质输入色，读数来自成片。</p>
+        <a href="reference/scene/画面读数.csv" download>下载画面读数</a>
+      </div>
+      <div class="fieldwork" id="tiles">
+        <div>
+          <p class="kicker">原作局部取样　/　M26</p>
+          <h3>阴影里只是变暗了吗？</h3>
+          <p>沿同一排地砖，左端蓝比红高 9 级，右端蓝比红低 23 级。把最亮一块的三个通道按相同比例压暗，左端仍然偏暖。试着让灰板同时接到冷天光与暖主光，再判断砖本身需要几种颜色。</p>
+        </div>
+        <figure class="tiles">
+          <figcaption><b>五处实测显示色</b>每处取 11 × 11 像素的通道中位数</figcaption>
+          <div class="measured" aria-label="从暗到亮的五处砖面" role="group"></div>
+          <figcaption><b>只把最右侧等比压暗</b>近似对齐上排的显示明度 Y′</figcaption>
+          <div class="scaled" aria-label="同色等比压暗的五个示例" role="group"></div>
+        </figure>
+      </div>
+      <div class="footnote"><p>下排是显示色的算术示例。实际画面还会受到砖材、反射和调色影响。仅凭截图不能确定每项的贡献。</p><a href="reference/scene/局部取色.csv" download>下载 12 张图的 56 处取色</a></div>
+    </section>
+
+    <section id="form" class="chapter band" aria-labelledby="form-title">
+      <div class="wrap">
+        <div class="heading">
+          <div><p class="kicker">02　造型</p><h2 id="form-title">删掉这层，还看得懂吗？</h2></div>
+          <p>沿着轮轴找连杆，再顺着管线找支架。如果删掉一颗铆钉不影响判断，可以省。删掉一根支架让管子悬空，就得放回来。</p>
+        </div>
+        <div class="study" data-study="engine"></div>
+        <div class="subhead"><h3>同一只木箱，三种转角</h3><a href="reference/scene/模型尺寸示例.csv" download>模型尺寸表</a></div>
+        <div class="triplet">
+          <figure><img loading="lazy" src="images/scenes/crate-flat.jpg" width="1080" height="678" alt="木箱的直角边"><figcaption><b>关闭倒角</b>侧板和框条在暗处并到一起。</figcaption></figure>
+          <figure><img loading="lazy" src="images/scenes/crate.jpg" width="1080" height="678" alt="方材保留窄亮带"><figcaption><b>窄边接光</b>转角能接光，正面仍是一整块方材。</figcaption></figure>
+          <figure><img loading="lazy" src="images/scenes/crate-round.jpg" width="1080" height="678" alt="框条的正面平面变窄"><figcaption><b>倒角设为原来三倍</b>框条开始像圆棒。先收宽度，再判断是否需要增加分段。</figcaption></figure>
+        </div>
+      </div>
+    </section>
+
+    <section class="wrap chapter" id="surface" aria-labelledby="surface-title">
+      <div class="heading">
+        <div><p class="kicker">03　材质</p><h2 id="surface-title">同一组灯下认材料</h2></div>
+        <p>每一对球体和底座使用同一套材质。先看球面上亮带的宽度，再看底座前沿，找出纹理的方向。切到灰度，再试一次。</p>
+      </div>
+      <div class="study" data-study="samples"></div>
+      <details>
+        <summary>跟做车身蓝漆</summary>
+        <div class="steps">
+          <p><b>01　让漆色连起来</b>在 Blender 中将 Object 坐标各轴乘 2，接入 4D Noise。Scale 2.13，Detail 2.36，Roughness 0.5，Distortion 0.165。物件随机值接 W。</p>
+          <p><b>02　分开控制光斑</b>在 Fac 的 0.318 和 0.657 处取 #408BDD 和 #4392E7。Metallic 设 0.066。将同一 Fac 的 0.28–0.71 钳制映射到粗糙度 0.332–0.546。</p>
+          <p><b>03　最后补起伏</b>同一 Fac 接 Bump，Strength 0.14，Distance 0.0014。若像石膏，先断开凹凸。若只在放大的球面有差异，远景可省这一层。</p>
+        </div>
+      </details>
+      <div class="footnote"><p>这些是原创试片的节点参数。迁移到实时材质时，先固定光线和模型比例，再匹配反光形状。</p><a href="reference/scene/材质配方.csv" download>101 项材质配方</a></div>
+    </section>
+
+    <section id="exposure" class="chapter band" aria-labelledby="light-title">
+      <div class="wrap">
+        <div class="heading">
+          <div><p class="kicker">04　布光</p><h2 id="light-title">阴影太硬，还是太黑？</h2></div>
+          <p>在码头看吊臂的影边和箱子的暗面。回到列车，把灯光、曝光、雾和饱和度逐一拆开。每一步只比较一个变量或一组设置。</p>
+        </div>
+        <div class="viewer" data-view="exposure"></div>
+        <div class="footnote"><p>列车 A–G 为 1024 × 640 的受控实验，与精修全景分别统计。最后一组用两张不同设置的成片辨认雾重的症状。</p><a href="reference/scene/相机与灯光.csv" download>相机与灯光表</a></div>
+      </div>
+    </section>
+
+    <section id="campus" class="wrap chapter" aria-labelledby="campus-title">
+      <div class="heading">
+        <div><p class="kicker">05　滨海校园</p><h2 id="campus-title">把判断带回校园</h2></div>
+        <p>这些是校园开发过程的同机位记录。先找入口、脚下的路和树冠的轮廓。分别看看一条边消失后，视线去了哪里。</p>
+      </div>
+      <div class="viewer" data-view="campus"></div>
+      <div class="footnote">
+        <p>铺地测的是强明暗边界占比，树冠测的是同一选区内相邻像素的平均明度差。两种指标不可横向比较。</p>
+        <div class="records">
+          <a href="https://github.com/Miaozeqiu/tjfsuis/blob/main/docs/party-animals/scene-campus.md">实作与测量方法</a>
+          <a href="reference/scene/铺装与立面.csv" download>57 组机位</a>
+          <a href="reference/scene/树冠与绿篱.csv" download>28 个植物选区</a>
+        </div>
+      </div>
+    </section>
+
+    <section id="exercise" class="chapter band" aria-labelledby="exercise-title">
+      <div class="wrap">
+        <div class="heading">
+          <div><p class="kicker">06　迁移练习</p><h2 id="exercise-title">从码头走到湖畔邮局</h2></div>
+          <p>客人要从右前方上岸，先投信，再找柜台。先看灰模，试着指出投口。切到分色图，视线会不会被屋顶吸走？</p>
+        </div>
+        <div class="study" data-study="post"></div>
+        <div class="end">
+          <h3>换成自己的两张图</h3>
+          <p>锁住机位和画幅，导入修改前后的原尺寸截图。分别框出主体、背光面和周围环境，记录这次改了什么，以及哪一处已经可以停手。</p>
+          <div class="links"><a href="reference/scene/画面取样与审片.html">打开画面取样与审片</a><a href="reference/scene/审片记录.txt" download>下载空白验收单</a></div>
+        </div>
+        <details class="review">
+          <summary>一轮评审先看哪五件事？</summary>
+          <ol>
+            <li><b>灰模</b>　缩至 320 像素宽，遮住字，复述地点、朝向和落脚点。</li>
+            <li><b>分色</b>　先看哪三处最抢眼，再切灰度看角色和地面会不会粘在一起。</li>
+            <li><b>材质</b>　挪动同一盏灯，确认木、漆、金属各有不同的纹向与亮带。</li>
+            <li><b>照明</b>　先看底座的窄影，再看高处吊臂的远影。用环境光检查暗面。</li>
+            <li><b>漫游</b>　沿相同路线走一个来回，看背面、接缝、闪烁、脚底和遮挡。</li>
+          </ol>
+          <p>以列车为例，烟箱和车轮的明度中位数差从 18 拉开到 103。车轮仍比锅炉暗，静帧能看清连杆的两端。运动时是否穿插，需要另外检查。<a href="https://github.com/Miaozeqiu/tjfsuis/blob/main/docs/party-animals/review.md#example">查看填写示例</a></p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap">
+    <div><p>校园漫游 · 动漫 3D 设计手册</p><p>独立风格研究。场景图为原创练习和校园渲染。原作观察有独立图号。</p></div>
+    <a href="https://github.com/Miaozeqiu/tjfsuis/tree/main/docs/party-animals/reference">资料与图源</a>
+    <a href="#top">回到顶部</a>
+  </footer>
+</body>
+</html>

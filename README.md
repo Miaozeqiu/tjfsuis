@@ -1,6 +1,6 @@
 # 天津外国语大学校园漫游
 
-**[进入校园](https://tjfsu.is/game/3d?map=binhai&mode=walk)**　·　[场景预览与在线工具](https://miaozeqiu.github.io/tjfsuis/)　·　[设计规范](docs/party-animals/README.md)　·　[本地运行](#本地运行)　·　[素材与授权](THIRD_PARTY.md)
+**[进入校园](https://tjfsu.is/game/3d?map=binhai&mode=walk)**　·　[场景预览与在线工具](https://miaozeqiu.github.io/tjfsuis/)　·　[《猛兽派对》风格设计规范](docs/party-animals/README.md)　·　[本地运行](#本地运行)　·　[素材与授权](THIRD_PARTY.md)
 
 从滨海主楼前的喷泉出发，沿映清湖走到教学楼。在线漫游目前开放滨海校区，可随时切换像素、动漫和实景三种场景。
 
@@ -79,7 +79,8 @@ npm run test:first-person
 
 | 想了解什么 | 阅读入口 |
 | --- | --- |
-| 建筑、道路、树木、光照和毛发 | [场景美术规范](docs/party-animals/scene.md) · [动漫渲染](src/binhai3d/) · [马场道建筑](src/machang3d/) |
+| 《猛兽派对》风格研究与制作 | [场景美术规范](docs/party-animals/scene.md) · [四景互动图册](https://miaozeqiu.github.io/tjfsuis/party-animals/scene.html) · [验收单示例](docs/party-animals/review.md#example) |
+| 建筑、道路、树木、光照和毛发 | [滨海校园实作](docs/party-animals/scene-campus.md) · [动漫渲染](src/binhai3d/) · [马场道建筑存档](src/machang3d/) |
 | 字体、色板、菜单状态和触屏布局 | [界面与交互](docs/party-animals/ui.md) · [主题样式](src/binhai3d/campusHud.css) |
 | 校园数据、像素绘制和步行路线 | [校区地图](src/campus/maps.ts) · [场景绘制](src/campus/render.ts) · [共享模块](shared/) |
 | 实景材质、反射和第一人称视角 | [实景渲染](src/real3d/) · [操作和本地模型](docs/first-person.md) |

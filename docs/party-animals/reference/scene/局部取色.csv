@@ -1,0 +1,57 @@
+﻿图号,部位,原图宽,原图高,中心 X,中心 Y,显示色 HEX,显示明度 Y′,R,G,B,来源页
+N35,板面,1920,1080,320,780,#E39F70,170,227,159,112,https://store.steampowered.com/news/app/1260320/view/4209252794943581450
+N35,主索,1920,1080,96,656,#E1A065,170,225,160,101,https://store.steampowered.com/news/app/1260320/view/4209252794943581450
+N35,板端暗面,1920,1080,1540,804,#523029,55,82,48,41,https://store.steampowered.com/news/app/1260320/view/4209252794943581450
+N35,灰岩,1920,1080,1772,940,#5C5B6E,93,92,91,110,https://store.steampowered.com/news/app/1260320/view/4209252794943581450
+N35,草台,1920,1080,1852,704,#B3BF67,182,179,191,103,https://store.steampowered.com/news/app/1260320/view/4209252794943581450
+S17,板面,1920,1080,724,654,#E4A97C,178,228,169,124,https://store.steampowered.com/app/1260320/Party_Animals/
+S17,主索,1920,1080,581,960,#DE9F6E,169,222,159,110,https://store.steampowered.com/app/1260320/Party_Animals/
+S17,板侧,1920,1080,695,740,#7F5042,89,127,80,66,https://store.steampowered.com/app/1260320/Party_Animals/
+S17,灰岩,1920,1080,1695,656,#70718D,115,112,113,141,https://store.steampowered.com/app/1260320/Party_Animals/
+S17,草台,1920,1080,1405,906,#C7CF84,200,199,207,132,https://store.steampowered.com/app/1260320/Party_Animals/
+M33,远板,1728,972,756,225,#755450,91,117,84,80,https://game.3loumao.org/900317684
+M33,中板,1728,972,1170,513,#CC8C71,152,204,140,113,https://game.3loumao.org/900317684
+M33,近板,1728,972,1213,776,#DFA275,172,223,162,117,https://game.3loumao.org/900317684
+M26,砖 1,1920,1080,990,822,#92949B,148,146,148,155,https://game.3loumao.org/53786222
+M26,砖 2,1920,1080,1176,822,#9F9DA2,158,159,157,162,https://game.3loumao.org/53786222
+M26,砖 3,1920,1080,1346,822,#B0ADA4,173,176,173,164,https://game.3loumao.org/53786222
+M26,砖 4,1920,1080,1516,822,#BFB9AE,185,191,185,174,https://game.3loumao.org/53786222
+M26,砖 5,1920,1080,1710,822,#CEC2B7,196,206,194,183,https://game.3loumao.org/53786222
+N48,檐下,1366,768,91,329,#E7BDB2,197,231,189,178,https://store.steampowered.com/news/app/1260320/view/3319730991323784712
+N48,远雪,1366,768,1032,125,#898AD3,143,137,138,211,https://store.steampowered.com/news/app/1260320/view/3319730991323784712
+N48,门前,1366,768,546,265,#F0BBB2,198,240,187,178,https://store.steampowered.com/news/app/1260320/view/3319730991323784712
+N48,火旁,1366,768,880,344,#F48EB1,166,244,142,177,https://store.steampowered.com/news/app/1260320/view/3319730991323784712
+N48,暗坡,1366,768,501,439,#8879A9,128,136,121,169,https://store.steampowered.com/news/app/1260320/view/3319730991323784712
+N49,后墙,1366,768,319,49,#2F4260,64,47,66,96,https://store.steampowered.com/news/app/1260320/view/3319730991323784712
+N49,地坪,1366,768,247,571,#DCD3CE,213,220,211,206,https://store.steampowered.com/news/app/1260320/view/3319730991323784712
+N49,孔壁,1366,768,588,571,#393F58,64,57,63,88,https://store.steampowered.com/news/app/1260320/view/3319730991323784712
+N49,栏杆,1366,768,292,352,#DEA862,174,222,168,98,https://store.steampowered.com/news/app/1260320/view/3319730991323784712
+N49,光环,1366,768,744,333,#F6FAFF,250,246,250,255,https://store.steampowered.com/news/app/1260320/view/3319730991323784712
+N50,前车厢,1366,768,410,329,#EBA949,176,235,169,73,https://store.steampowered.com/news/app/1260320/view/3319730991323784712
+N50,车侧,1366,768,698,533,#5691CE,137,86,145,206,https://store.steampowered.com/news/app/1260320/view/3319730991323784712
+N50,蒸汽,1366,768,250,159,#D8DCD5,219,216,220,213,https://store.steampowered.com/news/app/1260320/view/3319730991323784712
+N50,烟囱,1366,768,224,428,#B8B3BB,181,184,179,187,https://store.steampowered.com/news/app/1260320/view/3319730991323784712
+N50,草地,1366,768,808,102,#C6D189,201,198,209,137,https://store.steampowered.com/news/app/1260320/view/3319730991323784712
+S05,柜格,1920,1080,368,213,#584D4E,79,88,77,78,https://store.steampowered.com/app/1260320/Party_Animals/
+S05,台面,1920,1080,208,729,#8B5C41,100,139,92,65,https://store.steampowered.com/app/1260320/Party_Animals/
+S05,台下,1920,1080,235,931,#643B2D,67,100,59,45,https://store.steampowered.com/app/1260320/Party_Animals/
+S05,地面,1920,1080,1525,617,#624130,71,98,65,48,https://store.steampowered.com/app/1260320/Party_Animals/
+S05,墙灯,1920,1080,821,176,#FFFBAC,246,255,251,172,https://store.steampowered.com/app/1260320/Party_Animals/
+N42,墙面,800,450,56,55,#C6AC8E,175,198,172,142,https://store.steampowered.com/news/app/1260320/view/3729600409843311284
+N42,箱侧,800,450,689,255,#9A856D,136,154,133,109,https://store.steampowered.com/news/app/1260320/view/3729600409843311284
+N42,暗壳,800,450,471,80,#434237,65,67,66,55,https://store.steampowered.com/news/app/1260320/view/3729600409843311284
+N42,桌沿,800,450,573,395,#3D3C30,59,61,60,48,https://store.steampowered.com/news/app/1260320/view/3729600409843311284
+N42,屏边,800,450,393,93,#E4DBCA,220,228,219,202,https://store.steampowered.com/news/app/1260320/view/3729600409843311284
+N44,木臂,3840,2160,448,351,#945E4F,104,148,94,79,https://store.steampowered.com/news/app/1260320/view/6053448397305566296
+N44,绕绳,3840,2160,992,713,#E7D0B6,211,231,208,182,https://store.steampowered.com/news/app/1260320/view/6053448397305566296
+N44,暗箍,3840,2160,1429,1309,#827A7F,124,130,122,127,https://store.steampowered.com/news/app/1260320/view/6053448397305566296
+N44,草面,3840,2160,3029,1096,#D5D089,204,213,208,137,https://store.steampowered.com/news/app/1260320/view/6053448397305566296
+N44,崖侧,3840,2160,3296,309,#C29F7F,164,194,159,127,https://store.steampowered.com/news/app/1260320/view/6053448397305566296
+C235,后雪,640,360,308,121,#4F527B,84,79,82,123,https://steamcommunity.com/sharedfiles/filedetails/?id=3861609129
+C235,伞面,640,360,409,144,#49484E,73,73,72,78,https://steamcommunity.com/sharedfiles/filedetails/?id=3861609129
+C235,冰岸,640,360,341,261,#315389,80,49,83,137,https://steamcommunity.com/sharedfiles/filedetails/?id=3861609129
+C235,近水,640,360,210,316,#1F2A43,41,31,42,67,https://steamcommunity.com/sharedfiles/filedetails/?id=3861609129
+C238,后雪,640,360,308,121,#CFCAD6,204,207,202,214,https://steamcommunity.com/sharedfiles/filedetails/?id=3861609061
+C238,伞面,640,360,409,144,#8FDFE5,206,143,223,229,https://steamcommunity.com/sharedfiles/filedetails/?id=3861609061
+C238,冰岸,640,360,341,261,#587FB5,123,88,127,181,https://steamcommunity.com/sharedfiles/filedetails/?id=3861609061
+C238,近水,640,360,210,316,#546781,101,84,103,129,https://steamcommunity.com/sharedfiles/filedetails/?id=3861609061
