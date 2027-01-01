@@ -1,5 +1,9 @@
 import { machangdaoOpen } from '../campus/access'
 import { drawingRatio } from '../real3d/mobile'
+import { practiceScreen } from '../real3d/practiceScreen'
+import { he, smoke } from '../real3d/throwPhysics'
+import { idleLayers } from '../real3d/idleLayers'
+import type { RenderProfile } from '../real3d/renderPolicy'
 import { mapLandmark } from './lettering'
 import type { campusVegetation } from './campusVegetation'
 import { freeView } from './mouseLook'
@@ -37,6 +41,7 @@ const clamp = T.MathUtils.clamp
 export type CampusPlan = ReturnType<ReturnType<typeof start>['plan']>
 export type Pin = { place: View; x: number; y: number; halfWidth: number }
 export type State = {
+  graphics?: RenderProfile
   nextTurn?: string
   street?: string
   avatar?: Friend
@@ -176,6 +181,9 @@ export function start(
     canvas,
     antialias: false,
     alpha: false,
+    // Daylight and miniature both own their offscreen depth textures.
+    // The canvas only receives the final, depth-free fullscreen pass.
+    depth: false,
     powerPreference: 'high-performance',
   })
   const gym = photo?.windows.gym
@@ -183,6 +191,11 @@ export function start(
   const stopPoint = machangdaoOpen ? places.find((p) => p.name === '校车站')?.stand : undefined
   const world = prepared?.world ?? new Model(daylight, photo?.windows, soft, photo?.budget)
   const scene = world.scene
+  // The normal scene owns the fighters and projectiles, even in mirrors.
+  // Static room views can additionally render their common group alone.
+  const matchLayer = photo?.matchLayer ?? new T.Group()
+  if (photo) scene.add(matchLayer)
+  let grenades: ReturnType<typeof practiceScreen> | undefined
   const camera = new T.PerspectiveCamera(48, 1, 0.18, 3800)
   const sun = new T.DirectionalLight(daylight ? '#fff3df' : '#ffdda2', daylight ? 2.76 : 3.24)
   sun.position.copy(photo?.sunOffset ?? keyLight)
@@ -268,7 +281,7 @@ export function start(
   const water = city ? undefined : addWater(scene, !!photo, sky, !!photo?.budget)
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
   const centre = new T.Vector2()
-  let waterShot: object | undefined
+  let lastDischarge: object | undefined
   let lastWater = 0
   const sprays = scene.children.filter((obj): obj is T.InstancedMesh => obj.userData.sprays)
   // Follow the actual lobby walls and columns through the doorway. Its
@@ -706,6 +719,33 @@ export function start(
     map.fillStyle = state.driving ? '#f05825' : '#024c54'
     map.fill()
   }
+  function updateCaster() {
+    if (!photo || !walker) return
+    if (!state.cs2 || !state.walking || walker.preview) {
+      photo.caster.hide()
+      return
+    }
+    const [x, z] = eye
+    const skin = photo.uniforms?.agents.indexOf(photo.uniforms.agent) ?? 0
+    photo.caster.update(
+      walker,
+      x,
+      walker.ground(floor(x, z)) + walker.motion.lift,
+      z,
+      yaw,
+      Math.max(0, skin),
+      lastTime / 1000,
+    )
+  }
+  // A shot lives for one simulation frame. A still lens can skip the
+  // campus render on exactly that frame, including with reduced motion.
+  function traceDischarge() {
+    const shot = photo && state.cs2 && !walker?.preview ? walker?.match.shot : undefined
+    const fresh = shot && shot !== lastDischarge && !shot.dry && !state.paused
+    lastDischarge = shot
+    if (fresh && walker && !walker.match.melee) grenades?.pierce(camera)
+    return fresh
+  }
   function draw() {
     const [x, z] = state.driving ? car.pos : state.walking ? eye : focus
     let avatarFov: number | undefined
@@ -870,23 +910,40 @@ export function start(
     }
     paving?.update(x, z, camera.position.y)
     plants?.update(camera, state.driving)
-    water?.update(camera, updateShadow)
+    const movingBudget = photo?.constrained() && !walker?.preview && walker?.zoom === 1
+    const discharge = traceDischarge()
+    // Restore the full optics before the same frame's splash ray is traced.
+    const shoreMotion = state.graphics === 'balanced' || state.graphics === 'speed'
+    const probeLake = shoreMotion && !discharge && !walker?.inspecting
+    water?.update(camera, updateShadow, movingBudget, probeLake, state.graphics)
     if (photo) {
       // Sample the same lens (including view kick) as the impact pass.
       // Only a new discharge can disturb the water, never an empty click
       // or an animation preview.
-      const shot = state.cs2 && !walker?.preview ? walker?.match.shot : undefined
       camera.userData.waterDistance = undefined
-      if (shot && shot !== waterShot && !shot.dry && !state.paused && water?.nearby) {
+      if (discharge && water?.nearby) {
         const range = water.effects?.impact(camera, centre, reduced.matches ? 0.44 : 1.16)
         if (range) camera.userData.waterDistance = range * (1 - 0.025 / camera.position.y)
       }
-      waterShot = shot
       // Only the survey camera crosses the upper crown on a long orbit.
       camera.userData.orbitDistance = lookingAround && !city ? dist : 0
       const rippling = !!water?.effects?.active && water.nearby && !state.paused && !document.hidden && !reduced.matches
-      const preparing = photo.render(renderer, scene, camera, state.walking, water?.reflection(), true, rippling)
+      updateCaster()
+      const preparing = photo.render(
+        renderer,
+        scene,
+        camera,
+        state.walking,
+        water?.reflection(),
+        true,
+        rippling,
+        undefined,
+        state.graphics,
+        undefined,
+        water?.nearby,
+      )
       if (preparing) return preparing
+      if (!photo.clouds.opaque) water?.observe(renderer, camera, photo.sceneDepth, photo.sampleShift)
     } else if (finish) {
       const shadowDistance = state.avatar
         ? chase!.depth
@@ -1081,10 +1138,19 @@ export function start(
     } else stand(view, true)
     dirty = true
   }
+  let graphics = state.graphics
+  const layers = photo && !photo.budget ? idleLayers(renderer.getContext() as WebGL2RenderingContext) : undefined
+  let deferred: 'hands' | 'exposure' | undefined
+  let deferredMist = false
   function tick(t: number) {
     const dt = Math.min((t - lastTime) * 0.001, 0.1)
-    let hands = false
+    let hands = false,
+      mist = deferredMist
     lastTime = t
+    if (graphics !== state.graphics) {
+      graphics = state.graphics
+      refocusLight = dirty = true
+    }
     const held = (code: string) => (keys.has(code) ? 1 : 0)
     const horizontal = held('KeyD') - held('KeyA')
     const forward = held('KeyW') - held('KeyS') + held('ArrowUp') - held('ArrowDown')
@@ -1173,7 +1239,7 @@ export function start(
           const tile = !city && Math.abs(eye[0]) <= 33 && eye[1] >= 10 && eye[1] <= 91
           photo?.audio?.update(walker, tile)
           showPace()
-          if (state.cs2 && walker.match.shot !== waterShot && water?.nearby) dirty = true
+          if (state.cs2 && walker.match.shot !== lastDischarge && water?.nearby) dirty = true
           if (changed === 'hands') hands = true
           else dirty = true
         }
@@ -1185,6 +1251,18 @@ export function start(
           Math.max(1, Math.hypot(u, v))
         move((Math.cos(yaw) * u + Math.sin(yaw) * v) * step, (Math.sin(yaw) * u - Math.cos(yaw) * v) * step)
       } else if (state.auto) autoMove(dt, t)
+    }
+    if (grenades) {
+      if (!state.cs2 || !state.walking) {
+        grenades.dispose()
+        grenades = undefined
+        deferredMist = false
+        dirty = true
+      } else if (!state.paused && !document.hidden) {
+        const changed = grenades.update(dt)
+        if (changed === 'smoke' && !photo?.clouds.opaque) mist = true
+        else if (changed) dirty = true
+      }
     }
     // Culling changes the set of shadow casters as the lens moves.
     // Refresh once with the final framing, before ambient animation can
@@ -1210,18 +1288,52 @@ export function start(
     }
     if (!state.paused && students?.reaction(camera, reduced.matches)) dirty = true
     const adapting = photo && !state.paused && !document.hidden && photo.adapt(dt)
+    // Only pace fast foreground play. Input, physics and the
+    // sound system all advance above even when a newer pose may replace
+    // this one. A new discharge can exist for just one simulation step.
+    const pace = state.cs2 && !state.paused && !document.hidden && !walker?.preview &&
+      layers?.fast(dt * 1000) ? layers : undefined
+    const shot = walker?.match.shot
+    const direct = previewChanged || (shot && shot !== lastDischarge && !shot.dry)
     if (dirty || water?.pending || photo?.pending()) {
-      lastWater = t
-      draw()
-      previewChanged = false
-    } else if (photo && state.tactical && !document.hidden &&
-      (previewChanged || (!state.paused && (hands || photo.settling())))) {
-      // Only the first-person layer changes when scrubbing a local clip.
-      photo.redrawHands(renderer, camera)
-      previewChanged = false
-    } else if (adapting) {
-      // A stationary lens can finish adapting from the cached colour/depth.
-      photo.recompose(renderer)
+      if (pace && !direct && !pace.ready(t, true)) {
+        deferredMist = mist
+        dirty = true
+      } else {
+        lastWater = t
+        draw()
+        previewChanged = false
+        deferredMist = false
+        deferred = undefined
+        pace?.submitted(t)
+      }
+    } else if (photo && !document.hidden) {
+      const discharge = mist && traceDischarge()
+      const pose = state.tactical &&
+        (previewChanged || (!state.paused && (hands || deferred === 'hands' || photo.settling())))
+      const adapt = adapting || (deferred === 'exposure' && !state.paused)
+      if (mist || pose || adapt) {
+        const action = walker?.match.playing
+        const active = !!(state.inspecting || state.aiming || firing !== undefined ||
+          (action && action !== 'draw'))
+        const queue = active || direct ? pace : layers
+        if (queue && !direct && !discharge && !queue.ready(t, active)) {
+          // Disposal can be the last smoke update. Keep it until the
+          // cached composite has actually cleared the old density.
+          deferredMist = mist
+          deferred = pose ? 'hands' : 'exposure'
+        } else {
+          const veil = mist && photo.refreshSmoke(renderer, camera)
+          deferredMist = false
+          if (pose) {
+            updateCaster()
+            photo.redrawHands(renderer, camera)
+            previewChanged = false
+          } else if (veil || adapt) photo.recompose(renderer)
+          deferred = undefined
+          if (pose || veil || adapt) queue?.submitted(t)
+        }
+      }
     }
     raf = requestAnimationFrame(tick)
   }
@@ -1499,12 +1611,22 @@ export function start(
         e.defaultPrevented ||
         e.altKey ||
         e.metaKey ||
-        (e.ctrlKey && !(state.cs2 && /^(Control(Left|Right)|Key[WASDFIRJKQ]|Digit[1-3]|Space)$/.test(e.code))) ||
+        (e.ctrlKey && !(state.cs2 && /^(Control(Left|Right)|Key[WASDFIRJKQ]|Digit[1-5]|Space)$/.test(e.code))) ||
         e.target instanceof HTMLInputElement ||
         document.querySelector('.tour [role=dialog]')
       )
         return
       if (walker && state.walking) {
+        if (photo && state.cs2 && !walker.preview && (e.code === 'Digit4' || e.code === 'Digit5')) {
+          e.preventDefault()
+          if (!e.repeat) {
+            if (e.code === 'Digit4') photo.prepareSmoke(renderer, scene, camera)
+            grenades ??= practiceScreen(matchLayer, floor, world.obstacles, !!photo.budget, photo.clouds)
+            grenades.toss(walker, eye, yaw, pitch, e.code === 'Digit4' ? smoke : he)
+            dirty = true
+          }
+          return
+        }
         if (e.code === 'Space') {
           if (e.target instanceof HTMLButtonElement && e.target.matches(':focus-visible')) return
           e.preventDefault()
@@ -1523,6 +1645,10 @@ export function start(
           e.preventDefault()
           if (!e.repeat) {
             if (e.code === 'KeyK') trigger(true, 'alternate', true)
+            // A standalone model without a firing track can still show
+            // how a ray displaces smoke. Do not fabricate a weapon action.
+            else if (!walker.preview && !walker.match.magazine && !walker.match.melee && walker.match.item !== belt[2])
+              grenades?.pierce(camera)
             else trigger(true, 'keyboard')
           }
           return
@@ -1700,6 +1826,8 @@ export function start(
       cancelAnimationFrame(raf)
       ac.abort()
       resizer.disconnect()
+      grenades?.dispose()
+      layers?.dispose()
       water?.dispose()
       photo?.dispose()
       finish?.dispose()

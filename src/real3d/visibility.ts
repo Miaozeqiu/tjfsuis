@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { visibleInstances } from './visibleInstances'
+import { liveOpenings, movingDetail } from './shift'
 import { visibleTiles } from './visibleTiles'
 import { masonry, sightlines } from './sightlines'
 import { lakeBounds, type LakeView } from '../binhai3d/water'
@@ -31,17 +32,30 @@ function patchWidth(mesh: T.InstancedMesh, batch?: string) {
     return 3
 }
 
-export function walkVisibility(scene: T.Scene, blocks: Footprint[]) {
+export function walkVisibility(scene: T.Scene, blocks: Footprint[], handheld = false) {
   // Leave the complete meshes available for raycasts, aerial views,
   // shadows and secondary cameras. The chunks share their attributes.
   const chunks = new T.Group()
   chunks.visible = false
+  chunks.userData.walkingBatches = true
   const tiled: ReturnType<typeof visibleTiles>[] = []
   const using: typeof tiled = []
   scene.add(chunks)
   const instances = new Map<T.InstancedMesh, ReturnType<typeof visibleInstances>>()
-  const statics: { mesh: T.Mesh; box: T.Box3 }[] = []
+  const statics: { mesh: T.Mesh; box: T.Box3; tree?: T.Box3 }[] = []
   scene.updateMatrixWorld()
+  // Very close to a wall the new eye can expose an entire door jamb
+  // in a single sidestep. Prefer a fresh draw there. Use the collision
+  // extents, which also protect the player at recessed doorways.
+  const barriers = blocks
+    .filter(b => b.h > 0.65)
+    .map(b => {
+      const c = Math.abs(Math.cos(b.yaw ?? 0)),
+        s = Math.abs(Math.sin(b.yaw ?? 0))
+      const px = (c * b.w + s * b.d) * 0.5 + 2.2
+      const pz = (s * b.w + c * b.d) * 0.5 + 2.2
+      return { x0: b.x - px, x1: b.x + px, z0: b.z - pz, z1: b.z + pz, top: b.h + 1.2 }
+    })
   const walls = sightlines(masonry(scene, blocks))
   const { behind } = walls
   scene.traverse(o => {
@@ -83,8 +97,16 @@ export function walkVisibility(scene: T.Scene, blocks: Footprint[]) {
     const box = bounds.boundingBox.clone().applyMatrix4(o.matrixWorld)
     // The shader can move the tips of a spray outside the rest pose.
     if (o.name.includes('leaves')) box.expandByScalar(0.25)
-    statics.push({ mesh: o, box })
+    // The library trunks are also parents. Only an occluder covering
+    // their entire moving crown is allowed to hide the whole tree.
+    const tree = o.name === 'library-tree' ? new T.Box3().setFromObject(o).expandByScalar(0.28) : undefined
+    statics.push({ mesh: o, box, tree })
   })
+  // A cached landscape skips every solid building, terrain range and
+  // background cluster. The live cutouts still use current occluders.
+  const movingBatches = [...instances].filter(([source]) => movingDetail(source.name, handheld))
+  const movingTiles = tiled.filter(({ mesh }) => movingDetail(mesh.name, handheld) || liveOpenings(mesh.parent, handheld))
+  const movingStatics = statics.filter(({ mesh }) => movingDetail(mesh.name, handheld))
   const hidden: T.Object3D[] = []
   const frustum = new T.Frustum()
   const pv = new T.Matrix4()
@@ -95,8 +117,18 @@ export function walkVisibility(scene: T.Scene, blocks: Footprint[]) {
   const onlyLake: T.Mesh[] = [],
     onlyEye: T.Mesh[] = []
   const inView = ({ min, max }: T.Box3) => !behind(min.x, max.x, min.y, max.y, min.z, max.z)
-  const inFrustum = (box: T.Box3) => frustum.intersectsBox(box)
-  const directView = (box: T.Box3) => frustum.intersectsBox(box) && inView(box)
+  // Evaluate the positive support vertex directly against each plane.
+  // This is the inner loop for every strip of paving and facade.
+  const inFrustum = ({ min, max }: T.Box3) => {
+    for (let i = 0; i < 6; i++) {
+      const { normal, constant } = frustum.planes[i]
+      const { x, y, z } = normal
+      const d = (x > 0 ? max.x : min.x) * x + (y > 0 ? max.y : min.y) * y + (z > 0 ? max.z : min.z) * z
+      if (d + constant < 0) return false
+    }
+    return true
+  }
+  const directView = (box: T.Box3) => inFrustum(box) && inView(box)
   const lakeView = (box: T.Box3) => mirror!.intersectsBox(box)
   function switchView(reflected: boolean) {
     for (const batch of using) {
@@ -118,6 +150,10 @@ export function walkVisibility(scene: T.Scene, blocks: Footprint[]) {
   }
   const eitherView = (box: T.Box3) => directView(box) || !!mirror?.intersectsBox(box)
   return {
+    nearWall({ x, y, z }: T.Vector3) {
+      for (const b of barriers) if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && y < b.top) return true
+      return false
+    },
     skipTree(visible: boolean, x: number, z: number, r: number, height: number) {
       if (visible && !behind(x - r, x + r, -0.12, height, z - r, z + r)) return false
       if (!mirror) return true
@@ -125,7 +161,7 @@ export function walkVisibility(scene: T.Scene, blocks: Footprint[]) {
       tree.max.set(x + r, height, z + r)
       return !mirror.intersectsBox(tree)
     },
-    hide(camera: T.PerspectiveCamera, reflection?: T.Frustum | null, view: 'main' | 'window' = 'main') {
+    hide(camera: T.PerspectiveCamera, reflection?: T.Frustum | null, view: 'main' | 'window' | 'detail' = 'main') {
       chunks.visible = true
       camera.updateMatrixWorld()
       frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
@@ -140,26 +176,29 @@ export function walkVisibility(scene: T.Scene, blocks: Footprint[]) {
         mirror = undefined
       }
       if (mirror) mirror.switchView = switchView
-      for (const batch of tiled) {
+      const detail = view === 'detail'
+      for (const batch of detail ? movingTiles : tiled) {
         if (!batch.mesh.visible || !batch.mesh.parent?.visible) continue
         using.push(batch)
         // Some of these details sit inside open entrances of the
         // buildings used as blockers. Only test them against the lens.
         batch.select(batch.mesh.parent.name.startsWith('recesses-') ? inFrustum : directView)
       }
-      for (const [source, filter] of instances) {
+      for (const [source, filter] of detail ? movingBatches : instances) {
         if (!filter(eitherView, visibleSphere, pv)) continue
         source.visible = false
         hidden.push(source)
       }
-      for (const { mesh, box } of statics) {
+      for (const { mesh, box, tree } of detail ? movingStatics : statics) {
         if (!mesh.visible) continue
         // The main camera uses the trunk to enable a whole library tree.
         // Preserve that frustum gate. A window, however, can see the crown
         // while the trunk lies behind the glass clip plane or a wall.
         if (mesh.children.length && view === 'window') continue
-        const direct = mesh.children.length ? inFrustum(box) : directView(box)
+        const direct = mesh.children.length ? inFrustum(box) && (!tree || inView(tree)) : directView(box)
         if (mirror) {
+          // Match the original trunk frustum gate in the reflected camera
+          // too. The expanded crown is only for testing opaque blockers.
           const reflected = mirror.intersectsBox(box)
           if (direct && !reflected) onlyEye.push(mesh)
           if (!direct && reflected) onlyLake.push(mesh)

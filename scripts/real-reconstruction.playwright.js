@@ -46,13 +46,14 @@
       const gl = renderer.getContext()
       let w = gl.drawingBufferWidth,
         h = gl.drawingBufferHeight
-      const sample = () => {
+      const sample = (read = true) => {
         ms += 16
         const lens = camera.projectionMatrix.clone(),
           inverse = camera.projectionMatrixInverse.clone()
         render(renderer, scene, camera, false, water.reflection(), true)
         if (!camera.projectionMatrix.equals(lens) || !camera.projectionMatrixInverse.equals(inverse))
           throw Error('Temporal projection drift')
+        if (!read) return
         const pixels = new Uint8Array(w * h * 4)
         gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
         if (gl.getError()) throw Error('Invalid WebGL')
@@ -73,7 +74,7 @@
         }
         return [mean / (w * h), Math.sqrt(rms / (w * h)), over / (w * h), max].map((v) => +v.toFixed(5))
       }
-      const reflections = []
+      const reflections = [], budgetReflections = []
       const mesh = scene.getObjectByName('campus-water')
       for (const [x, y, z, yaw, pitch, fov, dx, dz] of [
         [-157, 1.8, -18, 0.08, 0.02, 73, 0.12, -0.12],
@@ -100,7 +101,85 @@
         if (error[0] > 0.48 || error[2] > 0.012 || metrics(resolved, fresh)[0] > 0.005)
           throw Error('Reflection drift ' + JSON.stringify(error))
         reflections.push(error)
+        // Exercise the wider, still guarded depth warp. An exact frame
+        // must replace the cached probe immediately when movement ends.
+        camera.position.x += dx * 1.65
+        camera.position.z += dz * 1.65
+        water.update(camera, false, true)
+        const warped = sample()
+        if (!water.pending) continue
+        water.update(camera, false, true)
+        const final = sample()
+        water.update(camera, true)
+        const reference = sample()
+        const drift = metrics(warped, reference)
+        if (drift[0] > 0.65 || drift[2] > 0.018 || metrics(final, reference)[0] > 0.005)
+          throw Error('Loaded reflection drift ' + JSON.stringify(drift))
+        budgetReflections.push(drift)
       }
+      if (!budgetReflections.length) throw Error('Did not exercise reflection reuse')
+      // Cross the bank at the pavilion. The nearest water is directly
+      // underneath the path but its image shows trees across the lake.
+      camera.position.set(-158.4, 1.67, -33.6)
+      camera.rotation.set(-0.035, 0.083, 0, 'YXZ')
+      camera.fov = 73
+      camera.updateProjectionMatrix()
+      water.update(camera, true)
+      sample(false)
+      camera.position.z -= 0.38
+      water.update(camera, false, true, true)
+      if (!water.reflection()) throw Error('Near-bank travel exceeded the parallax guard')
+      camera.position.z += 0.1
+      water.update(camera, false, true, true)
+      const movingShore = sample()
+      if (!water.pending || !mesh.material.uniforms.trackShore.value) throw Error('No shoreline reprojection')
+      water.update(camera, false, true, true)
+      const stillShore = sample()
+      if (water.pending || mesh.material.uniforms.trackShore.value) throw Error('Stale shoreline on stop')
+      water.update(camera, true)
+      const referenceShore = sample()
+      const shoreline = metrics(movingShore, referenceShore)
+      if (shoreline[0] > 0.65 || shoreline[2] > 0.018 || metrics(stillShore, referenceShore)[0] > 0.005)
+        throw Error('Near-bank reflection drift ' + JSON.stringify(shoreline))
+      camera.rotation.y += 0.19
+      water.update(camera, false, true, true)
+      if (!water.reflection()) throw Error('Old reflection on a fast turn')
+      sample(false)
+      camera.position.y += 0.25
+      water.update(camera, false, true, true)
+      if (!water.reflection()) throw Error('Old reflection on a jump')
+      sample(false)
+      // The wider probe is only safe while turning around a fixed eye.
+      // The main projection must stay intact and the very first still
+      // image must match a freshly drawn native reflection.
+      const pan = () => water.update(camera, false, true, true, 'speed')
+      camera.rotation.y += 0.07
+      pan()
+      if (!water.reflection()) throw Error('Missing sweep capture')
+      sample(false)
+      if (!water.pending) throw Error('Sweep did not request a final still')
+      const probe = mesh.material.uniforms.textureMatrix.value.clone()
+      for (let i = 0; i < 2; i++) {
+        camera.rotation.y += 0.018
+        pan()
+        if (water.reflection() !== undefined) throw Error('Repeated sweep capture')
+        sample(false)
+        if (!water.pending || !mesh.material.uniforms.textureMatrix.value.equals(probe))
+          throw Error('Reflection slipped during a turn')
+      }
+      pan()
+      const straight = sample()
+      if (water.pending || mesh.material.uniforms.textureMatrix.value.equals(probe))
+        throw Error('Wide reflection remained after the turn')
+      water.update(camera, true)
+      if (metrics(straight, sample())[0] > 0.005) throw Error('Reflection drift after the turn')
+      camera.rotation.y -= 0.08
+      pan()
+      sample(false)
+      camera.position.x += 0.05
+      pan()
+      if (!water.reflection()) throw Error('Stale wide reflection during translation')
+      sample(false)
       // This arc used to put a golden crown right through the lens. The
       // long orbit clears the sightline, but a deliberate close-up at the
       // same eye position must still show the complete leaves.
@@ -168,6 +247,26 @@
       const shimmer = metrics(phaseA, phaseB)
       if (shimmer[0] > 3.5 || shimmer[2] > 0.06)
         throw Error('Subpixel shimmer ' + JSON.stringify(shimmer))
+      const loaded = []
+      // Step the clock through both pressure windows. Tiny subpixel
+      // rotations expose alternating cutout coverage on a grazing crown.
+      for (let i = 0; i < 48; i++) {
+        ms += 11
+        camera.rotation.y += 0.000002
+        water.update(camera, true)
+        const pixels = sample(i === 15 || i === 47)
+        if (pixels) {
+          if (!photo.constrained()) throw Error('Missing pressure sample')
+          camera.rotation.y += 0.000002
+          water.update(camera, true)
+          const noise = metrics(pixels, sample())
+          if (noise[0] > 3.5 || noise[2] > 0.06)
+            throw Error('Loaded crown shimmer ' + JSON.stringify(noise))
+          loaded.push(noise)
+        }
+      }
+      frame(false)
+      if (photo.constrained()) throw Error('Camera at rest retained its motion budget')
       camera.position.x += 10
       frame(false)
       camera.position.x += 0.025
@@ -188,7 +287,7 @@
       ms += 450
       camera.position.x += 0.05
       frame(false)
-      return { reflections, cleared, error, shimmer, ratio, w, h }
+      return { reflections, budgetReflections, shoreline, cleared, error, shimmer, loaded, ratio, w, h }
     } finally {
       delete performance.now
       water?.dispose()

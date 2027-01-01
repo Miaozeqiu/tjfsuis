@@ -3,9 +3,22 @@
 import { resolve } from 'node:path'
 import { chromium } from 'playwright'
 import { preview } from 'vite'
+import { trackTargets } from './track-render-targets.mjs'
 
 const wideTurn = process.argv.includes('--wide-turn')
-const [outDir, scale, reference, viewport = '1152x768'] = process.argv.slice(2).filter(arg => arg !== '--wide-turn')
+const firstPerson = process.argv.includes('--first-person')
+const targets = process.argv.includes('--targets')
+const uncapped = process.argv.includes('--uncapped')
+const profile = process.argv.find(arg => arg.startsWith('--profile='))?.slice('--profile='.length)
+const compare = process.argv.includes('--compare-profiles')
+const reverse = process.argv.includes('--reverse-order')
+if (profile && !['quality', 'balanced', 'speed'].includes(profile)) throw Error('Unknown render profile')
+if (compare && profile) throw Error('Select one profile or compare all three')
+const losslessDir = process.argv.find(arg => arg.startsWith('--lossless='))?.slice('--lossless='.length)
+if (wideTurn && firstPerson) throw Error('Select one camera route')
+const [outDir, scale, reference, viewport = '1152x768'] = process.argv.slice(2).filter(arg => !arg.startsWith('--'))
+if (losslessDir && !reference) throw Error('--lossless requires a baseline production build')
+if (compare && losslessDir) throw Error('Compare profiles separately from --lossless')
 const dpr = Number(scale ?? 2)
 if (!(dpr > 0 && dpr <= 4)) throw Error('Expected a display scale in (0, 4]')
 if (!/^[1-9]\d{2,3}x[1-9]\d{2,3}$/.test(viewport)) throw Error('Expected viewport WIDTHxHEIGHT')
@@ -17,12 +30,16 @@ const serve = dir => preview({
   preview: { host: '127.0.0.1', port: 0, open: false },
 })
 const candidate = await serve(outDir || 'dist')
-let browser, baseline
+let browser, baseline, lossless
 try {
   if (reference) baseline = await serve(reference)
+  if (losslessDir) lossless = await serve(losslessDir)
   browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_EXECUTABLE_PATH || undefined,
-    args: process.platform === 'darwin' ? ['--enable-gpu', '--use-angle=metal'] : [],
+    args: [
+      ...(process.platform === 'darwin' ? ['--enable-gpu', '--use-angle=metal'] : []),
+      ...(uncapped ? ['--disable-frame-rate-limit', '--disable-gpu-vsync'] : []),
+    ],
   })
   const sites = wideTurn ? [['映清湖', 'avenue'], ['学府路南门', 'avenue']] : [
     ['映清湖', 'avenue'],
@@ -31,7 +48,7 @@ try {
     ['学府路南门'],
     ['图书馆', 'near'],
   ]
-  if (baseline && !wideTurn) sites.push(
+  if ((baseline || firstPerson) && !wideTurn) sites.push(
     ['阅新广场'],
     ['一号教学楼', 'sideSeats'],
     ['8 号宿舍', 'room'],
@@ -42,15 +59,29 @@ try {
     ['主楼', 'forecourt'],
   )
   for (const [at, view, mode = view ? 'orbit' : 'walk'] of sites) {
-    const order = baseline ? [baseline, candidate, candidate, baseline] : [candidate]
-    for (const [round, vite] of order.entries()) {
-      const result = await sample(vite, at, view, mode)
-      const pair = baseline ? { build: vite === baseline ? 'baseline' : 'candidate', round } : {}
+    if (firstPerson && mode !== 'cs2') continue
+    const builds = lossless ? [baseline, lossless, candidate] : baseline ? [baseline, candidate] : [candidate]
+    const cases = compare
+      ? [...(baseline ? [undefined] : []), 'quality', 'balanced', 'speed']
+        .map(setting => [setting ? candidate : baseline, setting])
+      : builds.map(vite => [vite, vite === candidate ? profile : undefined])
+    // A second run in the opposite order also balances the cold start
+    // and any change in load between the middle and ends of a series.
+    if (reverse) cases.reverse()
+    if (cases.length > 1) cases.push(...cases.slice().reverse())
+    for (const [round, [vite, setting]] of cases.entries()) {
+      const result = await sample(vite, at, view, mode, setting)
+      const build = vite === baseline ? 'baseline' : vite === lossless ? 'lossless' : 'candidate'
+      const pair = {
+        ...((baseline || compare) && { build, round }),
+        ...(setting && { profile: setting }),
+        ...(uncapped && { uncapped: true }),
+      }
       console.log(JSON.stringify({ at, mode, view, viewport, dpr, wideTurn, ...pair, ...result }))
     }
   }
 
-  async function sample(vite, at, view, mode) {
+  async function sample(vite, at, view, mode, setting) {
     const orbit = mode === 'orbit'
     const page = await browser.newPage({
       viewport: { width, height },
@@ -60,6 +91,8 @@ try {
       serviceWorkers: 'block',
     })
     const errors = []
+    if (setting) await page.addInitScript(value => localStorage.setItem('campus.real.graphics', value), setting)
+    if (targets) await page.addInitScript(trackTargets)
     page.on('pageerror', (error) => errors.push(error.message))
     page.on('console', (message) => {
       if (message.type() === 'error' || /Shader Error|WebGL: INVALID/.test(message.text()))
@@ -102,21 +135,37 @@ try {
         await page.mouse.down()
         await page.mouse.move(540, 436)
       } else await page.keyboard.down('w')
-      const results = await page.locator('canvas.viewport').evaluate(async (canvas, { orbit, wideTurn }) => {
+      const results = await page.locator('canvas.viewport').evaluate(async (canvas, { orbit, wideTurn, equipped }) => {
         // Count animation frames with an actual colour draw on the campus
         // context. Several HDR, mirror or shadow clears still count as one.
         const gl = canvas.getContext('webgl2')
         const clear = gl.clear
         const frames = []
+        const world = {}, foreground = {}
+        let target, gear, trimmed = false, trimmedFrames = 0
         let queued = false,
           done = false
         const start = performance.now()
         gl.clear = function (bits) {
+          if (this.campusTarget && bits & this.COLOR_BUFFER_BIT) {
+            if (!target) target = this.campusTarget()
+            else if (equipped) {
+              gear = this.campusTarget(true) || gear
+              trimmed ||= this.campusTrimmed()
+            }
+          }
           if (!queued && bits & this.COLOR_BUFFER_BIT) {
             queued = true
             requestAnimationFrame((t) => {
               queued = false
-              if (!done && t - start >= 250) frames.push(t)
+              if (!done && t - start >= 250) {
+                frames.push(t)
+                if (target) world[target] = (world[target] || 0) + 1
+                if (gear) foreground[gear] = (foreground[gear] || 0) + 1
+                if (trimmed) trimmedFrames++
+              }
+              target = gear = undefined
+              trimmed = false
             })
           }
           return clear.call(this, bits)
@@ -153,6 +202,7 @@ try {
         const percentile = (p) => Number(dt[Math.ceil(dt.length * p) - 1].toFixed(1))
         return {
           canvas: [canvas.width, canvas.height],
+          ...(gl.campusTarget && { world, ...(equipped && { foreground, trimmedFrames }) }),
           frames: frames.length,
           fps: Number(((1000 * dt.length) / (frames.at(-1) - frames[0])).toFixed(1)),
           medianMs: percentile(0.5),
@@ -162,7 +212,7 @@ try {
           maxMs: percentile(1),
           shaderLinks: canvas.finishLinks(),
         }
-      }, { orbit, wideTurn })
+      }, { orbit, wideTurn, equipped: mode === 'cs2' })
       if (errors.length) throw Error(errors.join('\n'))
       return { readyMs, ...results }
     } finally {
@@ -172,5 +222,6 @@ try {
 } finally {
   await browser?.close()
   await baseline?.close()
+  await lossless?.close()
   await candidate.close()
 }

@@ -16,6 +16,7 @@
     "test:mobile": "node scripts/runGolden.mjs --mobile",
     "test:water": "node scripts/runGolden.mjs",
     "test:first-person": "node scripts/runGolden.mjs --first-person",
+    "test:effects": "node scripts/runGolden.mjs --effects",
     "test:campus": "node scripts/runGolden.mjs --campus",
     "build:samples": "node scripts/build-samples.mjs"
   },

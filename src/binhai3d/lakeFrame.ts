@@ -5,6 +5,7 @@ import * as T from 'three'
 // the active destination instead would give feedback and stale silhouettes.
 export function lakeFrame(material: T.ShaderMaterial, sky?: T.Mesh, mobile = false) {
   const frames: T.WebGLRenderTarget[] = []
+  let recent = 0
   // A resize disposes Three's old attachment even though the render target
   // object survives it. Invalidate then, without polling GL on every draw.
   const bindings = new Map<T.WebGLRenderTarget, WebGLFramebuffer>()
@@ -48,13 +49,23 @@ export function lakeFrame(material: T.ShaderMaterial, sky?: T.Mesh, mobile = fal
       if (!enabled || !source?.depthTexture || source.depthTexture.type !== T.UnsignedIntType) return
       const gl = renderer.getContext() as WebGL2RenderingContext
       const { width, height, texture } = source
-      // Motion reconstruction and a resting camera can alternate every
-      // other frame. Keep both resolutions warm without retaining history.
-      const slot = width === renderer.domElement.width ? 0 : 1
-      const target = (frames[slot] ??= new T.WebGLRenderTarget(width, height, {
-        depthTexture: new T.DepthTexture(width, height, T.UnsignedIntType),
-        type: texture.type,
-      }))
+      // A padded background, a moving view and a stopped view can all
+      // alternate at the bank. Keep only the two most recent compatible
+      // attachments. A moving image can be exactly as wide as the canvas.
+      let slot = frames.findIndex(t => t.width === width && t.height === height && t.texture.type === texture.type)
+      if (slot < 0) slot = frames.length < 2 ? frames.length : 1 - recent
+      recent = slot
+      let target = frames[slot]
+      // A colour blit requires matching internal formats.
+      if (!target || target.texture.type !== texture.type) {
+        target?.dispose()
+        target = new T.WebGLRenderTarget(width, height, {
+          depthTexture: new T.DepthTexture(width, height, T.UnsignedIntType),
+          type: texture.type,
+          format: texture.type === T.UnsignedInt101111Type ? T.RGBFormat : T.RGBAFormat,
+        })
+        frames[slot] = target
+      }
       target.texture.colorSpace = texture.colorSpace
       target.setSize(width, height)
       let read = bindings.get(source)

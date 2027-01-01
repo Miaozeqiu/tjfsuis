@@ -111,6 +111,10 @@ export function surfaceDust(plane: T.PlaneGeometry, atlas: T.Texture, count: num
   const direction = new T.Vector3()
   return {
     mesh,
+    compile(renderer: T.WebGLRenderer, camera: T.Camera) {
+      // The one-pixel depth copy runs as a fullscreen pass without lights.
+      renderer.compile(new T.Mesh(plane, capture), camera)
+    },
     bindDepth(renderer: T.WebGLRenderer, texture: T.Texture, shift?: T.Vector2) {
       renderer.getDrawingBufferSize(viewport)
       screen.value.set(viewport.x, viewport.y, shift?.x ?? 0, shift?.y ?? 0)

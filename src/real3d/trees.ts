@@ -1,4 +1,5 @@
 import type { MobileBudget } from './mobile'
+import type { RenderProfile } from './renderPolicy'
 import * as T from 'three'
 import { barkRelief } from './bark'
 import { branchMaterial, branchUv, shootOutline } from './branchlets'
@@ -379,6 +380,16 @@ function stemIndices(wood: T.BufferGeometry, far: boolean) {
   return indices
 }
 
+// Start/end of each projected detail transition at a reference lens.
+// Keeping a crown and its twigs in separate rings preserves the outline
+// while dropping wood that is already narrower than one display pixel.
+const fullRing = [25, 62, 72, 136] as const
+const detailRings = {
+  quality:  { crown: fullRing, wood: fullRing },
+  balanced: { crown: fullRing, wood: [10, 26, 33, 60] },
+  speed:    { crown: [20, 47, 59, 107], wood: [10, 22, 27, 49] },
+} as const
+
 const axisHeader = 'attribute vec4 branchAxis; attribute vec2 thinning;\n'
 const taper = `
   float fade=branchAxis.w>1.5?thinning.x:(branchAxis.w>.5?thinning.y:0.);
@@ -456,8 +467,18 @@ export function photoTrees(
     bloom?: T.Color
     range: number
     distanceSq: number
+    centre: T.Vector3
+    radius: number
+    margin: number
+    size: number
+    bounds: T.Box3[]
   }
-  const rows = new WeakMap<T.InstancedMesh, { order: Tree[]; previous: Tree[] }>()
+  const rows = new WeakMap<T.InstancedMesh, {
+    order: Tree[]
+    previous: Tree[]
+    values: Float32Array
+    part: number
+  }>()
   const batches: {
     sites: Tree[]
     spread: number
@@ -675,7 +696,12 @@ export function photoTrees(
           mesh.count = 0
           mesh.setColorAt(0, new T.Color())
           mesh.instanceColor!.setUsage(T.DynamicDrawUsage)
-          rows.set(mesh, { order: [], previous: [] })
+          rows.set(mesh, {
+            order: [],
+            previous: [],
+            values: new Float32Array(parts.length * (i ? 4 : 2)),
+            part: level * 2 + i,
+          })
           scene.add(mesh)
         })
         return pair
@@ -799,6 +825,7 @@ export function photoTrees(
         if (bloom && autumn) tone.setRGB(0.97 + 0.32 * sample, 0.93 + 0.18 * sample, 0.66)
         if (bloom) tone.multiplyScalar(0.81)
         if (!autumn && bloom && bloom.g < 0.045) tone.setRGB(1.52, 0.215, 0.496)
+        const lean = (site.form?.leanX ?? 0) * 0.5
         return {
           site: { ...site, width, h },
           matrix,
@@ -806,6 +833,11 @@ export function photoTrees(
           bloom,
           range: 1 + 0.1 * Math.sin(x * 17 + z),
           distanceSq: 0,
+          centre: new T.Vector3(x + lean, h * 0.5, z),
+          radius: Math.hypot(h * 0.52, width * 0.64 + Math.abs(lean)),
+          margin: width * 0.86 + Math.abs(lean) * 2 + 1,
+          size: T.MathUtils.clamp(Math.sqrt(h * width) / 8, 0.76, 1.34),
+          bounds: [],
         }
       })
       batches.push({ sites: instances, levels, tips, blades, spread })
@@ -890,7 +922,6 @@ export function photoTrees(
     frustum = new T.Frustum(),
     pv = new T.Matrix4()
   const brown = autumn ? new T.Color(0.78, 0.747, 0.66) : new T.Color(0.68, 0.65, 0.57)
-  const canopyBox = new T.Box3()
   const lastOrder = new T.Vector3(Infinity, Infinity, Infinity)
   // The coarse tree sphere includes empty space below a crown and above
   // the trunk. Test each part separately. Pack the narrower view first,
@@ -903,12 +934,14 @@ export function photoTrees(
     cull: boolean,
     mirror?: T.Frustum | null,
   ) {
-    if (cull) canopyBox.copy(mesh.geometry.boundingBox!).applyMatrix4(item.matrix)
+    // World transforms and the wind envelope are immutable. Only build
+    // a part's bounds the first time it reaches this detail level.
+    const { order, part } = rows.get(mesh)!
+    const box = cull ? (item.bounds[part] ??= mesh.geometry.boundingBox!.clone().applyMatrix4(item.matrix)) : null
     const first = directFirst ? frustum : mirror
     const second = directFirst ? mirror : frustum
-    const inPrefix = autumn && first && (!cull || first.intersectsBox(canopyBox))
-    if (cull && !inPrefix && !second?.intersectsBox(canopyBox)) return -1
-    const { order } = rows.get(mesh)!
+    const inPrefix = autumn && first && (!box || first.intersectsBox(box))
+    if (box && !inPrefix && !second?.intersectsBox(box)) return -1
     const end = mesh.count++
     const row = inPrefix ? mesh.userData.mirrorCount++ : end
     if (row !== end) {
@@ -922,7 +955,7 @@ export function photoTrees(
   // the camera changes its slot and the continuous growth masks only.
   // Compare after packing both cameras, before limiting the shorter draw.
   function commit(mesh: T.InstancedMesh, trunk: boolean) {
-    const { order, previous } = rows.get(mesh)!
+    const { order, previous, values } = rows.get(mesh)!
     let first = mesh.count, end = 0
     for (let i = 0; i < mesh.count; i++) {
       const tree = order[i]
@@ -941,21 +974,36 @@ export function photoTrees(
     }
     const mask = mesh.geometry.getAttribute(trunk ? 'thinning' : 'treeMask') as T.InstancedBufferAttribute | undefined
     if (mask) {
-      mask.clearUpdateRanges()
-      mask.addUpdateRange(0, mesh.count * mask.itemSize)
-      mask.needsUpdate = true
+      // Most distant rows stay fully grown. Compare the packed floats
+      // (including both views), not the unrounded JS coverage factors.
+      const data = mask.array
+      const count = mesh.count * mask.itemSize
+      let lo = 0, hi = count
+      while (lo < count && values[lo] === data[lo]) lo++
+      if (lo < count) {
+        while (values[hi - 1] === data[hi - 1]) hi--
+        values.set(data.subarray(lo, hi), lo)
+        mask.addUpdateRange(lo, hi - lo)
+        mask.needsUpdate = true
+      }
     }
   }
-  let near = false
+  let near = false,
+    close = false
   function update(camera: T.PerspectiveCamera, time: number, height?: number,
     skipTree?: ReturnType<typeof import('./visibility').walkVisibility>['skipTree'],
     mirror?: T.Frustum | null,
     sort = true,
+    profile: RenderProfile = 'quality',
   ) {
     const focal = autumn && height ? detailScale(camera, height) * (budget?.lite ? 0.68 : budget ? 0.86 : 1) : 1
+    // Projected diameters of the third-generation twigs become subpixel
+    // well before their leaf clusters. Use independent rings, tied to
+    // the unjittered display lens, never to a fluctuating frame time.
+    const { crown, wood } = detailRings[profile]
     wind.value = time
 
-    near = false
+    near = close = false
     camera.updateMatrixWorld()
     frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
     // Once the horizon leaves the top of the image most foliage belongs
@@ -983,9 +1031,7 @@ export function photoTrees(
       }
       for (const item of sites) {
         const { site, matrix, tone, range, bloom } = item
-        const lean = (site.form?.leanX ?? 0) * 0.5
-        sphere.center.set(site.x + lean, site.h * 0.5, site.z)
-        sphere.radius = Math.hypot(site.h * 0.52, site.width * 0.64 + Math.abs(lean))
+        sphere.set(item.centre, item.radius)
         const visible = frustum.intersectsSphere(sphere)
         const d = sphere.center.distanceTo(camera.position) / range
         // A downward view can see only the far bank's reflection. Keep
@@ -994,22 +1040,21 @@ export function photoTrees(
         const inView = visible || (autumn && (mirror === null || mirror?.intersectsSphere(sphere)))
         if (!inView && d > 28) continue
         if (visible && d < 42) near = true
-        if (skipTree) {
-          const margin = site.width * .86 + Math.abs(lean) * 2 + 1
-          if (skipTree(visible, site.x, site.z, margin, site.h * 1.25 + 1)) continue
-        }
-        const size = T.MathUtils.clamp(Math.sqrt(site.h * site.width) / 8, 0.76, 1.34)
-        const r = d / (size * focal)
+        if (skipTree?.(visible, site.x, site.z, item.margin, site.h * 1.25 + 1)) continue
+        if (visible && d < 14) close = true
+        const r = d / (item.size * focal)
         // Fade the finest sprays before they become subpixel. Keep the
         // transitions wide enough to transfer area between generations.
-        const first = T.MathUtils.smoothstep(r, 25, 62)
-        const second = T.MathUtils.smoothstep(r, 72, 136)
-        const level = autumn ? (first < 1 ? 0 : second < 1 ? 1 : 2) : d < 53 ? 0 : d < 132 ? 1 : 2
+        const first = T.MathUtils.smoothstep(r, crown[0], crown[1])
+        const second = T.MathUtils.smoothstep(r, crown[2], crown[3])
+        const twigs = wood === crown ? first : T.MathUtils.smoothstep(r, wood[0], wood[1])
+        const limbs = wood === crown ? second : T.MathUtils.smoothstep(r, wood[2], wood[3])
+        const level = autumn ? (twigs < 1 ? 0 : limbs < 1 ? 1 : 2) : d < 53 ? 0 : d < 132 ? 1 : 2
         const trunk = levels[level][0]
         const cull = autumn && !!skipTree && !site.form
         const thinning = trunk.geometry.getAttribute('thinning') as T.InstancedBufferAttribute
         const i = slot(trunk, thinning, item, cull, mirror)
-        if (i >= 0 && autumn) thinning.setXY(i, first, second)
+        if (i >= 0 && autumn) thinning.setXY(i, twigs, limbs)
         if (tips && (site.willow || bloom) && inView && d < (site.willow ? 111 : 65)) {
           tips.setMatrixAt(tips.count, matrix)
           tips.setColorAt(tips.count++, bloom ?? willowTint)
@@ -1083,6 +1128,7 @@ export function photoTrees(
     outerBelt,
     update,
     near: () => near,
-    sites: () => batches.flatMap((b) => b.sites.map((v) => v.site)),
+    close: () => close,
+    sites: () => batches.flatMap(b => b.sites.map(v => v.site)),
   }
 }

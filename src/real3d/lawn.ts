@@ -477,6 +477,7 @@ export function lawnCover(
   const grass = [true, false].map((close) => grassLayer(scene, lawn, close, base, wind, maps.grass))
   const roots = rootBeds(scene, maps, sites, lawn, machang, garden?.crowns)
   return {
+    near: () => grass[0]!.mesh.visible && grass[0]!.mesh.geometry.instanceCount > 0,
     visible: () => grass.some(({ mesh }) => mesh.visible && mesh.geometry.instanceCount > 0),
     update(camera: T.PerspectiveCamera, time: number) {
       wind.value = time

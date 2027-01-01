@@ -249,6 +249,14 @@ export async function fireEffects(model: T.Group, casings: (T.Mesh | undefined)[
   }
   return {
     scene,
+    compile(renderer: T.WebGLRenderer, camera: T.Camera, stage: T.Scene) {
+      // Only one instance per unique program. Recompiling the parent group
+      // here would count its muzzle light twice, producing a different key.
+      const meshes = new T.Group()
+      meshes.children.push(flash, dust.mesh, pool[0]!.smoke, pool[0]!.shell)
+      renderer.compile(meshes, camera, stage)
+      dust.compile(renderer, camera)
+    },
     step,
     clear,
     dispose() {

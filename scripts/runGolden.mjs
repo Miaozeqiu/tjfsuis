@@ -4,6 +4,7 @@ import { runInThisContext } from 'node:vm'
 import { chromium } from 'playwright'
 import { createServer } from 'vite'
 
+const effects = ['real-smoke', 'real-smoke-memory', 'real-player-light', 'real-practice-smoke']
 const firstPerson = process.argv.includes('--first-person')
   ? [
       'real-movement',
@@ -14,6 +15,9 @@ const firstPerson = process.argv.includes('--first-person')
       'real-project-rig',
       'real-kit-audio',
       'real-firing-clock',
+      ...effects,
+      'real-motion-depth',
+      'real-handheld',
       'real-weapon-actions',
       'real-inspect',
       'real-file-clips',
@@ -33,9 +37,10 @@ const firstPerson = process.argv.includes('--first-person')
   : []
 const defaults = process.argv.includes('--campus')
   ? ['campus-entry', 'pixel-ui', 'binhai-menu', 'binhai-map', 'campus-ui', 'campus-fittings', 'campus-lobby', 'real-water']
+  : process.argv.includes('--effects') ? effects
   : firstPerson.length ? firstPerson : ['real-water', 'real-water-optics', 'real-water-input']
 const mobile = process.argv.includes('--mobile')
-const fixtures = mobile ? ['real-mobile', 'real-mobile-recovery', 'real-mobile-low'] : process.argv.includes('--landscape')
+const fixtures = mobile ? ['real-mobile', 'real-mobile-recovery', 'real-mobile-low', 'real-mobile-shaders'] : process.argv.includes('--landscape')
   ? [
       'real-landscape',
       'real-lawn',
@@ -46,6 +51,11 @@ const fixtures = mobile ? ['real-mobile', 'real-mobile-recovery', 'real-mobile-l
       'real-grove-light',
       'real-reconstruction',
       'real-motion-layers',
+      'real-frame-budget',
+      'real-motion-targets',
+      'real-lower-lens',
+      'real-field-layer',
+      'real-shadow-programs',
       'real-interiors',
       'real-visibility',
       'real-grove',

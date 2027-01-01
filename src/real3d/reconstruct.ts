@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { displayTransform } from './colourGrade'
 import { nearField } from './nearField'
+import { motionBudget, speedReuse, type RenderProfile } from './renderPolicy'
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
 
 // Two complementary subpixel samples of the lit scene. Reproject the earlier
@@ -12,6 +13,7 @@ const reconstruct = `
   uniform mat4 toOldClip;
   uniform vec2 jitter, size, clipping;
   uniform bool history;
+  uniform float edgeSoftening;
 
   ${nearField}
   ${displayTransform}
@@ -27,7 +29,14 @@ const reconstruct = `
     vec3 lo=min(c,min(min(l,r),min(b,t)));
     vec3 hi=max(c,max(max(l,r),max(b,t)));
     vec3 colour=c;
-    float sharpen=.64;
+    // With fewer coverage samples avoid sharpening a stair step into a
+    // bright halo. Reuse the neighbourhood without another texture read.
+    float contrast=dot(hi-lo,vec3(.21,.72,.07));
+    #ifdef EDGE_RECONSTRUCTION
+      float sharpen=.66-.38*smoothstep(.056,.36,contrast);
+    #else
+      float sharpen=.64-edgeSoftening*smoothstep(.052,.35,contrast);
+    #endif
     if (history) {
       ivec2 px=ivec2(clamp(uv*size,vec2(0.),size-1.));
       float z=texelFetch(currentFrame,px,0).a;
@@ -42,7 +51,16 @@ const reconstruct = `
         float same=1.-smoothstep(.002,.024,gap);
         vec3 diff=abs(prev.rgb-c);
         float delta=max(max(diff.r,diff.g),diff.b);
-        same*=1.-smoothstep(.045,.31,delta);
+        #ifdef EDGE_RECONSTRUCTION
+          // Binary coverage can flip the depth from a leaf to the far
+          // wall. Permit a small, colour-bounded history contribution on
+          // those edges only. The neighbourhood clamp still applies.
+          same*=1.-smoothstep(.088,.41,delta);
+          float edge=smoothstep(.09,.34,contrast);
+          same=max(same,.75*edge*(1.-smoothstep(.018,.32,delta)));
+        #else
+          same*=1.-smoothstep(.045,.31,delta);
+        #endif
         // The last projection has the opposite jitter. Remove it before
         // measuring apparent travel in scene pixels. On subpixel moves a
         // twig and the sky can alternate depth at the same silhouette.
@@ -54,7 +72,11 @@ const reconstruct = `
         float quality=.5+.53*(dot(off0,off0)-dot(off1,off1));
         vec3 prior=clamp(prev.rgb,lo-.16*stable,hi+.16*stable);
         colour=mix(c,prior,quality*same);
-        sharpen-=.36*stable;
+        #ifdef EDGE_RECONSTRUCTION
+          sharpen=max(.035,sharpen-.27*stable);
+        #else
+          sharpen-=.36*stable;
+        #endif
       }
     }
     // Sharpen the resolved colour, so neither phase gets a crisper edge.
@@ -65,7 +87,7 @@ const reconstruct = `
   void main(){
     // History contains only the campus. Use the coverage of the full-size
     // foreground after grading, so moving fingers leave no trail on walls.
-    vec4 layer=equipped?nearLayer(vec2(textureSize(gear,0))):vec4(0.);
+    vec4 layer=equipped?nearLayer(vec2(textureSize(gear,0))*vec2(1.,gearScaleY)):vec4(0.);
     vec3 film=layer.a<1.?resolveCampus():vec3(0.);
     if(layer.a>0. || any(greaterThan(layer.rgb,vec3(0.)))){
       vec2 v=st-.5;
@@ -101,7 +123,7 @@ export function largeFrameScale(renderer: T.WebGLRenderer) {
   return ratio < 0.91 ? ratio : 1
 }
 
-export function motionResolve(samples: number, optics: Record<string, T.IUniform>) {
+export function motionResolve(samples: number, movingSamples: number, optics: Record<string, T.IUniform>) {
   const make = () =>
     new T.WebGLRenderTarget(1, 1, {
       type: T.HalfFloatType,
@@ -117,10 +139,58 @@ export function motionResolve(samples: number, optics: Record<string, T.IUniform
     minFilter: T.LinearMipmapLinearFilter,
     generateMipmaps: true,
   })
+  let steady = false
   let next = 0,
     active = false,
     last = -Infinity
   let intervals = 0, elapsed = 0, adaptiveScale = 1
+  let pressure = false
+  let single = false, retried = false
+  let recovery = 0
+  let profile: RenderProfile = 'quality'
+  let boosted = false, reproject = false
+  let lastPressure = -Infinity
+  function measure(interval: number, ratio: number) {
+    // Ignore a one-off shader stall. First try lighter coverage at the
+    // same resolution limits, then measure the result for twice as long.
+    if (single && retried) return
+    elapsed += Math.min(42, interval)
+    const window = single ? 120 : pressure ? 32 : 16
+    if (++intervals < window) return
+    const meanMs = elapsed / intervals
+    intervals = elapsed = 0
+    // A busy courtyard should not lower the resolution for the rest
+    // of a walk. Retry once after three stable windows, even when the
+    // profile was already using single coverage before the slowdown.
+    if (boosted && pressure && !retried && !single) {
+      recovery = meanMs < 17.2 ? recovery + 1 : 0
+      if (recovery === 3) {
+        pressure = false
+        retried = true
+        return
+      }
+    }
+    if (single) {
+      // After leaving a heavy area, restore coverage without waiting for
+      // a stop. Permit one retry per move so buffers never oscillate.
+      if (meanMs < 17.2) {
+        single = false
+        if (boosted) pressure = false
+        retried = true
+      }
+    } else if (!pressure) {
+      // A small canvas may have reached its pixel floor already. It can
+      // still shed MSAA under load without changing its dimensions.
+      if (meanMs >= 19.5) {
+        pressure = true
+        adaptiveScale = meanMs >= 22 ? ratio : Math.max(0.89, ratio)
+      }
+    } else if (meanMs >= 20) {
+      adaptiveScale = ratio
+      // A 4x-only driver couldn't take the intermediate 2x step.
+      single = meanMs >= (movingSamples > 2 ? 21 : 23.5)
+    }
+  }
   const view = new T.Matrix4(),
     previous = new T.Matrix4(),
     offset = new T.Matrix4()
@@ -136,40 +206,65 @@ export function motionResolve(samples: number, optics: Record<string, T.IUniform
     oldFrame: { value: frames[1].texture },
     toOldClip: { value: new T.Matrix4() },
     history: { value: false },
+    edgeSoftening: { value: 0 },
     jitter: { value: jitter },
     size: { value: size },
     clipping: { value: new T.Vector2() },
   }
-  const material = new T.ShaderMaterial({
+  const film = (edges = false) => new T.ShaderMaterial({
     uniforms,
-    defines: optics.exposure ? { CAMPUS_LIGHT: 1 } : {},
+    defines: { ...(optics.exposure && { CAMPUS_LIGHT: 1 }), ...(edges && { EDGE_RECONSTRUCTION: 1 }) },
     depthTest: false,
     depthWrite: false,
     vertexShader: 'varying vec2 st; void main(){st=uv;gl_Position=vec4(position.xy,0.,1.);}',
     fragmentShader: reconstruct,
   })
+  // Keep the original MSAA reconstruction free of per-pixel switches.
+  // Even a uniform conditional can change how the GPU rounds the final
+  // multiply-add. Both variants share the history and lens uniforms.
+  const material = film()
+  const edges = film(true)
   const quad = new FullScreenQuad(material)
   return {
     material,
+    edges,
     target,
     jitter,
-    invalidate() { last = -Infinity },
+    invalidate() {
+      last = lastPressure = -Infinity
+    },
+    get steady() {
+      return active && steady && !target.samples
+    },
     get active() {
       return active
+    },
+    get reproject() {
+      return reproject
+    },
+    get constrained() {
+      return active && (boosted || pressure)
     },
     get output() {
       return frames[next]
     },
     // A live splash also changes the picture at display rate under a
     // stationary lens. Return to native immediately after the last ripple.
-    prepare(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, ratio: number, rippling = false, adaptive = false) {
+    prepare(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, ratio: number, rippling = false, adaptive = false,
+      preference: RenderProfile = 'quality', density = 1) {
       const { width, height } = renderer.domElement
+      const budget = motionBudget(width, height, density, preference)
+      const usable = !!budget || ratio < 1
+      if (profile !== preference) {
+        profile = preference
+        last = lastPressure = -Infinity
+      }
       const now = performance.now()
       camera.updateMatrixWorld()
       offset.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
       const p = camera.projectionMatrix.elements
       const continuous =
-        ratio < 1 &&
+        usable &&
         now - last < 230 &&
         viewport.x === width &&
         viewport.y === height &&
@@ -178,42 +273,88 @@ export function motionResolve(samples: number, optics: Record<string, T.IUniform
         eye.distanceToSquared(camera.position) < 6.25 &&
         Math.abs(facing.dot(camera.quaternion)) > 0.99
       const moving = continuous && (rippling || !view.equals(offset))
-      // Exclude idle gaps and cap a one-off shader stall. Once engaged,
-      // keep the same target through the move instead of oscillating at
-      // the frame budget. Each new pan gets another chance at native.
-      if (!moving || !adaptive) {
+      if (moving) {
+        measure(now - last, ratio)
+        if (pressure) lastPressure = now
+      } else {
         intervals = elapsed = 0
-        adaptiveScale = 1
-      } else if (adaptiveScale === 1) {
-        elapsed += Math.min(42, now - last)
-        if (++intervals === 16) {
-          const meanMs = elapsed / intervals
-          // A small miss at 60 Hz only needs a light reduction. Reserve
-          // the full budget for longer frames on the heaviest routes.
-          if (meanMs >= 22) adaptiveScale = ratio
-          else if (meanMs >= 19.5) adaptiveScale = Math.max(0.89, ratio)
-          intervals = elapsed = 0
+        // A dense screen already uses the motion target from the first
+        // moving frame. Don't rebuild it on every short pause during a pan.
+        // Static frames, sights and previews still use the native target.
+        if (adaptive || !continuous || now - lastPressure > 1200) {
+          adaptiveScale = 1
+          pressure = single = retried = false
+          recovery = 0
         }
       }
-      const scale = adaptive ? adaptiveScale : ratio
-      const resolve = moving && scale < 1
+      const scale = budget ? (pressure ? budget.busy : budget.normal) : adaptive ? adaptiveScale : ratio
+      const resolve = moving && (!!budget || scale < 1)
       const w = Math.round(width * scale),
         h = Math.round(height * scale)
-      uniforms.history.value = resolve && active && w === size.x && h === size.y
+      // A native-sized moving image can go straight to the normal film
+      // pass. It writes no history, even if an earlier pair had this size.
+      const resample = resolve && (w !== width || h !== height)
+      uniforms.history.value = resample && reproject && w === size.x && h === size.y
+      // A guard band can cover a short walking step. A fast swing
+      // would pay for both passes and reveal pixels outside the cache.
+      // Make the choice on the stable lens, before adding sample jitter.
+      // At 30 Hz a normal stride can take longer than the old cutoff.
+      // After sustained pressure allow up to 6.5 m/s, capped at the
+      // speed profile's total displacement. A teleport still invalidates.
+      const stepMs = now - last
+      const slowWalk = pressure && preference === 'speed'
+      const stepSq = slowWalk ? Math.min(speedReuse.distanceSq, Math.max(0.017, (stepMs * 0.0065) ** 2)) : 0.017
+      steady =
+        !!budget &&
+        moving &&
+        w * h <= 3800000 &&
+        stepMs > 0 &&
+        stepMs < (slowWalk ? speedReuse.ms : 30) &&
+        p[0] === lens.x &&
+        p[5] === lens.y &&
+        eye.distanceToSquared(camera.position) < stepSq &&
+        Math.abs(facing.dot(camera.quaternion)) > 0.99945
       active = resolve
-      last = ratio < 1 ? now : -Infinity
+      reproject = resample
+      boosted = !!budget
+      last = usable ? now : -Infinity
       eye.copy(camera.position)
       facing.copy(camera.quaternion)
       viewport.set(width, height)
       lens.set(p[0], p[5])
       view.copy(offset)
       if (!active) return
+      // Share one colour/depth pair between pressure levels. A sample
+      // count change needs new renderbuffers even at identical dimensions.
+      const desired = single || budget?.single ? 0 : budget || pressure ? movingSamples : samples
+      const resolveEdges = boosted && !desired
+      quad.material = resolveEdges ? edges : material
+      uniforms.edgeSoftening.value = !desired ? 0.52 : desired < samples ? 0.25 : 0
+      // The normal HDR alpha also stores roughness. Only the speed
+      // profile trades the screen-space specular ray for bandwidth.
+      const compact = resolveEdges && profile === 'speed'
+      const type = compact ? T.UnsignedInt101111Type : T.HalfFloatType
+      if (target.samples !== desired || target.texture.type !== type) {
+        if (w === target.width && h === target.height) target.dispose()
+        target.texture.type = type
+        target.texture.format = compact ? T.RGBFormat : T.RGBAFormat
+        target.samples = desired
+        uniforms.history.value = false
+      }
+      size.set(w, h)
+      target.setSize(w, h)
+      if (!reproject) {
+        jitter.set(0, 0)
+        return
+      }
       uniforms.toOldClip.value.multiplyMatrices(previous, offset.invert())
       uniforms.clipping.value.set(camera.near, camera.far)
-      size.set(w, h)
       next ^= 1
-      jitter.set((next ? 0.25 : -0.25) / w, (next ? -0.25 : 0.25) / h)
-      target.setSize(w, h)
+      // At one sample the entire silhouette moves with this offset.
+      // Keep the two phases within a third of a pixel of each other.
+      const amplitude = resolveEdges ? 0.14 : 0.25
+      const phase = next ? amplitude : -amplitude
+      jitter.set(phase / w, -phase / h)
       frames[next].setSize(w, h)
     },
     // Apply jitter to the colour draw only. Physics, culling, the cached
@@ -238,6 +379,7 @@ export function motionResolve(samples: number, optics: Record<string, T.IUniform
     dispose() {
       for (const frame of frames) frame.dispose()
       target.dispose()
+      edges.dispose()
       material.dispose()
       quad.dispose()
     },

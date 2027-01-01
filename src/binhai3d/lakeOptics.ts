@@ -11,6 +11,9 @@ export const lakeOptics = /* glsl */ `
   uniform bool disturbed;
   uniform vec4 depthRow, waterLens, waterScreen;
   uniform vec3 eyeShift;
+  #ifdef TRACK_SHORE
+  uniform bool trackShore;
+  #endif
   uniform mat4 textureMatrix;
   uniform int traceSteps;
 
@@ -80,6 +83,15 @@ export const lakeOptics = /* glsl */ `
     vec3 offset=(textureMatrix*vec4(change.x,-change.z,change.y,0.)).xyw*dist;
     vec3 base=mirror.xyw;
     vec2 uv=base.xy/base.z;
+    // With a translating eye the centre of the wave filter follows the
+    // current ray in the old camera. Distant trees then stay on that ray
+    // even when the nearest *water* is directly below the viewer.
+    #ifdef TRACK_SHORE
+    if(trackShore){
+      vec3 anchor=base+eyeShift;
+      uv=anchor.xy/max(.05,anchor.z);
+    }
+    #endif
     vec3 shifted=base+eyeShift+.72*offset;
     const vec2 guard=vec2(.029,.049);
     vec2 at=clamp(uv+clamp(shifted.xy/max(.05,shifted.z)-uv,-guard,guard),.001,.999);
@@ -87,6 +99,14 @@ export const lakeOptics = /* glsl */ `
     // The mirror has an oblique near plane, so inverse W depends on UV.
     float iw=z>=1.?0.:max(0.,dot(depthRow,vec4(2.*vec3(at,z)-1.,1.)));
     float reach=clamp((1.-base.z*iw)/max(.1,1.+eyeShift.z*iw),0.,1.);
+    // Only compress the wave displacement near the probe border.
+    // Compressing the eye translation too makes nearby posts swim.
+    #ifdef TRACK_SHORE
+    if(trackShore){
+      vec3 centre=base+eyeShift*reach;
+      uv=centre.xy/max(.05,centre.z);
+    }
+    #endif
     vec3 hit=base+(eyeShift+offset)*reach;
     vec2 delta=hit.xy/max(.05,hit.z)-uv;
     vec2 warp=delta*inversesqrt(1.+delta*delta/(guard*guard));

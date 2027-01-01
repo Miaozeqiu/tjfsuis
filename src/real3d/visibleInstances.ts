@@ -81,6 +81,11 @@ export function visibleInstances(source: T.InstancedMesh, chunks: T.Group, cellW
   const groupWidth = source.name === 'distant-trees' ? 120 : source.name === 'cut-kerbs' ? 64 : 0
   const ordering = groupWidth ? batchOrder(max, groupWidth) : undefined
   const centres = cellWidth ? undefined : new Float32Array(max * 4)
+  // Sprigs and flowers were planted in runs. Reject a whole run only if
+  // its union is invisible. Surviving rows keep their exact sphere test
+  // and their original draw order in both the direct and reflected view.
+  const runs: T.Box3[] = []
+  const runLength = 32
   const sequence = new Int32Array(max)
   const m = new T.Matrix4(),
     bound = new T.Box3(),
@@ -101,6 +106,18 @@ export function visibleInstances(source: T.InstancedMesh, chunks: T.Group, cellW
         sphere.center.toArray(centres, i * 4)
         centres[i * 4 + 3] = sphere.radius + 0.25
       }
+      if (count >= runLength * 2) {
+        const p = sphere.center
+        for (let start = 0; start < count; start += runLength) {
+          const box = (runs[start / runLength] ??= new T.Box3()).makeEmpty()
+          const end = Math.min(count, start + runLength)
+          for (let i = start * 4; i < end * 4; i += 4) {
+            const r = centres[i + 3]
+            box.min.min(p.fromArray(centres, i).addScalar(-r))
+            box.max.max(p.fromArray(centres, i).addScalar(r))
+          }
+        }
+      } else runs.length = 0
       return
     }
     if (!geometry.boundingBox) geometry.computeBoundingBox()
@@ -158,6 +175,10 @@ export function visibleInstances(source: T.InstancedMesh, chunks: T.Group, cellW
       for (let row = 0; row < count; row++) {
         const i = ordering && pv ? ordering.rows[row] : row
         if (centres) {
+          if (runs.length && row % runLength === 0 && !visible(runs[row / runLength])) {
+            row += runLength - 1
+            continue
+          }
           const k = i * 4
           if (!accept(centres[k], centres[k + 1], centres[k + 2], centres[k + 3])) continue
         } else if (!owner[i].visible) continue

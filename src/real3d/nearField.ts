@@ -4,7 +4,9 @@ export const nearField = `
   uniform bool hdr, street;
   uniform sampler2D gear;
   uniform sampler2D gearDepth;
+  uniform float gearScaleY, immersion;
   uniform vec3 gearLens;
+  uniform vec4 rifleLens;
   uniform float sightFocus;
   uniform bool equipped;
 
@@ -25,7 +27,7 @@ export const nearField = `
   // The near-field lens is independent of the campus camera. Resolve
   // short-range contact at the gloves and controls in its own units.
   float nearZ(vec2 uv) {
-    return gearLens.x/(1.-texture2D(gearDepth,uv).x*gearLens.y);
+    return gearLens.x/(1.-texture2D(gearDepth,uv*vec2(1.,gearScaleY)).x*gearLens.y);
   }
   float nearHorizon(vec2 uv,float centre,float span){
     float d=centre-nearZ(uv);
@@ -46,10 +48,26 @@ export const nearField = `
     return 1.-min(.55,total*.134);
   }
 
+  float eyepiece(vec2 frameSize){
+    return length((st-rifleLens.xy)*frameSize)/(frameSize.y*rifleLens.z);
+  }
   vec4 nearLayer(vec2 frameSize){
+    // Resolve the sight from the current world frame. There is no second
+    // scene render, and the glass cannot hide the camera's centre ray.
+    float coverage=1.;
+    if(rifleLens.w>0.){
+      coverage-=rifleLens.w*(1.-smoothstep(.978,1.012,eyepiece(frameSize)));
+      if(coverage<=0.)return vec4(0.);
+    }
     // The transparent multisample resolve already contains coverage.
     // Fully covered pixels never need the campus lighting resolve.
-    vec4 layer=texture2D(gear,st);
+    // Sampling twice the vertical UV in a half-height buffer leaves
+    // every covered texel at its original pixel centre. lowerLens keeps
+    // the last rows clear, so clamp-to-edge also returns transparent
+    // pixels above the buffer. Keep this texture lookup unconditional:
+    // an early exit here can change the neighbouring depth taps on Metal.
+    vec2 nearUV=st*vec2(1.,gearScaleY);
+    vec4 layer=texture2D(gear,nearUV);
     vec3 film=layer.rgb;
     if(layer.a>.95){
       film*=nearContact(frameSize);
@@ -69,6 +87,10 @@ export const nearField = `
         }
       }
     }
-    return vec4(film,layer.a);
+    // With the eye at the ocular rim, the rubber hood blocks most of
+    // the skylight on the rear of the sight. Keep its specular bevels.
+    if(rifleLens.w>0.) film*=1.-.46*rifleLens.w;
+    if(immersion>0.) film=mix(film,vec3(.232,.231,.228)*layer.a,.64*immersion);
+    return vec4(film,layer.a)*coverage;
   }
 `

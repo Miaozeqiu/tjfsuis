@@ -11,8 +11,58 @@ async page => {
     const { visibleInstances } = await import('/src/real3d/visibleInstances.ts')
     const { visibleTiles } = await import('/src/real3d/visibleTiles.ts')
     const { walkVisibility } = await import('/src/real3d/visibility.ts')
+    const { masonry, sightlines } = await import('/src/real3d/sightlines.ts')
     const { distantProfile, projectedDetail } = await import('/src/binhai3d/projectedDetail.ts')
     const { compactCampus } = await import('/src/real3d/mobileTextures.ts')
+    // Sightline bins wrap at -X. Check both signs of each front face,
+    // including a hull crossing the seam and a post with an open centre.
+    {
+      const scene = new T.Scene()
+      const m = new T.Matrix4()
+      for (const open of [false, true]) {
+        const post = new T.InstancedMesh(new T.CylinderGeometry(1, 1, 1, 8, 1, open), new T.MeshStandardMaterial(), 1)
+        post.userData.surface = 'post:test'
+        post.setMatrixAt(0, m.makeScale(0.45, 4, 0.45).setPosition(0, 2, 0))
+        scene.add(post)
+      }
+      const solids = masonry(scene, [])
+      if (solids.length !== 1) throw Error('Non-solid post treated as a blocker')
+      const lines = sightlines(solids)
+      const camera = new T.PerspectiveCamera(60, 1, 0.1, 100)
+      const view = new T.Frustum()
+      for (let i = 0; i < 128; i++) {
+        const a = i * Math.PI / 64
+        const x = Math.cos(a), z = Math.sin(a)
+        camera.position.set(4 * x, 2, 4 * z)
+        camera.lookAt(0, 2, 0)
+        camera.updateMatrixWorld()
+        view.setFromProjectionMatrix(m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+        lines.update(camera, view)
+        const occluded = (d, r) => lines.behind(d * x - r, d * x + r, 1, 3, d * z - r, d * z + r)
+        // At exact diagonals a single face need not hide the whole box.
+        if (Math.abs(Math.abs(x) - Math.abs(z)) > 0.2 && !occluded(-6, 0.02))
+          throw Error('Missed post shadow at ' + i)
+        if (occluded(-6, 2) || occluded(1, 0.01)) throw Error('Visible silhouette was culled at ' + i)
+      }
+    }
+    // Reject complete runs, then retest partially visible runs per sphere.
+    // Moving one flower from a hidden run must invalidate its cached box.
+    {
+      const source = new T.InstancedMesh(new T.BoxGeometry(), new T.MeshBasicMaterial(), 75)
+      const parent = new T.Group(), matrix = new T.Matrix4()
+      const select = visibleInstances(source, parent, 0)
+      for (let i = 0; i < 75; i++) source.setMatrixAt(i, matrix.makeTranslation(i - 60, 0, 0))
+      let tested = 0
+      const filter = () => select(box => box.max.x > 0, (x, y, z, r) => { tested++; return x + r > 0 })
+      filter()
+      const view = parent.children[0]
+      if (tested >= 75 || view.count !== 16) throw Error('Bad sphere run ' + [tested, view.count])
+      source.setMatrixAt(0, matrix.makeTranslation(18, 0, 0))
+      source.instanceMatrix.needsUpdate = true
+      filter()
+      view.getMatrixAt(0, matrix)
+      if (view.count !== 17 || matrix.elements[12] !== 18) throw Error('Stale flower run bounds')
+    }
     // Mobile packing cannot turn a repeated UV into a 0, clip a sunlit
     // vertex above 1 or change which attributes the distance batches share.
     {

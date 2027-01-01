@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import type { State } from './tour'
+import { profiles, type RenderProfile } from '../real3d/renderPolicy'
 import { names, type Friend } from './plush'
 import nemo from './portraits/nemo.webp'
 import capy from './portraits/capy.webp'
@@ -31,7 +32,7 @@ const props = defineProps<{
   photo?: string
   returnTo: RouteLocationRaw
 }>()
-const emit = defineEmits<{ action: [value: MenuAction]; choose: [kind: Friend] }>()
+const emit = defineEmits<{ action: [value: MenuAction]; choose: [kind: Friend]; graphics: [value: RenderProfile] }>()
 const portraits: Record<Friend, string> = { nemo, capy, bunny, panda, otter }
 const menu = useTemplateRef('menu')
 const helpTitle = computed(() => props.state.avatar ? '键位说明' : '操作说明')
@@ -55,6 +56,8 @@ const controls = computed(() => {
     ['急停', '轻点反向键'], ['连跳', props.state.manualHop ? '落地时点按空格' : '按住空格'], ...(props.state.inspectable ? [['检视', props.state.melee ? 'F · 按住持续' : 'F / 右键']] : []),
     ...(props.state.melee ? [['打断检视', 'R'], ['连续翻刀', '交替按 F、R']] : props.state.reloadable ? [['换匣', props.state.rounds !== undefined ? 'R · 满弹打断检视' : 'R']] : []),
     ...(props.state.rounds !== undefined && props.state.inspectable ? [['满弹连续检视', '交替按 F、R']] : []),
+    ['投掷烟雾弹 / 高爆弹', '4 / 5'],
+    ...(props.state.rounds === undefined && props.state.weapon !== '蝴蝶刀' ? [['穿透烟幕', 'J']] : []),
     ['上件装备', 'Q'],
     ['切换装备', props.state.wheelJump ? '1 / 2 / 3 或上滚' : '1 / 2 / 3 或滚轮'], [props.state.wardrobe ? '装备与人物' : '本地模型', 'L'], ['音效开关', 'N'],
   )
@@ -126,6 +129,10 @@ onBeforeUnmount(() => menu.value?.close())
         <button class="main-action" autofocus @click="emit('action', 'resume')">
           继续漫游<kbd aria-hidden="true">Esc</kbd>
         </button>
+        <div v-if="state.graphics && !help" class="graphics" role="group" aria-label="实景画面偏好">
+          <button v-for="(label, key) in profiles" :key="key" :aria-pressed="state.graphics === key"
+            @click="emit('graphics', key)">{{ label }}</button>
+        </div>
         <template v-if="!help">
           <TourModes v-if="!state.avatar" :state="state" :real="!!photo" @select="emit('action', $event)" />
           <div class="shortcuts" :class="{ city: !state.avatar, equipment: state.cs2 && state.weapon }">
@@ -347,6 +354,26 @@ button svg { width: 20px; height: 20px; }
 }
 .game-menu .dismiss { color: var(--ink); }
 .photo-menu .dismiss { background: #112c30dc; }
+.graphics {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-column: 1 / -1;
+  padding: 4px;
+  gap: 3px;
+  background: var(--menu-fill);
+  border-radius: 12px;
+}
+.graphics button {
+  min-height: 34px;
+  border-radius: 9px;
+  font-size: 14px;
+  color: #c7dedb;
+}
+.graphics button[aria-pressed="true"] {
+  background: var(--menu-key);
+  color: var(--mint);
+  box-shadow: inset 0 0 0 1px #a2ebdc69;
+}
 .main-action {
   min-height: 51px;
   background: var(--menu-primary);

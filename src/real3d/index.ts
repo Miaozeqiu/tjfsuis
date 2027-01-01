@@ -2,11 +2,14 @@ import { campusPrint } from './campusPrint'
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js'
+import { warmPrograms } from './warmPrograms'
 import { prepareView } from './mobileShaders'
 import { campusAsset, mobileBudget, sheets } from './mobile'
 import { roomSheet } from './textureLimits'
 import { campusTextures, fitSky, compactCampus } from './mobileTextures'
+import { smokePrograms } from './smokeScreen'
 import { daylightPass } from './daylight'
+import type { RenderProfile } from './renderPolicy'
 import { alignSky, cloudField, skyDome } from './skylight'
 import { glazing, skyReflection, closeups } from './photographs'
 import { gardenPlants } from './shrubForm'
@@ -364,8 +367,26 @@ export async function loadScene(
   const preload = machang || budget ? undefined : [
     'interiors', 'faceBrick', 'faceNormal', 'faceArm', 'faceHeight',
     ...Object.keys(libraryDetail), 'leaves', 'alpha',
+    'north', 'south', 'west', 'east', 'veins',
   ].flatMap(key => maps[key] ?? [])
   const pass = daylightPass(true, preload, budget)
+  let preparedSmoke = false
+  async function warmField(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.Camera, build: typeof smokePrograms) {
+    const signal = sceneRequests.signal
+    if (signal.aborted || budget?.lite) return
+    const batch: { group?: T.Group; screen: T.Scene; dispose(): void } = build(!!budget)
+    signal.addEventListener('abort', batch.dispose, { once: true })
+    return warmPrograms(renderer, signal, () => {
+      const previous = renderer.getRenderTarget()
+      try {
+        renderer.setRenderTarget(pass.target)
+        if (batch.group) renderer.compile(batch.group, camera, scene)
+        renderer.compile(batch.screen, camera)
+      } finally {
+        renderer.setRenderTarget(previous)
+      }
+    })
+  }
   const facades = facadeDetail(maps)
   const court = machang ? courtWindows(maps, facades.mirror) : undefined
   const south = machang ? undefined : gatehouses(maps, facades.mirror)
@@ -379,8 +400,32 @@ export async function loadScene(
   const footprint = { value: new T.Vector2() }
   const dapple = machang ? undefined : shadowWind(sunOffset)
   const trees = photoTrees(models!, maps, !machang, footprint, budget)
+  // Match the original caster list, including trees outside the lens.
+  // An empty ArrayCamera runs Three's shadow phase without a colour eye.
+  // Keep its own frustum clear of the campus to avoid building a second
+  // colour queue. The sun still has its original orthographic camera.
+  let shadowOnly: T.ArrayCamera | undefined
+  let scratch: T.WebGLRenderTarget | undefined
+  function drawSun(renderer: T.WebGLRenderer, scene: T.Scene, view: T.PerspectiveCamera) {
+    if (!shadowOnly) {
+      shadowOnly = new T.ArrayCamera([])
+      shadowOnly.position.y = view.far + 5000
+    }
+    shadowOnly.layers.mask = view.layers.mask
+    const previous = renderer.getRenderTarget()
+    const sorted = renderer.sortObjects
+    try {
+      renderer.sortObjects = false
+      renderer.setRenderTarget(scratch ??= new T.WebGLRenderTarget(1, 1, { depthBuffer: false }))
+      renderer.render(scene, shadowOnly)
+    } finally {
+      renderer.sortObjects = sorted
+      renderer.setRenderTarget(previous)
+    }
+  }
   const garden = machang ? undefined : gardenPlants(maps, trees.wind, footprint, budget)
-  let gardenVisible = false
+  let gardenVisible = false,
+    distant = false
   const hedges = clippedHedges(maps.ash, garden, budget)
   let sunlight: T.DirectionalLight
   const usualSun = new T.Color()
@@ -414,12 +459,25 @@ export async function loadScene(
   return {
     sunOffset,
     budget,
+    clouds: pass.clouds,
+    matchLayer: pass.people.layer,
+    caster: pass.people.local,
+    casters: pass.people.casters,
     walker,
+    prepareSmoke(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.Camera) {
+      if (preparedSmoke || budget?.lite) return
+      preparedSmoke = true
+      // In practice mode selection precedes the fuse by at least 1.5 s.
+      void warmField(renderer, scene, camera, smokePrograms).catch(error => {
+        if (import.meta.env.DEV) console.warn('Using on-demand smoke shaders', error)
+      })
+    },
     setKit(mode: KitMode | false) {
       walker.kit = mode
       // Two mode changes can fall between renders. Retry a failed atlas
       // on entry even when the last rendered frame was also in this mode.
       if (mode === 'cs2') {
+        void pass.clouds.prepare()
         if (!prefetched) loadLighting()
         prefetched = false
       }
@@ -452,16 +510,33 @@ export async function loadScene(
     adapt: pass.adapt,
     lightingChanged: () => walker.kit === 'cs2' && !!atlasData,
     pending: pass.pending,
+    releaseRoom: pass.releaseRoom,
+    constrained: pass.constrained,
     recompose: pass.recompose,
+    get sceneDepth() { return pass.sceneDepth },
+    get sampleShift() { return pass.sampleShift },
+    refreshSmoke(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera) {
+      // Only used with a settled lens and valid opaque depth. A cloud
+      // behind the camera does not even need a new film composite.
+      const { smoking, immersion } = pass.clouds.uniforms
+      const wasVisible = smoking.value || immersion.value > 0
+      const depth = pass.sceneDepth
+      pass.clouds.draw(renderer, camera, sunlight, depth, depth.image.width, depth.image.height)
+      return wasVisible || smoking.value || immersion.value > 0
+    },
     redrawHands(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera) {
-      // The previous HDR scene, depth, bounce and shadows are still valid.
+      // Reuse campus colour, depth, bounce and static sun. The lightweight
+      // body silhouette can still change when firing or reloading.
+      if (walker.kit === 'cs2' && !pass.clouds.opaque) pass.people.draw(renderer, camera, sunlight)
       // Ambient updates and any changes to the lens take the full path.
       pass.compose(renderer, hands(renderer, camera, performance.now()))
     },
     animate: () => trees.near() || !!groundCover?.visible() || gardenVisible,
     render(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera,
-      walking = false, reflection?: T.Frustum | null, trim = walking, rippling = false) {
+      walking = false, reflection?: T.Frustum | null, trim = walking, rippling = false, deathAge?: number,
+      profile: RenderProfile = 'quality', actors?: T.Group, animatedWater = false) {
       const match = walking && walker.kit === 'cs2'
+      if (match) pass.clouds.quality(profile)
       if (match !== street || (match && atlasData)) {
         if (match && atlasData) {
           detailed = attachAtlas(atlasData, skyVolume!)
@@ -485,6 +560,29 @@ export async function loadScene(
           sunlight.intensity = usualPower
         }
       }
+      // Keep the shadow, glazing and wind clocks on the campus pass.
+      // The live layer still receives fresh poses on every display frame.
+      const now = performance.now()
+      // Impact particles need the current world depth at the trigger
+      // edge. Other frames in fully opaque smoke only need the near lens.
+      if (
+        match &&
+        !renderer.shadowMap.needsUpdate &&
+        !walker.preview &&
+        !walker.match.contact &&
+        walker.match.playing !== 'shoot' &&
+        deathAge === undefined &&
+        pass.clouds.surrounded(camera)
+      ) {
+        camera.updateMatrixWorld()
+        pass.cover(renderer, camera, () => hands(renderer, camera, now))
+        return
+      }
+      const quiet = distant && !animatedWater && !rippling && reflection === undefined
+      if (actors && pass.cached(renderer, camera, now, profile, quiet)) {
+        pass.draw(renderer, scene, camera, sunlight, () => hands(renderer, camera, now), deathAge, actors, true)
+        return
+      }
       const shadow = sunlight.shadow
       footprint.value.set(
         shadow.mapSize.x / (shadow.camera.right - shadow.camera.left),
@@ -502,7 +600,6 @@ export async function loadScene(
       hedges.update(camera)
       detail?.(camera, renderer.domElement.height)
       shrubs?.(camera.position)
-      const now = performance.now()
       dapple?.update(still.matches ? 0 : now / 1000, renderer.shadowMap.needsUpdate)
       libraryTrees?.update(still.matches ? 0 : now / 1000)
       const windTime = still.matches ? 0 : now / 1000
@@ -511,36 +608,76 @@ export async function loadScene(
         trees.update(camera, windTime, renderer.domElement.height)
         pass.frameHeight(renderer, camera, false)
         report?.(0.8)
-        preparing = prepareView(renderer, pass.target, scene, camera, sceneRequests.signal,
+        preparing = prepareView(renderer, pass.target, scene, camera, sceneRequests.signal, 'initial',
           fraction => report?.(0.8 + 0.18 * fraction))
         return preparing
       }
       // A glass probe looks away from the facade. Compute its own draw
       // list and restore it before the lake and main camera are prepared.
       facades.mirror.update(renderer, scene, camera, now, (view, height) => {
+        const split = profile !== 'quality' && trim && visibility && !budget && renderer.shadowMap.needsUpdate
+        const pixels = Math.min(renderer.domElement.height, height)
+        if (split) {
+          trees.update(view, windTime, pixels, undefined, undefined, false)
+          drawSun(renderer, scene, view)
+        }
         const probe = trim && !renderer.shadowMap.needsUpdate ? visibility : undefined
         try {
           probe?.hide(view, undefined, 'window')
-          trees.update(view, windTime, Math.min(renderer.domElement.height, height), probe?.skipTree, undefined, false)
+          if (!split) trees.update(view, windTime, pixels, probe?.skipTree, undefined, false)
           renderer.render(scene, view)
         } finally {
           probe?.restore()
         }
       }, !!budget)
-      // The water mirror runs inside the main draw. Keep its contributors
-      // too, and never trim a frame that refreshes the shadow map.
-      const clip = trim && reflection !== null && !renderer.shadowMap.needsUpdate ? visibility : undefined
+      const foreground = walking && walker.tactical && deathAge === undefined ? () => hands(renderer, camera, now) : undefined
+      // Preserve native samples for scopes, aiming and the equipment preview.
+      const inspect = profile !== 'quality' && walker.inspecting
+      const resolve = !machang && trim && (!foreground || (!walker.preview && !inspect && walker.zoom === 1))
+      const height = pass.frameHeight(renderer, camera, resolve, rippling, profile)
+      const rings = resolve && !budget ? profile : 'quality'
+      const trimView = trim && reflection !== null ? visibility : undefined
+      const split = profile !== 'quality' && trimView && !budget && renderer.shadowMap.needsUpdate
+      if (split) {
+        trees.update(camera, windTime, height, undefined, reflection, true, rings)
+        drawSun(renderer, scene, camera)
+      }
+      const clip = !renderer.shadowMap.needsUpdate ? trimView : undefined
       try {
-        const reflected = clip ? clip.hide(camera, reflection) : reflection
-        const foreground = walking && walker.tactical ? () => hands(renderer, camera, now) : undefined
-        // Reconstruct the moving world, never the independent foreground.
-        // Preserve native samples for scopes, aiming and the equipment preview.
-        const resolve = !machang && trim && (!foreground || (!walker.preview && walker.zoom === 1))
-        const height = pass.frameHeight(renderer, camera, resolve, rippling)
-        trees.update(camera, windTime, height, clip?.skipTree, reflected)
+        const padded = pass.widen(
+          renderer,
+          scene,
+          camera,
+          !!foreground &&
+            reflection !== null &&
+            (!budget || reflection === undefined) &&
+            !walker.preview &&
+            !walker.match.contact &&
+            walker.match.playing !== 'shoot' &&
+            !clip?.nearWall(camera.position),
+          reflection !== undefined,
+        )
+        try {
+          const detail = padded === 'reuse'
+          const reflected = clip ? clip.hide(camera, detail ? undefined : reflection, detail ? 'detail' : 'main') : reflection
+          if (!split) trees.update(camera, windTime, height, clip?.skipTree, reflected, true, rings)
+        } finally {
+          if (padded) pass.narrow(camera)
+        }
         gardenVisible = !!garden && !trees.near() && !groundCover?.visible() && garden.inView(camera)
+        // Only slow the distant wind while the camera stays fixed. A
+        // nearby canopy, hedge, grass patch or active lake keeps its rate.
+        if (actors)
+          distant =
+            !animatedWater &&
+            reflection === undefined &&
+            !rippling &&
+            !trees.close() &&
+            !groundCover?.near() &&
+            !gardenVisible &&
+            !garden?.inView(camera)
         if (!foreground) rig?.park()
-        pass.draw(renderer, scene, camera, sunlight, foreground)
+        pass.draw(renderer, scene, camera, sunlight, foreground, deathAge, actors)
       } finally {
         clip?.restore()
       }
@@ -660,7 +797,7 @@ export async function loadScene(
       if (!machang) district(scene, maps.roof, maps.road, this.sunOffset, maps.branches, budget?.atlasEdge)
       if (budget) compactCampus(scene, budget)
       if (!machang) {
-        visibility = walkVisibility(scene, blocks)
+        visibility = walkVisibility(scene, blocks, !!budget)
         detail = projectedDetail(scene)
       }
     },
@@ -672,6 +809,7 @@ export async function loadScene(
       cars?.dispose()
       outer?.dispose()
       skyVolume?.dispose()
+      scratch?.dispose()
       pass.dispose()
       dispose()
     },

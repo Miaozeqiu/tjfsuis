@@ -17,6 +17,10 @@
 - 树木几何使用 Daniel Greenheck 的 [EZ-Tree](https://github.com/dgreenheck/ez-tree)，保留 [MIT 声明](public/game/real/ez-tree-license.txt)。天空、草地、树皮和道路等使用 [Poly Haven](https://polyhaven.com/license) 的 CC0 素材。
 - 马场道的《[工商学院教学楼2](https://commons.wikimedia.org/wiki/File:工商学院教学楼2.jpg)》由 TJArchi-Studio 拍摄，原图和由此裁切、透视校正的窗户与空调贴图采用 [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/)。
 
+## 体积烟雾
+
+[扩散与渲染代码](src/real3d/smoke/README.md)和[扰动场生成脚本](scripts/bake-smoke.mjs)基于 RudAns 的 [GTL-Render-VolumetricSmoke](https://github.com/RudAns/GTL-Render-VolumetricSmoke/tree/4b87fce5b7ad3ec7864260797103623dd4b9c231)，保留 [MIT 许可与署名](src/real3d/smoke/LICENSE.txt)。仓库中的 `worley.bin` 由脚本生成，可用 `node scripts/bake-smoke.mjs --check` 复核。
+
 ## 提交新素材
 
 请注明作者、来源页、允许的使用范围以及做过的裁切或改编。无法确认能否公开分发时，请保留在本地并提供独立可用的演示方案。不要提交账号、生产配置或包含他人个人信息的原图。

@@ -29,6 +29,8 @@ npm run dev
 
 公开版自带绘制的像素人物、植被、街景印刷品和简化道具。在线站点另配部分贴图、人物与文件动作。公开源码保留了[第一人称交互和本地模型导入](docs/first-person.md)，未附带第三方游戏原始素材包。
 
+打开[本地身法练习](http://127.0.0.1:5174/game/3d?map=binhai&at=阅新广场&scene=real&mode=cs2)，按 **4** 投掷烟雾弹、**J** 穿烟、**5** 投掷高爆弹。详见[人物阴影与互动烟雾](docs/real-match-effects.md)。桌面端可在实景菜单切换画质优先、均衡和帧率优先。
+
 ### 构建与检查
 
 ```bash
@@ -42,6 +44,8 @@ npm run preview
 npx playwright install chromium
 npm run test:campus
 npm run test:landscape
+npm run test:mobile
+npm run test:water
 npm run test:first-person
 ```
 

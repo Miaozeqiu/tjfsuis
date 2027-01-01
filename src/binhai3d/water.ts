@@ -1,8 +1,10 @@
 import * as T from 'three'
 import { Reflector } from 'three/addons/objects/Reflector.js'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
+import type { RenderProfile } from '../real3d/renderPolicy'
 import { shoreTexture } from './shore'
 import { lakeFrame } from './lakeFrame'
+import { lakeVisibility } from './lakeVisibility'
 import { lakeLitter, windWaves } from './windWaves'
 import { lakeOptics } from './lakeOptics'
 import { waterEffects } from './waterEffects'
@@ -347,6 +349,7 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
     mat.uniforms.waterLevel = { value: level }
     mat.uniforms.depthRow = { value: depthRow }
     mat.uniforms.eyeShift = { value: eyeShift }
+    mat.uniforms.trackShore = { value: false }
     mat.uniforms.reflectedDepth = { value: null }
   }
   mat.lights = true
@@ -382,7 +385,29 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
     pending = false
   let animate = false
   let reuse = false
-  function canReuse(camera: T.PerspectiveCamera) {
+  const lastSurface = new T.Matrix4()
+  let coverage: ReturnType<typeof lakeVisibility> | undefined
+  let measureSurface = false, screened = false, primeCoverage = false
+  // Only a rotation about a fixed eye preserves all reflected rays.
+  // Keep the ripple warp and filtering margin inside the old projection.
+  let guardX = 1 / 1.34, guardY = 1 / 1.3
+  const expandedVP = new T.Matrix4(), reflectionVP = new T.Matrix4()
+  const remap = new T.Matrix4(), corner = new T.Vector3()
+  const expandedFrustum = new T.Frustum()
+  let expanded = false, widen = false
+  const needsReflection = () => expanded || lightChanged || !previous.equals(vp)
+  function insideReflection(movement: number) {
+    // Bound the parallax at the nearest visible shore as well as the turn.
+    const drift = movement > 1e-4 ? 4 * movement / mirrorRange : 0
+    remap.copy(vp).invert().premultiply(reflectionVP)
+    for (let i = 0; i < 4; i++) {
+      // Keep at least .029 / .049 UV for shoreReflection and two texels for filtering.
+      corner.set(i & 1 ? 1 : -1, i & 2 ? 1 : -1, drift ? 1 : 0).applyMatrix4(remap)
+      if (Math.abs(corner.x) + drift > 0.935 || Math.abs(corner.y) + drift > 0.895) return false
+    }
+    return true
+  }
+  function canReuse(camera: T.PerspectiveCamera, constrained: boolean, tracking: boolean) {
     // The cached textureMatrix still projects onto the same water plane.
     // Bound drift at the closest visible bank, including rotations and zoom.
     // The real pass also has an opaque depth buffer. Even at the bank,
@@ -398,10 +423,36 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
           target.height * Math.abs(1 - reflectedLens.y / lens[5]),
         ) * 0.5
       const turn = reflectedAim.angleTo(camera.quaternion)
-      const shift = reflectedEye.distanceTo(camera.position) / mirrorRange
+      const movement = reflectedEye.distanceTo(camera.position)
+      if (expanded) {
+        const stable = movement < 1e-4 ||
+          (mirrorRange > 45 && movement < 0.47 && Math.abs(camera.position.y - reflectedEye.y) < 0.08)
+        return widen && stable && turn < 0.21 && zoom === 0 && insideReflection(movement)
+      }
+      const shift = movement / mirrorRange
       // Bound newly exposed edges inside the guard band. The depth warp
       // corrects a small translation, but cannot recover disoccluded objects.
       if (real) {
+        if (constrained && !mobile && target.width === 960) {
+          // Leave two texels for filtering inside shoreReflection's warp.
+          // A stationary frame always refreshes the exact projection.
+          const guard = Math.min(target.width * 0.029, target.height * 0.049) - 2
+          // On level ground parallax depends on the depth of the reflected
+          // object, not just the distance to the water under the bridge.
+          // Keep the angular guard. Rebuild on a jump or a large strafe
+          // that could reveal a previously hidden object behind a column.
+          const maxTravel = Math.min(0.55, 0.3 + Math.max(0, mirrorRange - 2) * 0.07)
+          if (
+            tracking && mirrorRange > 1.1 && movement < maxTravel &&
+            zoom + focal * 1.55 * turn < guard * 0.68
+          ) {
+            const { x, y, z } = camera.position
+            const axis = camera.matrixWorld.elements
+            const sideways = (x - reflectedEye.x) * axis[0] + (z - reflectedEye.z) * axis[2]
+            if (Math.abs(y - reflectedEye.y) < 0.1 && Math.abs(sideways) < 0.19) return true
+          }
+          return zoom + focal * (shift + 1.55 * turn) < guard && focal * shift < guard * 0.75
+        }
         return zoom + focal * (shift + 1.55 * turn) < 14 && focal * shift < 10
       }
       return zoom + focal * (shift + 1.55 * turn) < 0.92
@@ -410,9 +461,9 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
   }
   // Ripples still move on the GPU between camera or lighting changes.
   water.onBeforeRender = (renderer, world, camera, geometry, material, group) => {
-    const opaque = frame?.capture(renderer, camera, animate)
+    const opaque = frame?.capture(renderer, camera, animate && !screened)
     effects?.draw(renderer, camera, opaque)
-    if (mat.uniforms.clarity.value > 0 && (lightChanged || !previous.equals(vp))) {
+    if (mat.uniforms.clarity.value > 0 && needsReflection()) {
       const lens = camera.projectionMatrix.elements
       if (reuse) {
         if (real) {
@@ -468,7 +519,22 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
           })
         }
         if (flying) effects.spray.visible = false
-        renderReflection(renderer, world, camera, geometry, material, group)
+        const sx = lens[0], sy = lens[5]
+        if (widen) {
+          lens[0] *= guardX
+          lens[5] *= guardY
+        }
+        try {
+          renderReflection(renderer, world, camera, geometry, material, group)
+        } finally {
+          lens[0] = sx
+          lens[5] = sy
+        }
+        expanded = widen
+        if (expanded) {
+          reflectionVP.copy(expandedVP)
+          pending = true
+        }
       } finally {
         if (flying) effects.spray.visible = true
         for (const [o, count] of limited) o.count = count
@@ -502,10 +568,19 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
     // undefined = no mirror render, null = full mirror, otherwise keep
     // everything seen by either the camera or this reflection frustum.
     reflection() {
-      if (reuse || !mat.uniforms.clarity.value || (!lightChanged && previous.equals(vp))) return
+      if (reuse || !mat.uniforms.clarity.value || !needsReflection()) return
       return slice ?? null
     },
-    update(camera: T.PerspectiveCamera, refreshLight = false) {
+    update(camera: T.PerspectiveCamera, refreshLight = false, constrained = false, checkSurface = false,
+      profile: RenderProfile = checkSurface ? 'balanced' : 'quality') {
+      const shoreMotion = profile !== 'quality'
+      // Keep the native shader untouched for quality, the island view and
+      // mobile. Only change its variant when switching the graphics profile.
+      if (real && !mobile && !!mat.defines.TRACK_SHORE !== shoreMotion) {
+        if (shoreMotion) mat.defines.TRACK_SHORE = 1
+        else delete mat.defines.TRACK_SHORE
+        mat.needsUpdate = true
+      }
       pending = false
       eyeShift.set(0, 0, 0)
       if (refreshLight) lightChanged = true
@@ -537,20 +612,61 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
         : 0
       mat.uniforms.clarity.value = Math.max(near, lakeReflection)
       slice = undefined
+      widen = false
       if (
         real &&
         mat.uniforms.clarity.value &&
-        (lightChanged || !previous.equals(vp)) &&
+        needsReflection() &&
         !camera.view?.enabled &&
         !camera.filmOffset
       ) {
         mirrorView ??= waterView()
-        mirrorRange = mirrorView(frustum, vp, camera.position, crop, mirrorFrustum)
+        // Give distant reflections extra space while turning. Keep the
+        // old narrow guard at the bank. A stationary camera always returns
+        // to the native lens, and active ripples still update the probe.
+        const distant = mirrorRange > 54
+        const moving = reflectedEye.distanceToSquared(camera.position) >= 1e-8
+        widen = (profile === 'speed' || (profile === 'balanced' && distant)) &&
+          constrained && checkSurface && !mobile && configured && !lightChanged &&
+          !effects?.active && water.getRenderTarget().width === 960 && !lastSurface.equals(vp) &&
+          (distant || !moving) && (reflectedAim.angleTo(camera.quaternion) > 0.007 || (expanded && moving))
+        if (widen) {
+          guardX = 1 / (distant ? 1.61 : 1.34)
+          guardY = 1 / (distant ? 1.48 : 1.3)
+          expandedVP.copy(camera.projectionMatrix)
+          expandedVP.elements[0] *= guardX
+          expandedVP.elements[5] *= guardY
+          expandedVP.multiply(camera.matrixWorldInverse)
+          expandedFrustum.setFromProjectionMatrix(expandedVP)
+        }
+        mirrorRange = mirrorView(widen ? expandedFrustum : frustum, widen ? expandedVP : vp,
+          camera.position, crop, mirrorFrustum)
         if (Number.isFinite(mirrorRange)) slice = mirrorFrustum
         else mat.uniforms.clarity.value = 0
         animate = mirrorRange < 88
       }
-      reuse = mat.uniforms.clarity.value > 0 && canReuse(camera)
+      // Keep drawing the water itself. Only switch to its existing distant
+      // optics when foliage or buildings hide all but isolated glints.
+      // Recheck with a stable projection when movement stops.
+      const canMeasure = real && !mobile && checkSurface
+      measureSurface = canMeasure && constrained && !lightChanged &&
+        !effects?.active && !vp.equals(lastSurface) && mirrorRange > 9 && mat.uniforms.clarity.value > 0
+      lastSurface.copy(vp)
+      // Link the visibility shader during the first draw. Otherwise the
+      // first step towards the water must wait for a new GPU program.
+      primeCoverage = canMeasure && !coverage
+      if (primeCoverage) coverage = lakeVisibility(map, level)
+      screened = coverage?.screened(camera, measureSurface) ?? false
+      if (screened) {
+        mat.uniforms.clarity.value = 0
+        pending = true
+      }
+      const tracking = canMeasure && constrained && !effects?.active && mirrorRange < 20
+      reuse = mat.uniforms.clarity.value > 0 && canReuse(camera, constrained, tracking)
+      if (real) mat.uniforms.trackShore.value = reuse && tracking
+    },
+    observe(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, depth: T.Texture, shift?: T.Vector2) {
+      if (measureSurface || primeCoverage) coverage?.submit(renderer, camera, depth, shift)
     },
     animate(dt: number) {
       mat.uniforms.seconds.value += dt
@@ -559,6 +675,7 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
     dispose() {
       effects?.dispose()
       frame?.dispose()
+      coverage?.dispose()
       waves?.dispose()
       litter?.dispose()
       map.dispose()

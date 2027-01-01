@@ -181,9 +181,9 @@ export function createBounce(uniforms: {
   const quad = new FullScreenQuad(material)
   return {
     texture: target.texture,
-    draw(renderer: T.WebGLRenderer) {
+    draw(renderer: T.WebGLRenderer, divisor = 2) {
       const size = uniforms.size.value
-      target.setSize(Math.ceil(size.x / 2), Math.ceil(size.y / 2))
+      target.setSize(Math.ceil(size.x / divisor), Math.ceil(size.y / divisor))
       renderer.setRenderTarget(target)
       quad.render(renderer)
     },

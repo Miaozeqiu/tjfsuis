@@ -63,6 +63,17 @@ export function visibleTiles(mesh: T.Mesh) {
   const source = mesh.geometry
   const { tiles, index } = mesh.name === 'campus-terrain' ? landscape(source) : strips(source)
   for (const { box } of tiles) box.applyMatrix4(mesh.matrixWorld).expandByScalar(0.015)
+  // Keep the original run order, including coplanar trim. One coarse
+  // rejection saves ten frustum and building tests along long facades.
+  const stride = 10
+  const bounds: T.Box3[] = []
+  if (tiles.length >= 48) {
+    for (let i = 0; i < tiles.length; i += stride) {
+      const box = new T.Box3()
+      for (let j = i; j < Math.min(tiles.length, i + stride); j++) box.union(tiles[j].box)
+      bounds.push(box)
+    }
+  }
   const part = new T.BufferGeometry()
   for (const [name, attr] of Object.entries(source.attributes)) part.setAttribute(name, attr)
   if (!source.boundingSphere) source.computeBoundingSphere()
@@ -83,7 +94,16 @@ export function visibleTiles(mesh: T.Mesh) {
     const ranges = reflected ? lake : main
     const pool = pools[reflected ? 1 : 0]
     ranges.length = 0
-    for (const tile of tiles) {
+    let end = 0, group = 0
+    for (let i = 0; i < tiles.length; i++) {
+      if (bounds.length && i === end) {
+        end += stride
+        if (!visible(bounds[group++])) {
+          i = end - 1
+          continue
+        }
+      }
+      const tile = tiles[i]
       if (!visible(tile.box)) continue
       if (!last || tile.start - last.start - last.count > 3072) {
         last = pool[ranges.length] ??= { start: 0, count: 0, materialIndex: 0 }

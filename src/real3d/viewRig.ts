@@ -1,4 +1,6 @@
 import * as T from 'three'
+import { warmPrograms } from './warmPrograms'
+import { lowerLens } from './lowerLens'
 import type { FirstPerson } from './firstPerson'
 import type { FieldKit } from './kit/rack'
 import type { Equipment } from './kit/equipment'
@@ -45,12 +47,14 @@ export function viewRig(
   const project = kit.project
   const scene = new T.Scene()
   const camera = new T.PerspectiveCamera(52, 1, 0.35, 185)
-  const target = new T.WebGLRenderTarget(1, 1, {
+  const full = new T.WebGLRenderTarget(1, 1, {
     type: background.texture.type,
     samples: background.samples,
     depthTexture: new T.DepthTexture(1, 1, T.UnsignedIntType),
   })
-  target.texture.colorSpace = background.texture.colorSpace
+  full.texture.colorSpace = background.texture.colorSpace
+  const fits = match && !kit.budget ? lowerLens() : undefined
+  let cropped: T.WebGLRenderTarget | undefined
   const projection = new T.Vector3()
   const size = new T.Vector2()
   const key = new T.DirectionalLight(sun.color, sun.intensity)
@@ -92,6 +96,7 @@ export function viewRig(
   const attached = [...kit.personal.values()]
   const inverse = new T.Quaternion(),
     lightDirection = new T.Vector3()
+  let priming: AbortController | undefined
   let last = 0,
     settling = false
   return {
@@ -103,7 +108,8 @@ export function viewRig(
     },
     park() {
       if (!last) return
-      target.setSize(1, 1)
+      full.setSize(1, 1)
+      cropped?.setSize(1, 1)
       settling = false
       last = 0
     },
@@ -111,12 +117,12 @@ export function viewRig(
       renderer: T.WebGLRenderer, world: T.PerspectiveCamera, w: FirstPerson, now: number, reduced: boolean,
       depth: T.Texture = background.depthTexture!, sampleShift?: T.Vector2,
     ) {
+      const previousWidth = size.x, previousHeight = size.y
       renderer.getDrawingBufferSize(size)
-      if (size.x !== target.width || size.y !== target.height) {
-        // Keep the entire foreground at display resolution. On large buffers
-        // halve only its edge samples, leaving alpha-tested greenery alone.
-        target.setSize(size.x, size.y)
-        target.samples = size.x * size.y >= 1_600_000 ? Math.min(2, background.samples) : background.samples
+      if (previousWidth !== size.x || previousHeight !== size.y) {
+        // Drop storage for the inactive height too on a window resize.
+        full.setSize(1, 1)
+        cropped?.setSize(1, 1)
       }
       // Reframe only the viewmodel when the fitting panel takes up space.
       // The campus keeps the same lens and stays still behind it.
@@ -136,7 +142,9 @@ export function viewRig(
       if (match) {
         const bob = reduced || w.preview ? undefined : w.viewBob
         mount.position.set(bob?.x ?? 0, bob?.y ?? 0, bob?.z ?? 0)
-        mount.rotation.set(bob?.pitch ?? 0, 0, bob?.roll ?? 0)
+        const motion = 1 - T.MathUtils.smoothstep(w.aim, 0, .23)
+        mount.position.multiplyScalar(motion)
+        mount.rotation.set((bob?.pitch ?? 0) * motion, 0, (bob?.roll ?? 0) * motion)
       }
       project?.effects?.step(
         w.match,
@@ -158,6 +166,17 @@ export function viewRig(
       last = now
       const previous = renderer.getRenderTarget()
       const alpha = renderer.getClearAlpha()
+      // The lower half uses the exact original pixel grid. Keep the
+      // other target available for actions without reallocation.
+      const half = fits && fromFile && !w.preview && !w.aim &&
+        size.x * size.y >= 960000 && size.x * size.y <= 3700000 && fits(scene, camera, size.y)
+      const target = half ? (cropped ??= full.clone()) : full
+      const height = half ? size.y / 2 : size.y
+      if (size.x !== target.width || height !== target.height) {
+        target.setSize(size.x, height)
+        target.viewport.set(0, 0, size.x, size.y)
+        target.samples = size.x * size.y >= 1_600_000 ? Math.min(2, background.samples) : background.samples
+      }
       const pending = renderer.shadowMap.needsUpdate
       try {
         // The small dynamic shadow map must not dirty the static campus.
@@ -165,6 +184,13 @@ export function viewRig(
         renderer.setRenderTarget(target)
         renderer.setClearAlpha(0)
         renderer.render(scene, camera)
+        if (!priming && project?.effects && !reduced && !kit.budget?.lite) {
+          priming = new AbortController()
+          const effects = project.effects
+          void warmPrograms(renderer, priming.signal, () => effects.compile(renderer, camera, scene)).catch(error => {
+            if (import.meta.env.DEV) console.warn('Weapon effects precompile skipped', error)
+          })
+        }
       } finally {
         renderer.shadowMap.needsUpdate = pending
         renderer.setClearAlpha(alpha)
@@ -173,6 +199,7 @@ export function viewRig(
       projection.set(camera.near, 1 - camera.near / camera.far, 0.5 * size.y * camera.projectionMatrix.elements[5])
       return {
         colour: target.texture,
+        half,
         depth: target.depthTexture!,
         projection,
         focus: w.aim,
@@ -184,9 +211,11 @@ export function viewRig(
       }
     },
     dispose() {
+      priming?.abort()
       project?.detach()
       for (const model of attached) model.detach()
-      target.dispose()
+      full.dispose()
+      cropped?.dispose()
       key.shadow.dispose()
       const materials = new Set<T.Material>(),
         geos = new Set<T.BufferGeometry>()

@@ -15,6 +15,7 @@ import campusClock from '../binhai3d/campusClock.svg?inline'
 import type MapDialog from '../binhai3d/CampusMap.vue'
 import { prepareCampus, start, type State, type CampusPlan } from '../binhai3d/tour'
 import type { Friend } from '../binhai3d/plush'
+import { renderProfile, type RenderProfile } from '../real3d/renderPolicy'
 import { pixelName, resolvePlace } from '../campus/views'
 import { places as binhaiPlaces, type View } from '../binhai3d/routes'
 
@@ -51,10 +52,18 @@ const actor = computed(() => state.avatar ?? params.get('actor') ?? undefined)
 // Keep jump preferences local to first-person practice. Private browsing
 // can disable storage; the switches still work for the current visit.
 if (real) {
+  if (!machang && !visit?.budget) state.graphics = 'balanced'
   try {
     state.manualHop = localStorage.getItem('campus.cs2.manualHop') === '1'
     state.wheelJump = localStorage.getItem('campus.cs2.wheelJump') === '1'
+    if (state.graphics) state.graphics = renderProfile(localStorage.getItem('campus.real.graphics'))
   } catch { /* Use defaults */ }
+}
+function changeGraphics(profile: RenderProfile) {
+  state.graphics = profile
+  try {
+    localStorage.setItem('campus.real.graphics', profile)
+  } catch { /* Session only */ }
 }
 const destination = computed(() => ({
   path: '/game/3d',
@@ -512,6 +521,7 @@ onBeforeUnmount(() => {
       :choosing="choosing"
       :help="menuPage === 'help'"
       @choose="chooseFriend"
+      @graphics="changeGraphics"
       @action="menuAction"
     />
     <button class="mini panel" @click="open" title="打开校园平面图 (M)" aria-keyshortcuts="M" aria-label="打开校园平面图" v-show="!state.overview">

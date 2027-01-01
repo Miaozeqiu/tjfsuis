@@ -1,0 +1,81 @@
+// Standalone build, including the model-only path with no firing tracks.
+// Inspect WebGL submissions instead of introducing a game-only testing API.
+async page => {
+  const errors = []
+  page.on('pageerror', e => errors.push(e.message))
+  page.on('console', m => {
+    if (m.type() === 'error' || /GL_INVALID|INVALID_OPERATION|incomplete framebuffer/i.test(m.text()))
+      errors.push(m.text().slice(0, 180))
+  })
+  await page.setViewportSize({ width: 1100, height: 730 })
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await page.addInitScript(() => {
+    const gl = WebGL2RenderingContext.prototype
+    const locate = gl.getUniformLocation
+    const write = gl.uniform1i
+    const names = new WeakMap()
+    const sample = (window.practice = { body: 0, plume: false, trace: 0, blast: 0, filled: false, clear: false })
+    gl.getUniformLocation = function (program, name) {
+      const loc = locate.call(this, program, name)
+      if (loc && ['numTraces', 'numBlasts', 'smoking'].includes(name)) names.set(loc, name)
+      return loc
+    }
+    gl.uniform1i = function (loc, n) {
+      switch (names.get(loc)) {
+        case 'smoking':
+          if (n) sample.plume = true
+          else if (sample.blast) sample.clear = true
+          break
+        case 'numTraces':
+          sample.trace = Math.max(sample.trace, n)
+          if (sample.trace && !n) sample.filled = true
+          break
+        case 'numBlasts':
+          sample.blast = Math.max(sample.blast, n)
+          break
+      }
+      return write.call(this, loc, n)
+    }
+    const events = (window.__THREE_DEVTOOLS__ = new EventTarget())
+    events.addEventListener('observe', ({ detail: renderer }) => {
+      if (!renderer.isWebGLRenderer) return
+      const draw = renderer.render
+      renderer.render = function (scene, camera) {
+        if (camera.isOrthographicCamera && scene.children.some(o => o.name === 'body-shadow')) sample.body++
+        return draw.apply(this, arguments)
+      }
+    })
+  })
+  await page.goto(new URL('/game/3d?map=binhai&at=阅新广场&scene=real&mode=cs2', page.url()).href)
+  await page.locator('.tour.strafe:not(:has(.loading)) .match .belt').waitFor({ timeout: 90000 })
+  const wait = (test, timeout = 8000) => page.waitForFunction(test, undefined, { timeout })
+  try {
+    await wait(() => window.practice.body)
+    await page.keyboard.press('Escape')
+    const options = page.getByRole('group', { name: '实景画面偏好' })
+    for (const name of ['画质优先', '帧率优先', '均衡']) {
+      const option = options.getByRole('button', { name })
+      await option.click()
+      if ((await option.getAttribute('aria-pressed')) !== 'true') throw Error('Graphics control ' + name)
+    }
+    await page.getByRole('button', { name: /继续漫游/ }).click()
+    await page.keyboard.press('4')
+    await wait(() => window.practice.plume, 20000)
+    await page.waitForTimeout(950)
+    await page.keyboard.press('j')
+    await wait(() => window.practice.trace)
+    await wait(() => window.practice.filled)
+    await page.keyboard.press('5')
+    await wait(() => window.practice.blast, 14000)
+    await page.keyboard.press('t')
+    await wait(() => window.practice.clear && !document.querySelector('.tour.strafe'))
+    const health = await page.locator('canvas.viewport').evaluate(node => {
+      const gl = node.getContext('webgl2')
+      return !gl.isContextLost() && !gl.getError()
+    })
+    if (!health || errors.length) throw Error('WebGL error ' + errors.join(', '))
+    return await page.evaluate(() => window.practice)
+  } catch (error) {
+    throw Error(error + ' ' + JSON.stringify(await page.evaluate(() => window.practice)) + ' ' + errors.join(', '))
+  }
+}
