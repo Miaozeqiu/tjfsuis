@@ -1,4 +1,4 @@
-// Standalone build, including the model-only path with no firing tracks.
+// Standalone practice supports the bundled arsenal and the model-only fallback.
 // Inspect WebGL submissions instead of introducing a game-only testing API.
 async page => {
   const errors = []
@@ -64,13 +64,35 @@ async page => {
       if ((await option.getAttribute('aria-pressed')) !== 'true') throw Error('Graphics control ' + name)
     }
     await page.getByRole('button', { name: /继续漫游/ }).click()
-    await page.keyboard.press('4')
+    const arsenal = await page.locator('.match .open-library').count()
+    let readyAt = 0
+    async function toss(id) {
+      if (!arsenal) return page.keyboard.press(id === 59 ? '4' : '5')
+      await page.keyboard.press('b')
+      const library = page.getByRole('dialog', { name: '武器库' })
+      await library.locator('nav button').filter({ hasText: '投掷物' }).click()
+      await library.locator('.entry[data-id="' + id + '"]').click()
+      // In solo play the library pauses the smoke simulation while the
+      // shared utility slot continues to recharge in wall-clock time.
+      const seconds = parseInt(await library.locator('aside dd').first().innerText(), 10)
+      if (!Number.isFinite(seconds)) throw Error('Missing utility cooldown')
+      if (Date.now() < readyAt) await page.waitForTimeout(readyAt - Date.now())
+      await library.locator('.apply').click()
+      await page.locator('.match[data-weapon="' + id + '"]').waitFor({ timeout: 12000 })
+      await page.locator('.match .ammo strong').filter({ hasText: /^1$/ }).waitFor({ timeout: 4000 })
+      await page.keyboard.down('x')
+      await page.locator('.match .empty').filter({ hasText: '松开投掷' }).waitFor({ timeout: 3000 })
+      await page.keyboard.up('x')
+      await page.locator('.match[data-weapon="0"]').waitFor({ timeout: 5000 })
+      readyAt = Date.now() + seconds * 1000
+    }
+    await toss(59)
     await wait(() => window.practice.plume, 20000)
     await page.waitForTimeout(950)
     await page.keyboard.press('j')
     await wait(() => window.practice.trace)
     await wait(() => window.practice.filled)
-    await page.keyboard.press('5')
+    await toss(57)
     await wait(() => window.practice.blast, 14000)
     await page.keyboard.press('t')
     await wait(() => window.practice.clear && !document.querySelector('.tour.strafe'))

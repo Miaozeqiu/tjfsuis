@@ -44,3 +44,18 @@ test-results/
 /public/game/real/G06.jpg
 /public/game/real/P36.jpg
 /public/game/real/P41.jpg
+
+# Keep game installations and editor exports out of the repository.
+CS2-Assets/
+steamapps/
+*.vpk
+*.vpk.*
+*.vmdl_c
+*.vtex_c
+*.vanim_c
+*.vsnd_c
+*.vmesh_c
+*.vphys_c
+*.fbx
+*.dmx
+/cs2-runtime-*.zip

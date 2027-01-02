@@ -32,7 +32,7 @@ export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const base = env.VITE_ASSET_BASE || '/'
   const publicDir = path.resolve(root, env.CAMPUS_PUBLIC_DIR || 'public')
-  const projectDir = path.resolve(root, env.CAMPUS_PROJECT_DIR || 'src/real3d/kit/project.local')
+  const projectDir = path.resolve(root, env.CAMPUS_PROJECT_DIR || 'assets/cs2')
   const kitDir = path.resolve(root, env.CAMPUS_KIT_DIR || 'src/real3d/kit/samples')
 
   return {

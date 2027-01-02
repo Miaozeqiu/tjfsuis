@@ -41,6 +41,6 @@ npm run test:standalone -- --preview
 npm run test:campus
 ```
 
-`test:standalone` 检查三个场景、带房间码的旧链接、菜单、快捷键和网络请求。`--preview` 检查已有的 `dist/`，先用默认配置重新构建。`test:campus` 覆盖场景切换、地图导航、大厅和水面。已安装 Chromium 时可通过 `CHROMIUM_EXECUTABLE_PATH` 指定可执行文件。
+`test:standalone` 检查三个场景、带房间码的旧链接、菜单、快捷键和网络请求，也会验证 CS2 第一人称模型按需加载。`--preview` 检查已有的 `dist/`，先用默认配置重新构建。`test:campus` 覆盖场景切换、地图导航、大厅和水面。已安装 Chromium 时可通过 `CHROMIUM_EXECUTABLE_PATH` 指定可执行文件。
 
 多人房间使用独立的碰撞数据。前端开发和上述检查都不需要房间服务。需要联调或导出碰撞时，见[可选服务说明](online.md)。

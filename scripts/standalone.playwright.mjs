@@ -21,6 +21,11 @@ try {
   })
   const page = await browser.newPage({ locale: 'zh-CN', serviceWorkers: 'block', reducedMotion: 'reduce' })
   const errors = []
+  const runtimeRequests = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (/\/(viewmodels|kit-sounds)(-[^/]+)?\.(glb|bin)$/.test(path)) runtimeRequests.push(path)
+  })
   page.on('pageerror', error => errors.push(error.message))
   page.on('response', response => {
     if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`)
@@ -72,6 +77,11 @@ try {
     assert.deepEqual(errors, [])
     console.log(scene, 'ready, single player only')
   }
+  assert.deepEqual(runtimeRequests, [], 'Walking should not load the CS2 rig or sounds')
+  await page.goto(origin + '/game/3d?map=binhai&scene=real&mode=cs2&at=阅新广场')
+  await page.locator('.tour:not(:has(.loading)) .match .open-library').waitFor({ timeout: 90000 })
+  assert.ok(runtimeRequests.some(path => path.endsWith('.glb')), 'CS2 should load the bundled rig')
+  console.log('CS2 runtime ready, loaded on demand')
   await page.close()
   assert.deepEqual(errors, [])
   console.log('No API, room or external requests')

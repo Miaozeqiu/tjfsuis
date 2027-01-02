@@ -29,9 +29,9 @@ npm run dev
 
 默认进入单人模式，可以直接[试改阅新广场](docs/map-development.md)。源码包含[联机客户端](src/online/)，配置[可选服务](docs/online.md)后可在 3D 场景加入房间。
 
-公开版自带绘制的像素人物、植被、街景印刷品和简化道具。在线站点另配部分贴图、人物与文件动作。公开源码保留了[第一人称交互和本地模型导入](docs/first-person.md)，未附带第三方游戏原始素材包。
+仓库自带像素人物、植被、街景印刷品、简化道具和[转换好的 CS2 运行素材](assets/cs2/)。克隆后即可使用同一套模型、动作和音效，无需单独下载或转换。游戏原始文件留在本机。参见[运行包校验与 CS2 原始文件获取方法](docs/cs2-assets.md)和[第一人称操作与模型导入](docs/first-person.md)。
 
-打开[本地身法练习](http://127.0.0.1:5174/game/3d?map=binhai&at=阅新广场&scene=real&mode=cs2)，按 **4** 投掷烟雾弹、**J** 穿烟、**5** 投掷高爆弹。详见[人物阴影与互动烟雾](docs/real-match-effects.md)。桌面端可在实景菜单切换画质优先、均衡和帧率优先。
+打开[本地身法练习](http://127.0.0.1:5174/game/3d?map=binhai&at=阅新广场&scene=real&mode=cs2)，按 **B** 打开武器库，在「投掷物」里装备烟雾弹，按住 **X** 后松开低抛，切回主武器按 **J** 穿烟。详见[人物阴影与互动烟雾](docs/real-match-effects.md)。桌面端可在实景菜单切换画质优先、均衡和帧率优先。
 
 ### 构建与检查
 
@@ -52,7 +52,7 @@ npm run test:water
 npm run test:first-person
 ```
 
-校园检查覆盖像素界面、旧链接跳转、滨海地图、伙伴菜单、模型装配、门厅往返和水面反射。可通过 `CHROMIUM_EXECUTABLE_PATH` 指向已安装的 Chromium。第一人称检查会标出依赖可选素材包的项目。
+校园检查覆盖像素界面、旧链接跳转、滨海地图、伙伴菜单、模型装配、门厅往返和水面反射。可通过 `CHROMIUM_EXECUTABLE_PATH` 指向已安装的 Chromium。`npm run check:cs2` 校验运行素材，构建后可用 `npm run check:cs2 -- --dist` 检查产物。
 
 `npm run test:landscape` 检查草叶裁剪、树根与道路的边界、树冠和光照、车轮转向与着地、篮圈高度和挂网位置。在开发服务器上可对照[湖畔树林](http://127.0.0.1:5174/game/3d?map=binhai&scene=real&at=映清湖&view=avenue)、[南门草坪](http://127.0.0.1:5174/game/3d?map=binhai&scene=real&at=学府路南门&view=grass)、[停车区](http://127.0.0.1:5174/game/3d?map=binhai&scene=real&at=篮球场&view=car)和[篮筐近景](http://127.0.0.1:5174/game/3d?map=binhai&scene=real&at=篮球场&view=rim)。
 

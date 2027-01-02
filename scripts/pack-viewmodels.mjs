@@ -11,7 +11,7 @@ import assert from 'node:assert/strict'
 
 const source = new URL('../vendor/CS2-Assets/', import.meta.url)
 if (!existsSync(source)) {
-  throw Error('Missing optional source kit in vendor/CS2-Assets/. Run npm run dev to use the included sample props.')
+  throw Error('Missing optional source kit in vendor/CS2-Assets/. Run npm run dev to use the checked-in runtime.')
 }
 const folder = new URL('../src/real3d/kit/project.local/', import.meta.url)
 const name = 'viewmodels.glb'
