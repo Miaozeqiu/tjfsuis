@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="306" height="22" viewBox="0 0 306 22" role="img">
+  <title>Vue 3 · TypeScript · Three.js · WebGL 2</title>
+  <g font-family="Verdana, DejaVu Sans, sans-serif" font-weight="600" font-size="11" text-anchor="middle" fill="white">
+    <rect width="56" height="22" rx="4" fill="#177755"/><text x="28" y="15">Vue 3</text>
+    <rect x="62" width="90" height="22" rx="4" fill="#2763A5"/><text x="107" y="15">TypeScript</text>
+    <rect x="158" width="68" height="22" rx="4" fill="#344458"/><text x="192" y="15">Three.js</text>
+    <rect x="232" width="74" height="22" rx="4" fill="#a64430"/><text x="269" y="15">WebGL 2</text>
+  </g>
+</svg>
