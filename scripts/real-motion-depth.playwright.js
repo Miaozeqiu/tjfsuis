@@ -4,6 +4,7 @@ async page =>
   page.evaluate(async () => {
     const T = await import('/scripts/graphics.mjs')
     const { landscapeShift } = await import('/src/real3d/shift.ts')
+    const { landscapeBudget } = await import('/src/real3d/renderPolicy.ts')
     const renderer = new T.WebGLRenderer()
     const gl = renderer.getContext()
     if (!renderer.extensions.has('EXT_color_buffer_float')) {
@@ -39,24 +40,36 @@ async page =>
     const net = box(clip, 0x00ff00, 0.3, -1.3, 0.077, 'basket-cord')
     const canopy = box(world, 0x00ff00, 1.06, -1.4, 0.08, 'south-fabric')
     const leaves = box(world, 0x00ff00, 0.85, -1.5, 0.1, 'foliage-2-lod0')
+    const rails = [
+      box(world, 0x00ff00, -0.25, -2.6, 0.08, 'lake-timber'),
+      box(clip, 0x00ff00, 0.25, -2.6, 0.05, 'lake-timber'),
+    ]
+    for (const post of rails) {
+      post.position.y = 0.7
+      post.userData.live = 0
+      post.onBeforeRender = (_, scene) => {
+        if (scene.name !== 'LiveForeground') throw Error('Lakeside post was baked into a moving frame')
+        post.userData.live++
+      }
+    }
     const hidden = box(clip, 0xff00ff, -0.86, -1.4, 0.2, 'arbour-leaves')
     hidden.visible = false
     const cache = landscapeShift()
-    const pixels = new Uint8Array(w * h * 4)
+    let pixels = new Uint8Array(w * h * 4)
     let full = 0,
       ticks = 0
     let now = 0
     const clock = Object.getOwnPropertyDescriptor(performance, 'now')
     Object.defineProperty(performance, 'now', { configurable: true, value: () => now })
     column.onBeforeRender = () => full++
-    function draw(time, reuse, fast = false) {
+    function draw(time, reuse, fast = false, busy = false, samples = 0) {
       ticks++
       const before = full
       camera.updateMatrixWorld()
       const lens = camera.projectionMatrix.clone(),
         inverse = camera.projectionMatrixInverse.clone()
       now = time
-      if (cache.plan(renderer, world, camera, surface, fast) !== reuse)
+      if (cache.plan(renderer, world, camera, surface, landscapeBudget(fast, busy), time, samples) !== reuse)
         throw Error('Wrong visibility plan at ' + time)
       cache.draw(renderer, world, camera, actors, surface, fast)
       if (full - before !== Number(!reuse)) throw Error('Wrong capture count at ' + time)
@@ -101,6 +114,7 @@ async page =>
       leaves.position.x = 0.49
       draw(12, true)
       finish()
+      if (rails.some(post => post.userData.live !== 2)) throw Error('Lost a lake railing on reuse')
       expect({ position: was }, -1, 'Ghost')
       expect(actor, 2, 'Player leaked through column')
       expect(net, 1, 'Stale instanced net')
@@ -190,6 +204,68 @@ async page =>
         expect({ position: point }, 2, 'Missing foreground edge on approach')
       }
       draw(366, false, true)
+      // Slow frames in balanced must age from the last actual draw.
+      // At 40 Hz the third reuse would exceed both age and count.
+      cache.invalidate()
+      camera.position.z = 0
+      draw(400, false, false, true)
+      camera.position.z -= 0.136
+      draw(425, true, false, true)
+      camera.position.z -= 0.136
+      draw(450, true, false, true)
+      camera.position.z -= 0.136
+      draw(475, false, false, true)
+      camera.position.z -= 0.212
+      draw(508, true, false, true)
+      expect(actor, 2, 'Slow step uncovered the player behind the pillar')
+      // A cropped straight capture has no fresh texels to the sides.
+      // A reversal still inside the short distance must recapture.
+      camera.position.z -= 0.182
+      draw(541, false, false, true)
+      camera.position.z += 0.065
+      draw(557, false, false, true)
+      camera.position.z += 0.215
+      draw(590, false, false, true)
+      camera.position.z -= 0.27
+      draw(640, true, false, true)
+      camera.position.z -= 0.01
+      draw(643, false, false, true)
+      // A 30 Hz turn through a 74-degree vertical lens must stay inside
+      // the guard on both axes. A fresh turn in the other direction cannot.
+      camera.rotation.set(-0.2, 0, 0, 'YXZ')
+      camera.fov = 74
+      camera.aspect = 16 / 9
+      camera.updateProjectionMatrix()
+      surface.setSize(960, 540)
+      pixels = new Uint8Array(surface.width * surface.height * 4)
+      camera.rotation.y -= 0.055
+      draw(700, false, false, true)
+      camera.rotation.y -= 0.055
+      draw(733, true, false, true)
+      camera.rotation.y += 0.12
+      draw(766, false, false, true)
+      // A small off-axis lens shift fits the padding, but changes the
+      // sampling grid. Never borrow a frame from a different optical centre.
+      camera.filmOffset = 0.04
+      camera.updateProjectionMatrix()
+      draw(778, false)
+      draw(790, true)
+      camera.filmOffset = 0
+      camera.updateProjectionMatrix()
+      draw(796, false)
+      // Keep the lens, viewport and colour format unchanged. Only a
+      // new coverage mode should interrupt this short run of reuse.
+      const counts = format => gl.getInternalformatParameter(gl.RENDERBUFFER, format, gl.SAMPLES)
+      const supported = counts(gl.RGBA16F)
+      const pair = [2, 4].find(n => supported.includes(n) && counts(gl.DEPTH_COMPONENT24).includes(n))
+      if (pair) {
+        const allocated = renderer.info.memory.textures
+        draw(802, false, false, false, pair)
+        draw(808, true, false, false, pair)
+        draw(814, false)
+        draw(820, true)
+        if (renderer.info.memory.textures !== allocated) throw Error('Coverage switch retained textures')
+      }
       return { ticks, full }
     } finally {
       if (clock) Object.defineProperty(performance, 'now', clock)
@@ -197,7 +273,7 @@ async page =>
       cache.dispose()
       renderer.setRenderTarget(null)
       surface.dispose()
-      for (const item of [actor, net, leaves, hidden, column, canopy]) item.material.dispose()
+      for (const item of [actor, net, leaves, hidden, column, canopy, ...rails]) item.material.dispose()
       cube.dispose()
       renderer.dispose()
     }

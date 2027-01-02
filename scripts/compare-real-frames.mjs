@@ -11,6 +11,8 @@ const current = fileURLToPath(new URL('../', import.meta.url))
 // For a comparison with a build predating player shadows, isolate the
 // unchanged campus and viewmodel. The default includes the new silhouette.
 const omitCaster = process.argv.includes('--no-player-shadow')
+const sameProfile = process.argv.includes('--same-profile')
+const turn = process.argv.includes('--turn')
 const lens = process.argv[2] === '--lens'
 if (!lens && (!process.argv[2] || resolve(process.argv[2]) === resolve(current)))
   throw Error('Pass the other frontend directory as the baseline')
@@ -103,9 +105,17 @@ if (lens) {
 }
 const moderate = process.argv.includes('--moderate')
 const pressure = moderate || process.argv.includes('--pressure')
+if (turn && (!pressure || extra.length)) throw Error('Use --turn with --pressure or --moderate alone')
 if (['--pressure', '--moderate', '--full-hd'].filter(flag => process.argv.includes(flag)).length > 1)
   throw Error('Choose --full-hd, --moderate or --pressure')
-if (pressure || process.argv.includes('--full-hd')) {
+if (turn) {
+  // Enter a turn with a warm background, reverse, then stop. Include
+  // both the saved-camera frame and the first frame seen from each side.
+  extra.push({
+    label: 'full-hd-turn', route: ['plaza', 'south', 'lake'],
+    frames: [23, 24, 25, 28, 29, 30, 33, 34, 35], pressure,
+  })
+} else if (pressure || process.argv.includes('--full-hd')) {
   // Only the pressure report allows different sample counts. Keep the
   // original strict Full HD check for otherwise identical pipelines.
   // At 20 ms both builds use 89% of native width. Capture that common
@@ -130,7 +140,8 @@ async function prepare([label, interval, graphics, consecutive, fullLens, omitCa
   const sweep = label === 'presets'
   const optic = label.startsWith('full-hd-optic-') ? label.slice('full-hd-optic-'.length) : null
   const controls = label === 'full-hd-controls'
-  const equipped = controls || label === 'first-person' || label === 'full-hd-gear' || !!optic
+  const turning = label === 'full-hd-turn'
+  const equipped = controls || turning || label === 'first-person' || label === 'full-hd-gear' || !!optic
   const { start } = await import('/src/binhai3d/tour.ts')
   const { loadScene } = await import('/src/real3d/index.ts')
   const { mobileBudget } = await import('/src/real3d/mobile.ts')
@@ -152,16 +163,20 @@ async function prepare([label, interval, graphics, consecutive, fullLens, omitCa
     return -1
   }
   const render = photo.render
-  let observing = false
+  let observing = false, camera
   window.sizes = { cropped: 0, normal: 0 }
   photo.render = (...args) => {
+    if (turning) camera = args[2]
     if (controls && !observing) {
       observing = true
       const renderer = args[0]
       const pass = renderer.render
       renderer.render = function(scene, camera) {
         const target = this.getRenderTarget()
-        if (target && target.width === canvas.width && target.viewport.w === canvas.height && target.samples === 2) {
+        // The two foreground heights have the same lens. Coverage varies
+        // with the preset and hardware, so identify the rig by its camera.
+        if (scene.isScene && camera.isPerspectiveCamera && camera.far === 185 &&
+            target?.width === canvas.width && target.viewport.w === canvas.height) {
           window.sizes[target.height * 2 === canvas.height ? 'cropped' : 'normal']++
         }
         return pass.call(this, scene, camera)
@@ -213,8 +228,8 @@ async function prepare([label, interval, graphics, consecutive, fullLens, omitCa
         clientY: 380 + y,
       }),
     )
-  const key = type =>
-    dispatchEvent(new KeyboardEvent(type, { key: 'w', code: 'KeyW', bubbles: true, cancelable: true }))
+  const key = (type, code = 'KeyW') =>
+    dispatchEvent(new KeyboardEvent(type, { key: code === 'KeyW' ? 'w' : code, code, bubbles: true, cancelable: true }))
   let moving = false
   window.captureRoute = async ([at, preset], frames) => {
     if (moving) {
@@ -239,10 +254,19 @@ async function prepare([label, interval, graphics, consecutive, fullLens, omitCa
     else key('keydown')
     moving = true
     const images = []
+    let ahead, side
     // Continue an extra four frames between high-density views so motion
     // reconstruction and exposure have a previous image to work with.
     const steps = Math.max(sweep ? 4 : equipped ? 12 : label === 'dense' ? 10 : 6, ...frames.map(i => i + 1))
     for (let i = 0; i < steps; i++) {
+      if (turning) {
+        if (i === 24) key('keydown', 'ArrowRight')
+        if (i === 29) {
+          key('keyup', 'ArrowRight')
+          key('keydown', 'ArrowLeft')
+        }
+        if (i === 34) key('keyup', 'ArrowLeft')
+      }
       if (controls) {
         // Feed identical input and effects noise independently of texture allocation.
         seed = 337 * (i + 1)
@@ -270,6 +294,15 @@ async function prepare([label, interval, graphics, consecutive, fullLens, omitCa
       else if (preset) drag('pointermove', 28 * Math.sin((i + 1) * 0.077), 48)
       const previous = draws
       advance()
+      if (turning) {
+        if (i === 23) ahead = camera.quaternion.clone()
+        if (i === 28) {
+          side = camera.quaternion.angleTo(ahead)
+          if (side < .08) throw Error('Camera did not turn at ' + at)
+        }
+        if (i === 33 && camera.quaternion.angleTo(ahead) > side / 2)
+          throw Error('Camera did not reverse at ' + at)
+      }
       if (frames.includes(i)) {
         if (draws === previous || gl.isContextLost()) throw Error('Missing frame at ' + at)
         images.push(canvas.toDataURL().split(',')[1])
@@ -315,7 +348,7 @@ async function capture(browser, root, track) {
       }),
     )
     await page.goto(new URL('/__graphics_check', vite.resolvedUrls.local[0]).href)
-    const setting = root === current && !mobile ? profile : 'quality'
+    const setting = (root === current || sameProfile) && !mobile ? profile : 'quality'
     const step = track.sequence || lens ? 16.667 : moderate && fullHD ? 20 : 33.333
     await page.evaluate(prepare, [track.label, step, setting, track.sequence, track.fullLens, omitCaster])
     const result = new Map()
@@ -339,7 +372,7 @@ async function capture(browser, root, track) {
 }
 
 async function compare(label, baseline, candidate, reportPressure = false) {
-  const compareQuality = profile !== 'quality' && label !== 'mobile' && !label.endsWith('-startup')
+  const measureMotion = profile !== 'quality' && label !== 'mobile' && !label.endsWith('-startup')
   let pixels = 0,
     changed = 0,
     peak = 0,
@@ -350,7 +383,7 @@ async function compare(label, baseline, candidate, reportPressure = false) {
     const [a, b] = await Promise.all([decode(image), decode(candidate.get(name))])
     if (a.info.width !== b.info.width || a.info.height !== b.info.height)
       throw Error('Resolution changed at ' + name)
-    const measure = compareQuality || reportPressure && !name.endsWith('-5')
+    const measure = measureMotion || reportPressure && !name.endsWith('-5')
     if (a.data.equals(b.data) && !measure) {
       pixels += a.info.width * a.info.height
       continue
@@ -395,7 +428,7 @@ async function compare(label, baseline, candidate, reportPressure = false) {
       console.error(label, name, changed - start, 'different pixels, mean |RGB| change', (total / a.data.length).toFixed(4))
     }
   }
-  console.log(label, { profile, frames: baseline.size, pixels, changed, peak, ...((reportPressure || compareQuality) && { strictChanges }) })
+  console.log(label, { profile, frames: baseline.size, pixels, changed, peak, ...((reportPressure || measureMotion) && { strictChanges }) })
   return strictChanges
 }
 

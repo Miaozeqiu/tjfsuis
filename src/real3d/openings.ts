@@ -4,6 +4,7 @@ import { libraryEntrance } from './library'
 import { entrance } from './entrance'
 import { windowMirror } from './windowMirror'
 import { facadeMaterials } from './facadeMaterials'
+import { facadeProfile } from './facadeLod'
 import { furnishPanes } from './interiors'
 import { frontLights, stackedSash } from './mainStonework'
 import type atlas from './atlas.json'
@@ -20,6 +21,7 @@ const cream: Tint = [0.84, 0.78, 0.67],
 const wall: Tint = [1.67, 0.81, 0.79],
   limestone: Tint = [0.52, 0.49, 0.435]
 class Batch {
+  returns: number[] = []
   pos = new MeshFloats()
   uv = new MeshFloats()
   colors = new MeshFloats()
@@ -32,7 +34,13 @@ class Batch {
     g.setAttribute('uv', this.uv.attribute(2))
     if (this.rooms.length) g.setAttribute('room', this.rooms.attribute(4))
     else g.setAttribute('color', this.colors.attribute(3))
-    if (this.drip.length) g.setAttribute('drip', this.drip.attribute(3))
+    if (this.drip.length) {
+      // Sill runoff coordinates are local to a single window bay.
+      const values = this.drip.attribute(3).array
+      const runoff = new T.Float16BufferAttribute(values.length, 3)
+      for (let i = 0; i < values.length; i++) runoff.array[i] = T.DataUtils.toHalfFloat(values[i])
+      g.setAttribute('drip', runoff)
+    }
     g.computeVertexNormals()
     const mesh = new T.Mesh(g, material)
     mesh.name = name
@@ -95,6 +103,11 @@ export function builder(parts: SetOfBatches, x: number, z: number, yaw: number, 
   ) {
     if (r - l < 0.0001 || t - b < 0.0001) return
     panel(kind, col, l, r, b, t, f)
+    if (kind === 'stone' || kind === 'metal') {
+      const first = parts[kind].pos.length / 3
+      // First rear corner on each of the four returns, in winding order.
+      parts[kind].returns.push(first + 3, first + 5, first + 10, first + 12)
+    }
     quad(kind, col, [l, b, back], [l, b, f], [l, t, f], [l, t, back])
     quad(kind, col, [r, b, f], [r, b, back], [r, t, back], [r, t, f])
     quad(kind, col, [l, t, f], [r, t, f], [r, t, back], [l, t, back])
@@ -293,7 +306,8 @@ export function builder(parts: SetOfBatches, x: number, z: number, yaw: number, 
         ] as const) {
           const back = mat === 'metal' ? glass : outer
           quad(mat, tint, curve(i, a, f), curve(i, h, f), curve(i + 1, h, f), curve(i + 1, a, f))
-          for (const rim of [a, h])
+          for (const rim of [a, h]) {
+            parts[mat].returns.push(parts[mat].pos.length / 3)
             quad(
               mat,
               tint,
@@ -302,6 +316,7 @@ export function builder(parts: SetOfBatches, x: number, z: number, yaw: number, 
               curve(i + 1, rim, f),
               curve(i, rim, f),
             )
+          }
         }
       }
       if (southStack) {
@@ -849,28 +864,31 @@ export function facadeRange(camera: T.Camera, pixelsHigh: number) {
   return T.MathUtils.clamp((focal * 1.8) / 6, 126, 310)
 }
 
-// Both opaque passes use the same screen sample. Each fragment belongs
-// to exactly one elevation, even for a recessed pane behind the atlas.
-// Discard after texture gradients. Keep the depth and shadow passes solid.
-function screenDoor(material: T.Material, blend: T.IUniform<number>, flat: boolean) {
+// Draw the relit photograph once over the complete opaque children.
+// Constant-alpha blending interpolates both scene-linear colour and the
+// roughness in HDR alpha. No pixel lottery, transparent sorting or holes
+// between the window and its inset pane. A small metric depth bias clears
+// projecting sills without moving the projected outline of the photograph.
+function bindElevation(mesh: T.Mesh) {
+  const material = mesh.material as T.Material
+  mesh.renderOrder = 1
+  mesh.castShadow = false
+  material.blendSrc = T.ConstantAlphaFactor
+  material.blendDst = T.OneMinusConstantAlphaFactor
   const previous = material.onBeforeCompile
   const key = material.customProgramCacheKey()
-  material.customProgramCacheKey = () => key + (flat ? ':distant' : ':recess')
+  material.customProgramCacheKey = () => key + ':distant'
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer)
-    shader.uniforms.flatCoverage = blend
-    shader.fragmentShader =
-      'uniform float flatCoverage;\n' +
-      shader.fragmentShader.replace(
-        '#include <colorspace_fragment>',
-        `
-        if (flatCoverage > 0. && flatCoverage < 1.) {
-          float rank = fract(52.982*fract(dot(floor(gl_FragCoord.xy),vec2(.06711056,.00583715))));
-          if (rank ${flat ? '>=' : '<'} flatCoverage) discard;
-        }
-        #include <colorspace_fragment>
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <project_vertex>',
+      `
+      #include <project_vertex>
+      float cosine=abs(dot(normalize(mvPosition.xyz),normalize(transformedNormal)));
+      float lip=.54/max(.28,cosine);
+      gl_Position.z+=projectionMatrix[3].z*lip/max(.1,gl_Position.w-lip);
       `,
-      )
+    )
   }
 }
 
@@ -878,14 +896,16 @@ type Elevation = {
   mesh: T.Mesh
   near: T.Group
   box: T.Box3
-  blend: T.IUniform<number>
+  blend: number
   reach: number
+  profiles: NonNullable<ReturnType<typeof facadeProfile>>[]
 }
 
 export function facadeDetail(maps: Record<string, T.Texture>) {
   const mirror = windowMirror()
   const groups = new Map<string, SetOfBatches>()
   const layers: Elevation[] = []
+  const eye = new T.Vector4()
   return {
     mirror,
     wall(x: number, z: number, yaw: number) {
@@ -907,11 +927,13 @@ export function facadeDetail(maps: Record<string, T.Texture>) {
         const use = key === 'surveyed-walls-library' ? 'library' : 'classroom'
         const materials = facadeMaterials(maps, mirror, use)
         const near = new T.Group()
-        const blend = { value: 0 }
+        const profiles: Elevation['profiles'] = []
         near.name = 'recesses-' + key
         for (const kind of Object.keys(parts) as Surface[]) {
           if (!parts[kind].pos.length) continue
           const part = parts[kind].mesh(materials[kind], kind)
+          const profile = facadeProfile(part, parts[kind].returns, eye)
+          if (profile) profiles.push(profile)
           near.add(part)
           if (kind === 'glass') {
             if (maps.interiors) furnishPanes(part.geometry, use)
@@ -923,8 +945,9 @@ export function facadeDetail(maps: Record<string, T.Texture>) {
         layers.push({
           mesh,
           near,
+          profiles,
           box: new T.Box3().setFromObject(mesh),
-          blend,
+          blend: 0,
           // Resolve the three tall white arches through the A15 framing.
           reach: key === 'surveyed-walls-tower' ? 1.09 : 0.94,
         })
@@ -933,27 +956,37 @@ export function facadeDetail(maps: Record<string, T.Texture>) {
     },
     // Bind after surface() replaces the Lambert atlas materials.
     bind() {
-      for (const { near, mesh, blend } of layers) {
-        for (const part of near.children) screenDoor((part as T.Mesh).material as T.Material, blend, false)
-        screenDoor(mesh.material as T.Material, blend, true)
-      }
+      for (const { mesh } of layers) bindElevation(mesh)
     },
     update(camera: T.Camera, pixelsHigh: number) {
       const range = facadeRange(camera, pixelsHigh)
-      let changed = false
-      for (const { mesh, near, box, blend, reach } of layers) {
+      const focal = 0.5 * pixelsHigh * camera.projectionMatrix.elements[5]
+      eye.set(camera.position.x, camera.position.y, camera.position.z, focal / 1.12)
+      for (const layer of layers) {
+        const { mesh, near, box, reach, profiles } = layer
         const distance = box.distanceToPoint(camera.position)
-        // The overlap is wider than the old hysteresis band. Colour only
-        // depends on the current camera. A single representation casts a
-        // shadow throughout the blend, avoiding repeated shadow updates.
-        blend.value = T.MathUtils.smoothstep(distance / range, reach, reach + 0.24)
-        const detailed = blend.value < 1
-        if (near.visible !== detailed) changed = true
+        const weight = T.MathUtils.smoothstep(distance / range, reach, reach + 0.24)
+        layer.blend = weight
+        const detailed = weight < 1
         near.visible = detailed
-        mesh.visible = blend.value > 0
-        mesh.castShadow = !detailed
+        // Keep fine windows on the live pass. Distant glass, trim and
+        // their photographic parent can reuse one depth sample together.
+        near.userData.cacheFacade = distance > range * 0.41
+        mesh.visible = weight > 0
+        const material = mesh.material as T.Material
+        material.blendAlpha = weight
+        material.blending = weight > 0 && detailed ? T.CustomBlending : T.NoBlending
+        if (detailed) for (const profile of profiles) profile.select(camera.position)
       }
-      return changed
+    },
+    // The shadow frustum may contain a wall behind the player. Its depth
+    // geometry is independent of the eye and never invalidates the sun.
+    sun(active: boolean) {
+      for (const { near, mesh, profiles, blend } of layers) {
+        near.visible = active || blend < 1
+        mesh.visible = !active && blend > 0
+        for (const p of profiles) p.geometry.setDrawRange(0, active ? Infinity : p.count)
+      }
     },
   }
 }

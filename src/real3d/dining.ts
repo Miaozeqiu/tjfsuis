@@ -223,8 +223,8 @@ export function diningFacades(maps: Record<string, T.Texture>, mirror: WindowMir
       sections.finish(scene)
       for (const r of rooms) scene.add(r)
     },
-    update(camera: T.Camera) {
-      sections.update(camera)
+    update(camera: T.Camera, height?: number) {
+      sections.update(camera, height)
       for (const r of rooms)
         r.visible =
           Math.hypot(camera.position.x - cx, camera.position.y - 4, camera.position.z - r.position.z) < 82

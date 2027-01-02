@@ -13,6 +13,12 @@ export function primeShadows(
   const borrowed = new Set<T.MeshDepthMaterial>()
   scene.traverse((mesh) => {
     if (!(mesh instanceof T.Mesh) || !mesh.castShadow) return
+    // The library depth tiles start just outside the plaza's sun frustum.
+    // Compile their real depth shader before the first 19 m recenter.
+    if (mesh.name === 'library-sun' && mesh.customDepthMaterial instanceof T.ShaderMaterial) {
+      shadow.add(new T.Mesh(mesh.geometry, mesh.customDepthMaterial))
+      return
+    }
     const mat = mesh.material
     if (!(mat instanceof T.MeshStandardMaterial || mat instanceof T.MeshLambertMaterial)) return
     const instanced = mesh instanceof T.InstancedMesh

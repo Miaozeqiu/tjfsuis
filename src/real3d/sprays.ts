@@ -15,16 +15,52 @@ const cupped = [
   [0, 0.94, 0.26], [0.24, 0.98, 0.31], [0.48, 0.72, 0.19], [0.54, 0.41, 0.09],
 ]
 
-export function sprays(source: T.BufferGeometry, willow: boolean, detailed = false, density = 1) {
+function sprayBand() {
+  const pos: number[] = [], rgb: number[] = [], index: number[] = []
+  const flex: number[] = [], sockets: number[] = [], ribs: number[] = []
+  return { pos, rgb, index, flex, sockets, ribs }
+}
+
+function geometry(band: ReturnType<typeof sprayBand>, nested: boolean) {
+  const { pos, rgb, index, flex, sockets, ribs } = band
+  const g = new T.BufferGeometry()
+  g.setIndex(index)
+  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+  if (ribs.length)
+    g.setAttribute('rib', new T.Float16BufferAttribute(Uint16Array.from(ribs, T.DataUtils.toHalfFloat), 3))
+  g.computeVertexNormals()
+  if (nested) {
+    // The anchor, tint and flex are local to a single shoot. Normalised
+    // values let us store the fold without growing the vertex buffers.
+    const normal = g.attributes.normal
+    // The tree prototypes fit a unit cube. Preserve authored offsets if
+    // a future tree extends further than this fixed-point representation.
+    if (pos.every(n => Math.abs(n) <= 1))
+      g.setAttribute('position', new T.BufferAttribute(Int16Array.from(pos, n => Math.round(n * 32767)), 3, true))
+    g.setAttribute('normal', new T.BufferAttribute(Int8Array.from(normal.array, n => Math.round(n * 127)), 3, true))
+    g.setAttribute('color', new T.BufferAttribute(Uint8Array.from(rgb, c => Math.round(c * 127.5)), 3, true))
+    g.setAttribute('flex', new T.BufferAttribute(Uint8Array.from(flex, t => Math.round(t * 255)), 1, true))
+    const points = Int16Array.from(sockets, n => Math.round(n * 16384))
+    g.setAttribute('bud', new T.BufferAttribute(points, 3))
+    g.computeBoundingBox()
+    // Maximum sway plus the extra reach of the surviving leaf on a strand.
+    g.boundingBox!.expandByScalar(.061)
+  } else {
+    g.setAttribute('color', new T.Float32BufferAttribute(rgb, 3))
+    g.setAttribute('flex', new T.Float32BufferAttribute(flex, 1))
+  }
+  return g
+}
+
+export function sprays(source: T.BufferGeometry, willow: boolean, detailed: boolean, density: number, nested: boolean) {
   const petal = detailed ? cupped : pointed
   const p = source.attributes.position
-  const pos: number[] = [],
-    rgb: number[] = [],
-    index: number[] = [],
-    flex: number[] = []
-  const ribs: number[] = []
   const V = T.Vector3
+  const outer = sprayBand(), inner = sprayBand()
+  let band = outer, socket: T.Vector3
   function vertex(v: T.Vector3, tint: number, bend: number, warm = 0) {
+    const { pos, rgb, flex, sockets } = band
+    if (nested) sockets.push(socket.x, socket.y, socket.z)
     pos.push(v.x, v.y, v.z)
     rgb.push(tint * (1 + 0.12 * warm), tint * (1 - 0.27 * warm), tint * (1 - 0.78 * warm))
     flex.push(bend)
@@ -51,14 +87,16 @@ export function sprays(source: T.BufferGeometry, willow: boolean, detailed = fal
           .add(new V(0, -length * t, 0))
       // Slender flexible green stems. A short outward arch precedes the
       // free hanging section. Stagger the blades around this curved axis.
+      band = outer
       for (let k = 0; k <= 8; k++) {
         const t = k / 8,
           a = at(t),
           w = 0.00056 * (1 - 0.68 * t)
+        socket = a
         const j = vertex(a.clone().addScaledVector(across, -w), 0.31, t * t, 0.85)
         vertex(a.clone().addScaledVector(across, w), 0.31, t * t, 0.85)
-        if (detailed) ribs.push(-1, -1, 1, 1, -1, 1)
-        if (k) index.push(j - 2, j - 1, j, j, j - 1, j + 1)
+        if (detailed) band.ribs.push(-1, -1, 1, 1, -1, 1)
+        if (k) band.index.push(j - 2, j - 1, j, j, j - 1, j + 1)
       }
       const n = Math.round(length * 87)
       for (let k = 0; k < n; k++) {
@@ -71,6 +109,9 @@ export function sprays(source: T.BufferGeometry, willow: boolean, detailed = fal
         const axis = new V(Math.cos(phase), -0.86 - 0.62 * t, Math.sin(phase)).normalize()
         const side = new V(-Math.sin(phase), 0.32 * Math.cos(k), Math.cos(phase))
         const mid = base.clone().addScaledVector(axis, size * 0.42)
+        // Keep each pendant, including the last leaf at its tip.
+        band = nested && (n - k) % 3 !== 1 ? inner : outer
+        socket = base
         const j = vertex(base, tint * 0.68, b)
         vertex(mid.clone().addScaledVector(side, -size * 0.104), tint, b)
         vertex(
@@ -82,8 +123,8 @@ export function sprays(source: T.BufferGeometry, willow: boolean, detailed = fal
           b,
         )
         vertex(mid.clone().addScaledVector(side, size * 0.104), tint * 0.8, b)
-        if (detailed) ribs.push(0, 0, tint, -1, 0.42, tint, 0, 1, tint, 1, 0.42, tint)
-        index.push(j, j + 1, j + 2, j, j + 2, j + 3)
+        if (detailed) band.ribs.push(0, 0, tint, -1, 0.42, tint, 0, 1, tint, 1, 0.42, tint)
+        band.index.push(j, j + 1, j + 2, j, j + 2, j + 3)
       }
     } else {
       if (noise(i) > 0.19 * density || (radial < 0.115 && start.y < 0.74)) continue
@@ -105,6 +146,8 @@ export function sprays(source: T.BufferGeometry, willow: boolean, detailed = fal
         centre.addScaledVector(tangent, (k % 2 ? 1 : -1) * 0.007)
         const size = detailed ? 0.0037 + 0.0028 * noise(seed + 19) : 0.006 + 0.004 * noise(seed + 19)
         const light = 0.77 + 0.49 * noise(seed + 41)
+        band = nested && (k + i) % 3 ? inner : outer
+        socket = centre
         const base = vertex(centre, light * 0.8, 0, 1)
         // Five slightly cupped petals sharing a warm centre.
         for (let q = 0; q < 5; q++) {
@@ -123,19 +166,12 @@ export function sprays(source: T.BufferGeometry, willow: boolean, detailed = fal
             )
           }
           const j = base + petal.length * q + 1
-          for (let n = 1; n < petal.length; n++) index.push(base, j + n - 1, j + n)
+          for (let n = 1; n < petal.length; n++) band.index.push(base, j + n - 1, j + n)
         }
       }
     }
   }
-  const g = new T.BufferGeometry()
-  g.setIndex(index)
-  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
-  g.setAttribute('color', new T.Float32BufferAttribute(rgb, 3))
-  g.setAttribute('flex', new T.Float32BufferAttribute(flex, 1))
-  if (ribs.length) g.setAttribute('rib', new T.Float32BufferAttribute(ribs, 3))
-  g.computeVertexNormals()
-  return g
+  return (nested ? [outer, inner] : [outer]).map(data => geometry(data, nested))
 }
 
 // All tree meshes use the same displacement at the attachment point.
@@ -148,23 +184,29 @@ export const breeze = `
 `
 export function sprayMaterial(
   time: T.IUniform<number>,
+  nested: boolean,
   willow = false,
   veins?: T.Texture,
   sun?: T.IUniform<T.Vector2>,
 ) {
   const mat = new T.MeshLambertMaterial({ side: T.DoubleSide, vertexColors: true, normalMap: veins ?? null })
-  mat.customProgramCacheKey = () => (willow ? 'willow' : 'flower')
+  mat.customProgramCacheKey = () => (willow ? 'willow' : 'flower') + (nested ? '-fold' : '')
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.leafTime = time
     shader.vertexShader =
+      (nested ? 'attribute vec3 bud; attribute float growth;\n' : '') +
       'attribute float flex; uniform float leafTime;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-      ${breeze}
-      transformed.xz+=flex*vec2(.025,.012)*sin(phase*1.17+position.y*4.+position.z*5.);
+      ${nested ? 'transformed=mix(bud/16384.,position,growth);' : ''}
+      vec3 rest=transformed;
+      ${breeze.replaceAll('position.', 'rest.')}
+      transformed.xz+=flex*vec2(.025,.012)*sin(phase*1.17+rest.y*4.+rest.z*5.);
     `,
       )
+    if (nested)
+      shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', '#include <color_vertex>\nvColor.rgb*=2.;')
     if (willow && veins && sun) {
       shader.uniforms.canopySun = sun
       shader.vertexShader =
@@ -193,12 +235,12 @@ export function sprayMaterial(
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <opaque_fragment>',
       `
-      // Transfer to the pre-filtered flower tint as the tips go subpixel.
+      ${nested ? '' : `
       vec2 range=${willow ? 'vec2(72.,95.)' : 'vec2(39.,54.)'};
       if(length(vViewPosition)>range.x){
         float coverage=1.-smoothstep(range.x,range.y,length(vViewPosition));
         if(fract(dot(gl_FragCoord.xy,vec2(.75487766,.56984029)))>=coverage)discard;
-      }
+      }`}
       ${willow && veins ? '' : 'outgoingLight+=diffuseColor.rgb*.14;'}
       #include <opaque_fragment>
     `,

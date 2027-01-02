@@ -15,6 +15,7 @@
     "build:branchlets": "node scripts/grow-branchlets.mjs",
     "build:facades": "node scripts/binhai-photo-atlas.cjs",
     "test:landscape": "node scripts/runGolden.mjs --landscape",
+    "bench:canopy": "node scripts/canopy-lab/run.mjs",
     "bench:landscape": "node scripts/measure-landscape.mjs",
     "test:mobile": "node scripts/runGolden.mjs --mobile",
     "test:water": "node scripts/runGolden.mjs",

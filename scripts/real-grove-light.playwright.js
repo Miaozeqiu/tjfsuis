@@ -5,6 +5,7 @@
     const T = await import('/scripts/graphics.mjs')
     const { applySky } = await import('/src/real3d/irradiance.ts')
     const { markLeafDepth, shadowWind } = await import('/src/real3d/treeShade.ts')
+    const { sunBounds } = await import('/src/real3d/sunBounds.ts')
     const { readGroveLight } = await import('/src/real3d/groveLight.ts')
     const { primeLighting } = await import('/src/real3d/primeLighting.ts')
     const field = await readGroveLight(new AbortController().signal)
@@ -42,13 +43,15 @@
     floor.rotation.x = -Math.PI / 2
     floor.receiveShadow = true
     const wind = shadowWind(new T.Vector3(322, 269, 320))
-    const horizon = new T.DataTexture(new Uint8Array([0, 0, 0, 0]), 1, 1)
+    const horizonBytes = Uint8Array.from({ length: 64 * 64 }, (_, i) => (17 * i + (i >> 6)) & 255)
+    const horizon = new T.DataTexture(horizonBytes, 64, 64, T.RedFormat)
     horizon.needsUpdate = true
+    const bounds = sunBounds(horizon)
     const volume = new T.Data3DTexture(new Uint8Array([0, 0, 0, 0]), 1, 1, 1)
     volume.needsUpdate = true
     applySky(material, volume, true, horizon, { value: new T.Vector2(size / 8, 189) }, undefined, false, {
       wind: wind.uniform,
-    })
+    }, bounds)
     const geo = new T.BoxGeometry(2.7, 0.025, 2.7)
     const mask = new T.MeshBasicMaterial({ colorWrite: false, depthWrite: false })
     const leaf = new T.Mesh(geo, mask),
@@ -67,6 +70,7 @@
     r.shadowMap.autoUpdate = false
     r.setRenderTarget(target)
     const capture = (time, refresh) => {
+      if (refresh) bounds.reset()
       wind.update(time, refresh)
       r.shadowMap.needsUpdate = refresh
       r.render(scene, camera)
@@ -75,9 +79,45 @@
       return samples
     }
     try {
-      const initial = capture(0, true),
-        shifted = capture(1.35, false),
-        reset = capture(1.35, true)
+      const initial = capture(0, true)
+      if (!bounds.update(r, sun) || !bounds.ready.value || bounds.sampler.value === horizon ||
+          bounds.update(r, sun) || r.getRenderTarget() !== target) throw Error('Stale or repeated shadow reduction')
+      // Pixel parity alone would also pass with the shortcut always off.
+      // Inspect the packed tile bounds, including the region outside the
+      // 32 x 32 local shadow field that shares the far horizon sampler.
+      const probe = new T.Mesh(new T.PlaneGeometry(2, 2), new T.ShaderMaterial({
+        uniforms: { field: bounds.sampler },
+        vertexShader: 'void main(){gl_Position=vec4(position.xy,0.,1.);}',
+        fragmentShader: 'uniform sampler2D field; void main(){gl_FragColor=texelFetch(field,ivec2(gl_FragCoord.xy)%64,0);}',
+      }))
+      const packed = new Uint8Array(64 * 64 * 4)
+      try {
+        probe.frustumCulled = false
+        r.render(probe, camera)
+        r.readRenderTargetPixels(target, 0, 0, 64, 64, packed)
+      } finally {
+        probe.material.dispose()
+        probe.geometry.dispose()
+      }
+      const tile = (x, y) => packed.slice((y * 64 + x) * 4 + 1, (y * 64 + x + 1) * 4)
+      // Project into the sun's view. It is rotated relative to the
+      // overhead screen camera and its Y axis is not the floor's Z axis.
+      const under = (object) => {
+        const uv = object.position.clone().applyMatrix4(sun.shadow.matrix)
+        return tile(Math.floor(uv.x * size / 8), Math.floor(uv.y * size / 8))
+      }
+      const skyTile = under(floor), wallTile = under(wall), leafTile = under(leaf)
+      if (horizonBytes.some((b, i) => packed[4 * i] !== b)) throw Error('Changed far horizon')
+      if (skyTile[0] < 254 || wallTile[2] >= 132 || leafTile[2] !== 255 ||
+          leafTile[0] >= 132 || tile(47, 42).join() !== '0,0,255')
+        throw Error('Incorrect packed shadow ranges ' + [skyTile, wallTile, leafTile, tile(47, 42)].join(' / '))
+      const cached = capture(0, false)
+      const shifted = capture(1.35, false)
+      bounds.reset()
+      const live = capture(1.35, false)
+      if (initial.some((b, i) => cached[i] !== b) || live.some((b, i) => shifted[i] !== b))
+        throw Error('Early shadow test changed the sun, canopy or penumbra')
+      const reset = capture(1.35, true)
       const centre = (x) => initial[(size * 128 + x) * 4]
       const leafLight = centre(64),
         wallLight = centre(192),
@@ -104,6 +144,23 @@
         )
       )
         throw Error('Grove shadows ' + JSON.stringify(result))
+      // Replace a sun caster without replacing the depth target. No pixel
+      // from the previous geometry may survive a new shadow pass.
+      wall.visible = false
+      const changed = capture(0, true)
+      if (bounds.ready.value || bounds.sampler.value !== horizon || !bounds.update(r, sun))
+        throw Error('Missing shadow refresh')
+      const recached = capture(0, false)
+      if (changed[(size * 128 + 192) * 4] <= wallLight || changed.some((b, i) => b !== recached[i]))
+        throw Error('Removed caster still shades the floor')
+      const withBounds = r.info.memory.textures
+      bounds.release()
+      bounds.release()
+      if (bounds.ready.value || bounds.sampler.value !== horizon || r.info.memory.textures !== withBounds - 2 ||
+          !bounds.update(r, sun) || r.info.memory.textures !== withBounds)
+        throw Error('Shadow targets leaked on a mode switch')
+      const restored = capture(0, false)
+      if (recached.some((b, i) => b !== restored[i])) throw Error('Shadow changed on re-entry')
       // A hidden close-up and two common shadow variants enter the view
       // together. They must use the links submitted with the correct fog
       // and colour space at startup, including the depth-only pass.
@@ -145,6 +202,7 @@
       }
     } finally {
       for (const part of [
+        bounds,
         depth,
         mask,
         geo,

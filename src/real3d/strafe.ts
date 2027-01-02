@@ -100,6 +100,7 @@ export class Strafe {
   cue?: 'zoom' | 'unzoom' | 'burst'
   private burstLeft = 0
   private cadence = 0
+  private resumeScope = 0
   private shellLoaded = false
   private thrown = false
   get slot() {
@@ -119,6 +120,9 @@ export class Strafe {
   }
   get zoom() {
     return this.scope ? (this.spec.scope?.[this.scope - 1] ?? 90) / 90 : 1
+  }
+  get cyclingBolt() {
+    return this.cadence > clockTolerance && !!this.spec.bolt
   }
   get alternate() {
     if (this.spec.scope) return this.scope === this.spec.scope.length ? '关镜' : '开镜'
@@ -240,6 +244,7 @@ export class Strafe {
     return (
       this.sampledTime > 0 ||
       this.pressed ||
+      this.cyclingBolt ||
       (this.held && (this.melee || this.throwable)) ||
       this.cooldownLeft > 0 ||
       this.fadeAge < this.fade ||
@@ -274,7 +279,8 @@ export class Strafe {
     } else this.outgoing.length = 0
     if (id === 'reload') this.shellLoaded = false
     if (id === 'prime') this.thrown = false
-    if (id === 'inspect' || id === 'reload' || id === 'draw') this.scope = 0
+    if (id === 'inspect' || id === 'reload' || id === 'draw' || id === 'holster')
+      this.scope = this.resumeScope = 0
     this.returning = false
     this.serial++
     this.fade = fade
@@ -324,6 +330,7 @@ export class Strafe {
     }
     if (
       this.held ||
+      this.cyclingBolt ||
       this.playing === 'throw' ||
       this.playing === 'prime' ||
       this.playing === 'silence' ||
@@ -343,6 +350,7 @@ export class Strafe {
     if (this.playing === 'cock') this.play('idle', 0, 0.06)
     this.held = this.pressed = false
     this.burstLeft = 0
+    this.resumeScope = 0
     this.shot = undefined
   }
   private attack(dt: number, touches?: (reach: number) => boolean) {
@@ -443,6 +451,12 @@ export class Strafe {
       return
     }
     mag.rounds--
+    // Lower the optic on a live shot only. The next round, if any, uses
+    // the previous magnification when the bolt has finished cycling.
+    if (spec.bolt) {
+      this.resumeScope = mag.rounds ? this.scope : 0
+      this.scope = 0
+    }
     if (spec.charge) this.recharge.set(spec.slot, performance.now() + spec.charge * 1000)
     if (burst && !this.burstLeft) this.burstLeft = 3
     if (this.burstLeft) this.burstLeft--
@@ -459,8 +473,7 @@ export class Strafe {
       low: mag.rounds > 0 && lowAmmo(mag.rounds, mag.capacity),
       ...(this.heavy ? { alternate: true } : {}),
     }
-    // Flash and ejection are sampled on the first firing frame. Even
-    // after an inspection they must start at the firing attachments.
+    // Start the flash at the firing attachment even after an inspection.
     const variant =
       spec.key === 'elite'
         ? (mag.rounds <= 1 ? 2 : 0) + ((mag.rounds + 1) % 2)
@@ -488,6 +501,7 @@ export class Strafe {
       if (
         this.target ||
         this.pending ||
+        this.cyclingBolt ||
         (this.held && !rifleOptic) ||
         this.playing === 'reload' ||
         this.playing === 'silence' ||
@@ -573,6 +587,10 @@ export class Strafe {
     }
     const fired = ready && this.discharge(dt)
     this.cadence = max(0, this.cadence - dt)
+    if (this.resumeScope && this.cadence <= clockTolerance) {
+      if (this.magazine?.rounds) this.scope = this.resumeScope
+      this.resumeScope = 0
+    }
     if (fired) {
       const mag = this.magazine!
       const carry = this.seconds

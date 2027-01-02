@@ -9,10 +9,16 @@ export const lakeOptics = /* glsl */ `
   uniform sampler2D reflectedDepth, opaqueColour, opaqueDepth;
   uniform sampler2D surfaceEffects;
   uniform bool disturbed;
-  uniform vec4 depthRow, waterLens, waterScreen;
+  uniform vec4 depthRow, waterLens, waterScreen, waterRegion;
   uniform vec3 eyeShift;
   #ifdef TRACK_SHORE
   uniform bool trackShore;
+  uniform vec4 mirrorGrid;
+  // A wide capture can retain a normal-sized viewport after the turn.
+  // Clamp to the viewport before converting to texture coordinates.
+  vec2 probeUv(vec2 uv) { return min(uv,vec2(.9999))*mirrorGrid.xy; }
+  #else
+  vec2 probeUv(vec2 uv) { return uv; }
   #endif
   uniform mat4 textureMatrix;
   uniform int traceSteps;
@@ -25,7 +31,7 @@ export const lakeOptics = /* glsl */ `
     return waterScreen.w/(2.*z-1.+waterScreen.z);
   }
   float edgeFade(vec2 uv) {
-    vec2 border=min(uv,1.-uv);
+    vec2 border=min(uv-waterRegion.xy,waterRegion.zw-uv);
     return smoothstep(.001,.052,min(border.x,border.y));
   }
 
@@ -42,7 +48,7 @@ export const lakeOptics = /* glsl */ `
       if(i>=traceSteps)break;
       vec3 q=origin+travel*direction;
       vec2 uv=projectLake(q);
-      if(any(greaterThan(abs(uv-.5),vec2(.499))) || q.z>-.18) break;
+      if(any(lessThan(min(uv-waterRegion.xy,waterRegion.zw-uv),vec2(.001))) || q.z>-.18) break;
       float z=viewDepth(uv);
       if(z < -q.z){
         float lo=previous, hi=travel;
@@ -93,9 +99,13 @@ export const lakeOptics = /* glsl */ `
     }
     #endif
     vec3 shifted=base+eyeShift+.72*offset;
-    const vec2 guard=vec2(.029,.049);
+    #ifdef TRACK_SHORE
+      vec2 guard=mirrorGrid.zw;
+    #else
+      const vec2 guard=vec2(.029,.049);
+    #endif
     vec2 at=clamp(uv+clamp(shifted.xy/max(.05,shifted.z)-uv,-guard,guard),.001,.999);
-    float z=textureLod(reflectedDepth,at,0.).x;
+    float z=textureLod(reflectedDepth,probeUv(at),0.).x;
     // The mirror has an oblique near plane, so inverse W depends on UV.
     float iw=z>=1.?0.:max(0.,dot(depthRow,vec4(2.*vec3(at,z)-1.,1.)));
     float reach=clamp((1.-base.z*iw)/max(.1,1.+eyeShift.z*iw),0.,1.);
@@ -113,11 +123,11 @@ export const lakeOptics = /* glsl */ `
     vec2 local=uv+warp;
     vec2 margin=min(local,1.-local);
     float border=smoothstep(-.013,.008,min(margin.x,margin.y));
-    vec3 colour=textureLod(tDiffuse,clamp(local,.001,.999),0.).rgb;
+    vec3 colour=textureLod(tDiffuse,probeUv(clamp(local,.001,.999)),0.).rgb;
     // Sky has infinite depth. Its lookup must follow the wave normal even
     // where the reflected ray has left the old camera's guard band.
     if(hasLakeSky){
-      float geometry=1.-step(.9999999,textureLod(reflectedDepth,local,0.).x);
+      float geometry=1.-step(.9999999,textureLod(reflectedDepth,probeUv(local),0.).x);
       colour=mix(environmentLight(ray,.4),colour,geometry*border);
     }
     return colour;
@@ -159,7 +169,7 @@ export const lakeOptics = /* glsl */ `
       vec2 offset=projectLake(candidate)-uv;
       // Compress toward the screen edge monotonically. Clamping the
       // endpoint to the last texel stretches one row across a moving band.
-      vec2 available=mix(uv,1.-uv,step(vec2(0.),offset));
+      vec2 available=mix(uv-waterRegion.xy,waterRegion.zw-uv,step(vec2(0.),offset));
       vec2 limit=max(vec2(.00001),.52*available);
       offset*=inversesqrt(1.+dot(offset,offset)/.0106+offset*offset/(limit*limit));
       vec2 next=uv+offset;
@@ -173,7 +183,8 @@ export const lakeOptics = /* glsl */ `
       travel=mix(travel,min(3.6,below)/vertical,.81);
     }
     thickness=max(.012,(surface.y-bed.y)/vertical);
-    return textureLod(opaqueColour,at,0.).rgb;
+    vec2 halfPixel=.5*waterScreen.xy;
+    return textureLod(opaqueColour,clamp(at,waterRegion.xy+halfPixel,waterRegion.zw-halfPixel),0.).rgb;
   }
 
   const mat2 primary=mat2(.853,-.522,.522,.853);

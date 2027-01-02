@@ -28,6 +28,10 @@ function patchWidth(mesh: T.InstancedMesh, batch?: string) {
     return post ? 8 : 10
   }
   if (/^(cut-kerbs|library-pavers|lake-gravel)$/.test(mesh.name)) return 12
+  // The street fleet is keyed by the model's surface, the car parks by
+  // cell. A single 46 m cell can straddle a wall or a mirror's edge.
+  if (batch === 'saloon-body' || batch === 'saloon-trim' ||
+    (mesh.instanceMatrix.count > 1 && /^parked-(body|glass|trim)-/.test(mesh.name))) return 3
   if (/^(hedge-core|approach-privet|library-clay|saloon-trim|saloon-body|basket-supports)$/.test(mesh.name))
     return 3
 }
@@ -59,7 +63,7 @@ export function walkVisibility(scene: T.Scene, blocks: Footprint[], handheld = f
   const walls = sightlines(masonry(scene, blocks))
   const { behind } = walls
   scene.traverse(o => {
-    if (!(o instanceof T.Mesh) || o.parent === chunks) return
+    if (!(o instanceof T.Mesh) || o.parent === chunks || o.parent?.parent === chunks) return
     const batch = o.userData.surface as string | undefined
     if (o instanceof T.InstancedMesh) {
       const size = patchWidth(o, batch)
@@ -161,10 +165,13 @@ export function walkVisibility(scene: T.Scene, blocks: Footprint[], handheld = f
       tree.max.set(x + r, height, z + r)
       return !mirror.intersectsBox(tree)
     },
-    hide(camera: T.PerspectiveCamera, reflection?: T.Frustum | null, view: 'main' | 'window' | 'detail' = 'main') {
+    hide(camera: T.PerspectiveCamera, reflection?: T.Frustum | null, view: 'main' | 'window' | 'detail' = 'main',
+      aperture?: T.Frustum) {
       chunks.visible = true
       camera.updateMatrixWorld()
-      frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+      pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+      if (aperture) frustum.copy(aperture)
+      else frustum.setFromProjectionMatrix(pv)
       walls.update(camera, frustum)
       // The surface is attached after the buildings. If it is entirely
       // occluded, neither the opaque copy nor the far bank is sampled.

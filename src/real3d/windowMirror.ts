@@ -25,6 +25,7 @@ export function windowMirror() {
     mirrorMix: { value: 0 },
   }
   const frame = new T.Frustum()
+  const aperture = new T.Frustum()
   const vp = new T.Matrix4(),
     ray = new T.Vector3(),
     aim = new T.Vector3()
@@ -88,6 +89,13 @@ export function windowMirror() {
     if (right > left && top > bottom && (right - left) * (top - bottom) < 0.94 * width * height) {
       buffer.scissor.set(left, bottom, right - left, top - bottom)
       buffer.scissorTest = true
+      // A scissor alone still transforms all the vertices outside the
+      // glazing. Project the *same* padded rectangle back into world space
+      // for CPU culling. Keep the optics, clip plane and sort keys intact.
+      const w = right - left + 2, h = top - bottom + 2
+      vp.makeScale(width / w, height / h, 1)
+      vp.setPosition((width - left - right) / w, (height - bottom - top) / h, 0)
+      aperture.setFromProjectionMatrix(vp.multiply(uniforms.mirrorMatrix.value))
     }
   }
   function update(
@@ -95,8 +103,9 @@ export function windowMirror() {
     scene: T.Scene,
     camera: T.PerspectiveCamera,
     time: number,
-    draw: (mirror: T.PerspectiveCamera, height: number) => void,
+    draw: (mirror: T.PerspectiveCamera, height: number, aperture?: T.Frustum) => void,
     mobile = false,
+    newSun = false,
   ) {
     if (!windows.length) return
     camera.updateMatrixWorld()
@@ -130,13 +139,13 @@ export function windowMirror() {
     const { normal, center } = selected
     const offset = normal.dot(center)
     const distance = normal.dot(eye) - offset
-    if (distance < 0.18) return
+    if (distance < 0.18 || distance >= 31) return
     const plane = uniforms.mirrorPlane.value
     const planeChanged = Math.abs(plane.w - offset) > 0.11 || plane.x * normal.x + plane.z * normal.z < 0.99
     const movement = lastEye.distanceTo(eye)
     const small = mobile || renderer.domElement.clientWidth < 700
     if (
-      renderer.shadowMap.needsUpdate ||
+      newSun || renderer.shadowMap.needsUpdate ||
       planeChanged ||
       lastAim.dot(aim) < 0.978 ||
       movement > 1.5 ||
@@ -188,7 +197,7 @@ export function windowMirror() {
       if (water) water.visible = false
       try {
         renderer.setRenderTarget(target)
-        draw(mirror, target.height)
+        draw(mirror, target.height, target.scissorTest ? aperture : undefined)
       } finally {
         renderer.setRenderTarget(previous)
         renderer.shadowMap.needsUpdate = refresh

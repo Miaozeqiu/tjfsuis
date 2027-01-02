@@ -27,6 +27,7 @@ export interface WindowFinish {
     finish: (scene: T.Scene) => void
   }
   plaza?: (m: Model) => void
+  plantingPlan?: () => import('../real3d/plantingPlan').Survey
   westCourt?: ReturnType<typeof import('../real3d/westCourt').westCourt>
   vines?: (scene: T.Scene, clusters: Array<[number, number, number, number, number, number]>) => void
   forecourt?: (m: Model) => void

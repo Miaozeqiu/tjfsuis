@@ -14,8 +14,8 @@ class Pieces {
 class Section {
   shell = new Pieces()
   frame = new Pieces()
-  close = new Pieces()
-  fans = new Pieces()
+  close = new Map<number, Pieces>()
+  fans = new Map<number, Pieces>()
   pos = new MeshFloats()
   uv = new MeshFloats()
   room = new MeshFloats()
@@ -155,6 +155,31 @@ function shelter(material: T.Material) {
   }
 }
 
+// A long narrow seal keeps its length as its cross section contracts.
+// Each piece uses its own centre. The CPU may retire a whole cell only
+// after the last piece has reached zero area, from either direction.
+function fineTrim(material: T.Material, eye: T.Vector4, fan: boolean) {
+  const prior = material.onBeforeCompile
+  const key = material.customProgramCacheKey()
+  material.customProgramCacheKey = () => key + ':trim'
+  material.onBeforeCompile = (shader, renderer) => {
+    prior.call(material, shader, renderer)
+    shader.uniforms.trimEye = { value: eye }
+    shader.vertexShader = 'uniform vec4 trimEye;\n' +
+      shader.vertexShader.replace('#include <begin_vertex>', `
+        #include <begin_vertex>
+        vec3 gap=instanceMatrix[3].xyz-trimEye.xyz;
+        float radius2=trimEye.w*trimEye.w;
+        float fold=smoothstep(.42*radius2,radius2,dot(gap,gap));
+        ${fan ? 'transformed.xy*=1.-fold;' : `
+          vec3 lengths=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+          vec3 crossSection=step(lengths,1.01*max(lengths.yzx,lengths.zxy));
+          transformed*=1.-fold*crossSection;
+        `}
+      `)
+  }
+}
+
 // Shared instancing and reflection registration. Keep building types
 // in distinct batches so their wall finishes and room lighting stay separate.
 export function facadeSections(
@@ -164,7 +189,8 @@ export function facadeSections(
   material: () => T.Material,
 ) {
   const zones = new Map<number, Section>()
-  const nearby: { mesh: T.InstancedMesh; box: T.Box3; range: number }[] = []
+  const seals = new T.Vector4(0, 0, 0, 1e4), fans = seals.clone()
+  const nearby: { mesh: T.InstancedMesh; box: T.Box3; eye: T.Vector4 }[] = []
   const next = new T.Object3D()
   const tint = new T.Color()
   function position(x: number, z: number, yaw: number, opening?: Aperture) {
@@ -176,10 +202,18 @@ export function facadeSections(
     }
     const c = Math.cos(yaw),
       s = Math.sin(yaw)
-    function part(pieces: Pieces): LocalBox {
+    function part(batch: Pieces | Map<number, Pieces>): LocalBox {
       return (u, y, d, w, h, depth, color, angle = 0) => {
         next.rotation.set(angle, yaw, 0, 'YXZ')
         next.position.set(x + u * c + s * d, y, z - u * s + c * d)
+        // Accessory runs can span an entire block. Split only the short
+        // range parts, once, without duplicating matrices or balcony data.
+        let pieces: Pieces
+        if (batch instanceof Map) {
+          const cell = Math.floor(next.position.x / 18) * 256 + Math.floor(next.position.z / 18)
+          pieces = batch.get(cell) ?? new Pieces()
+          if (!batch.has(cell)) batch.set(cell, pieces)
+        } else pieces = batch
         next.scale.set(w, h, depth)
         next.updateMatrix()
         pieces.matrices.push(...next.matrix.elements)
@@ -242,11 +276,14 @@ export function facadeSections(
     if (!zones.size) return
     const plaster = material()
     const metal = extrusion(maps.render)
+    const trim = extrusion(maps.render)
     const cover = grille(),
       glazing = glass(maps, mirror, prefix === 'residence' || prefix === 'classroom' ? prefix : 'clear')
-    if (prefix === 'residence') for (const mat of [plaster, metal, cover]) shelter(mat)
+    if (prefix === 'residence') for (const mat of [plaster, metal, trim, cover]) shelter(mat)
+    fineTrim(trim, seals, false)
+    fineTrim(cover, fans, true)
     for (const [id, section] of zones) {
-      const batch = (items: Pieces, name: string, material: T.Material, close = false) => {
+      const batch = (items: Pieces, name: string, material: T.Material, eye?: T.Vector4, cell?: number) => {
         const count = items.matrices.length / 16
         if (!count) return
         const geometry =
@@ -256,20 +293,19 @@ export function facadeSections(
           geometry.setAttribute('opening', new T.InstancedBufferAttribute(apertures, 4))
         }
         const mesh = new T.InstancedMesh(geometry, material, count)
-        mesh.name = prefix + '-' + name + '-' + id
+        mesh.name = prefix + '-' + name + '-' + id + (cell === undefined ? '' : '-' + cell)
         mesh.receiveShadow = true
-        mesh.castShadow = !close && name !== 'fans'
+        mesh.castShadow = !eye
         items.matrices.write(mesh.instanceMatrix.array as Float32Array)
         mesh.instanceColor = new T.InstancedBufferAttribute(items.colors.write(new Float32Array(3 * count)), 3)
         mesh.computeBoundingSphere()
         scene.add(mesh)
-        if (close || name === 'fans')
-          nearby.push({ mesh, box: new T.Box3().setFromObject(mesh), range: close ? 36 : 94 })
+        if (eye) nearby.push({ mesh, box: new T.Box3().setFromObject(mesh), eye })
       }
       batch(section.shell, 'shell', plaster)
       batch(section.frame, 'frames', metal)
-      batch(section.close, 'details', metal, true)
-      batch(section.fans, 'fans', cover)
+      for (const [cell, parts] of section.close) batch(parts, 'details', trim, seals, cell)
+      for (const [cell, parts] of section.fans) batch(parts, 'fans', cover, fans, cell)
       if (!section.pos.length) continue
       const g = new T.BufferGeometry()
       g.setIndex(quadIndex(section.pos.length / 3))
@@ -289,9 +325,12 @@ export function facadeSections(
   return {
     position,
     finish,
-    update(camera: T.Camera) {
-      for (const { mesh, box, range } of nearby)
-        mesh.visible = box.distanceToPoint(camera.position) < range + (mesh.visible ? 6 : 0)
+    update(camera: T.Camera, height?: number) {
+      const scale = height ? T.MathUtils.clamp(height * camera.projectionMatrix.elements[5] / 1440, 0.65, 2.5) : 1
+      const { x, y, z } = camera.position
+      seals.set(x, y, z, 45 * scale)
+      fans.set(x, y, z, 115 * scale)
+      for (const { mesh, box, eye } of nearby) mesh.visible = box.distanceToPoint(camera.position) < eye.w + 0.01
     },
   }
 }

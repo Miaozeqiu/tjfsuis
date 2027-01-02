@@ -7,6 +7,7 @@ import { computed, defineAsyncComponent, nextTick, watch, shallowRef, onMounted,
 import { mapLandmark, prepareLettering } from '../binhai3d/lettering'
 import TourModes from '../binhai3d/TourModes.vue'
 import TourMenu, { type MenuAction } from '../binhai3d/TourMenu.vue'
+import { wheelPreference, type WheelJump } from '../binhai3d/wheelJump'
 import { freeView, usePointerLock } from '../binhai3d/mouseLook'
 import CampusGlyph from '../campus/CampusGlyph.vue'
 import { Room, roomState, endpoint } from '../online/session'
@@ -61,9 +62,15 @@ if (real) {
   if (!machang && !visit?.budget) state.graphics = 'balanced'
   try {
     state.manualHop = localStorage.getItem('campus.cs2.manualHop') === '1'
-    state.wheelJump = localStorage.getItem('campus.cs2.wheelJump') === '1'
+    state.wheelJump = wheelPreference(localStorage.getItem('campus.cs2.wheelJump'))
     if (state.graphics) state.graphics = renderProfile(localStorage.getItem('campus.real.graphics'))
   } catch { /* Use defaults */ }
+}
+function changeWheelJump(mode: WheelJump) {
+  state.wheelJump = mode
+  try {
+    localStorage.setItem('campus.cs2.wheelJump', mode)
+  } catch { /* Session only */ }
 }
 function changeGraphics(profile: RenderProfile) {
   state.graphics = profile
@@ -417,10 +424,10 @@ function menuAction(action: MenuAction) {
     return
   }
   if (action === 'sound') return game.toggleSound()
-  if (action === 'manualHop' || action === 'wheelJump') {
-    state[action] = !state[action]
+  if (action === 'manualHop') {
+    state.manualHop = !state.manualHop
     try {
-      localStorage.setItem('campus.cs2.' + action, state[action] ? '1' : '0')
+      localStorage.setItem('campus.cs2.manualHop', state.manualHop ? '1' : '0')
     } catch { /* Session only */ }
     return
   }
@@ -683,6 +690,7 @@ onBeforeUnmount(() => {
       :online="online"
       @choose="chooseFriend"
       @graphics="changeGraphics"
+      @wheel-jump="changeWheelJump"
       @action="menuAction"
     >
       <RoomPanel v-if="multiplayer" :hud="hud" :real="real" :busy="joining" :invite="invite" :online="online"

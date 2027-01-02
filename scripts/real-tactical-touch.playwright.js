@@ -258,7 +258,7 @@ async page => {
     await tap('操作说明')
     await phone.getByText(/向反方向轻推可以急停/).waitFor({ timeout: 3000 })
     const hold = phone.getByRole('switch', { name: '长按连跳' })
-    if (!(await hold.isChecked()) || (await phone.getByRole('switch', { name: '滚轮下跳' }).count()))
+    if (!(await hold.isChecked()) || (await phone.getByRole('group', { name: '滚轮跳' }).count()))
       throw Error('Touch jump settings')
     await hold.tap()
     await phone.getByText(/落地时再点「跳跃」/).waitFor({ timeout: 3000 })

@@ -39,6 +39,10 @@ npm run test:effects
 
 ### 阴影
 
+建筑和植被的间接光、天空光及远处日照按[校园几何预先生成](../scripts/campus-light/README.md)。近处使用以玩家为中心的太阳深度图。步行时通常移动超过 19 米才更新一次，重新定位、投影范围或遮挡几何变化也可触发更新。相机平移期间，地面上的同一个点会投到不同的屏幕像素，仍需决定这次能看见哪些表面，以及如何给它们着色。
+
+桌面均衡和帧率优先对局在太阳深度图更新后构建[分块深度范围](../src/real3d/sunBounds.ts)。按 8 × 8 纹素记录最浅和最深遮挡，再合入周围八块。合并后的纹理在 R 通道保留远景日照，在 G、B 和 A 通道存储深度范围，沿用原材质采样器。考虑接收面的斜率和深度偏移后，只有全部采样点都能判定为全亮或全暗时，[软阴影](../src/real3d/lighting.ts)才提前返回。遇到树叶不能直接判定全暗，接触边界继续走原滤波。太阳深度图重绘前失效，退出对局或切到画质优先时释放这两张额外纹理。
+
 [本地投影](../src/online/localCaster.ts)只向光源相机提交身体和手持物。单人模式延后加载投影骨架，不解码整套服装图像，也不为这道影子启动布娃娃物理。进入房间时借用房间已有的玩家资源。内存恢复路径使用轻量骨架。
 
 [玩家阴影](../src/real3d/playerShadows.ts)使用独立的太阳深度图。根据影子可能触及的视锥选择投影者，不能只看人物自身是否在屏幕内。光源相机按纹素对齐，避免慢走时边缘游移。远端玩家的身体和装备与正常画面取同一姿态，倒地以后继续取物理结果。姓名牌、枪口闪光、地面接触斑和界面都不参与投影。
@@ -59,23 +63,26 @@ npm run test:effects
 
 ## 移动中的背景复用
 
-[移动背景](../src/real3d/shift.ts)保存略宽于视口的线性颜色和深度，使用当前视角重投影。人物、手持物、动效以及需要独立刷新的植被继续使用当前帧。桌面转向时把额外视野向旋转方向平移，同时为突然反向保留余量。只有投影稳定、四个远处角点及滤波边界仍在上一张图内，才允许复用。遇到近墙、太阳阴影更新、需要新绘制的湖面反射、开火或镜头变化过大时，回到常规绘制路径。开镜和装备预览沿用原有的取样规则。
+[移动背景](../src/real3d/shift.ts)保存略宽于视口的线性颜色和深度，使用当前视角重投影。人物、手持物、动效以及需要独立刷新的植被继续使用当前帧。桌面转向时把额外视野向旋转方向平移，同时为突然反向保留余量。只有投影稳定、四个远处角点及滤波边界仍在上一张图内，才允许复用。遇到近墙、太阳阴影更新、水花、开火或镜头变化过大时，回到常规绘制路径。开镜和装备预览沿用原有的取样规则。
 
-| 档位 | 最多复用帧数 | 最大间隔 | 总位移上限 |
-| --- | ---: | ---: | ---: |
-| 桌面画质优先 | 0 | 0 | 0 |
-| 均衡 | 2 | 26 毫秒 | 约 13 厘米 |
-| 帧率优先 | 3 | 38 毫秒 | 约 20 厘米 |
+| 桌面档位 | 最多复用帧数 | 通常的时间和位移上限 | 朝镜头前方行进的上限 |
+| --- | ---: | --- | --- |
+| 画质优先 | 0 | 关闭 | 关闭 |
+| 均衡 | 2 | 26 毫秒、约 13 厘米 | 36 毫秒、约 22 厘米 |
+| 帧率优先 | 3 | 38 毫秒、约 20 厘米 | 38 毫秒、约 22 厘米 |
+| 均衡或帧率优先持续承压 | 各自档位不变 | 38 毫秒、约 20 厘米 | 52 毫秒、约 32 厘米 |
 
 三项限制同时生效。运动中细线、栏杆和新露出的边缘可能出现少量差异。普通移动端仅在可用半精度目标时启用，站定和移动共用一份额外缓冲。低内存恢复模式禁用移动背景复用。
 
-帧率优先档连续承压时，单步间隔可放宽到 38 毫秒。单步位移上限从约 13 厘米随帧间隔增加，按每秒 6.5 米估算，最多约 20 厘米。仍从上一次真正绘制背景时计算总间隔和总位移。每秒 30 帧时最多借用一帧。在低负载、跳转视角和其他画质档位，保留原来的单步限制。
+表中时间和位移均从上一次真正绘制的颜色与深度开始计算，复用帧不接力。另按相邻帧检查单步变化，正常负载下两档均使用均衡档的单步范围。单步超过约 13 厘米时，还需符合每秒 6.6 米的运动范围。连续 16 个移动间隔平均达到 19.5 毫秒时会启用承压档。直行时只画保护边内必要的部分，下一帧须检查眼点和远处角点都在有效区域内。突然转向、后退或改变镜头中心时，覆盖不足就重新绘制。
 
-靠近立柱时，沿旧的远处视线取样可能只读到天空。桌面端同时投影到镜头前方 3 米处，从两次查询中较近的表面开始求交。南门顶棚、标牌和金属构件逐帧提交，避免细杆两侧的天空覆盖前景。测试时沿校门步道前进，注意门柱外侧和顶棚上缘。
+靠近立柱时，沿旧的远处视线取样可能只读到天空。桌面端同时投影到镜头前方 3 米处，从两次查询中较近的表面开始求交。南门顶棚、标牌、金属构件、湖边亭柱和木桥栏杆逐帧提交，避免细杆两侧的天空覆盖前景。测试时沿校门步道和湖岸前进，注意柱子外侧、栏杆钢索和顶棚上缘。
 
 桌面上的窗洞、玻璃、窗棂整组重绘，避免一侧窗框用旧深度，另一侧玻璃用新深度。重投影时颜色根据周围样本重建，材料粗糙度取最近的实际纹素，防止玻璃和天空的混合值给哑光表面引入反光。帧率优先且运动时采用单采样的路径使用紧凑 RGB 浮点颜色，此时不计算依赖粗糙度的局部屏幕空间反射。
 
-[湖面](../src/binhai3d/lakeFrame.ts)用两张最近使用的帧缓冲保存折射需要的颜色和深度。按尺寸与纹理类型一起匹配，尺寸相同但存储格式不同也不能混用。在远处转向时给平面反射保留额外视野，近处优先保证反射细节。镜像相机要用单独的投影，不能直接套用移动背景的扩展矩阵。
+[湖面](../src/binhai3d/lakeFrame.ts)用两张最近使用的帧缓冲保存折射需要的颜色和深度。按尺寸与纹理类型一起匹配，尺寸相同但存储格式不同也不能混用。复制范围和折射采样都限制在当前实际绘制的矩形内，以免裁切外的旧像素进入水面。
+
+桌面近岸前进时，[镜面相机](../src/binhai3d/water.ts)在预计最后一次复用背景时检查下一步能否继续使用倒影。如果不够，提前绘制一次反射，使用接下来两次预期眼点的中点。实际眼点仍要逐帧通过原有误差检查，急停、反向或跳跃会放弃预估。近岸转向时，镜面相机单独绘制，水平投影偏移与主相机相反，二者在同一个水面点相交。转向停下后第一帧恢复当前视角。远处转向仍采用原有的宽视野反射。可用[镜面与停步测试](../scripts/real-reconstruction.playwright.js)和[折射边界测试](../scripts/real-water-optics.playwright.js)复验。
 
 [静止房间](../src/real3d/fieldLayer.ts)仅复用未移动的背景。玩家、装备和烟雾使用实时深度合成。近处树叶、草地和有变化的水面需要更频繁地刷新。离开房间和更改画质时应释放不再需要的目标。
 
@@ -110,6 +117,14 @@ node scripts/measure-match-effects.mjs --compare="$OLD_SRC" --mobile --lite
 node scripts/measure-crowd.mjs "$OLD_SRC" --profile=quality --solo --step-ms=16.666667
 node scripts/measure-crowd.mjs "$OLD_SRC" --profile=quality --solo --step-ms=16.666667 --no-player-shadow
 node scripts/measure-crowd.mjs "$OLD_SRC" --profile=speed --same-profile --solo --step-ms=33.333
+node scripts/measure-crowd.mjs "$OLD_SRC" --profile=balanced --same-profile --walk --step-ms=33.333
+node scripts/measure-crowd.mjs "$OLD_SRC" --profile=balanced --same-profile --walk --step-ms=25 --turn
+node scripts/measure-crowd.mjs "$OLD_SRC" --profile=balanced --same-profile --paced-idle
+node scripts/measure-crowd.mjs "$OLD_SRC" --profile=balanced --same-profile --audit-sun
+node scripts/compare-real-frames.mjs "$OLD_SRC" --profile=balanced --same-profile --pressure --warm
+node scripts/compare-real-frames.mjs "$OLD_SRC" --profile=balanced --same-profile --pressure --turn --warm
+node scripts/measure-landscape.mjs dist 1 "$OLD_DIST" 1920x1080 --first-person --profile=balanced --same-profile --uncapped
+node scripts/measure-room.mjs dist "$OLD_DIST" --desktop --profile=balanced --same-profile --patrol --uncapped
 node scripts/measure-landscape.mjs dist 1 "$OLD_DIST" 1920x1080 --first-person --targets --compare-profiles --uncapped
 node scripts/measure-room.mjs dist "$OLD_DIST" --desktop --targets --patrol --uncapped
 node scripts/measure-landscape.mjs dist 2 "$OLD_DIST" 1164x926 --first-person --targets --compare-profiles --uncapped
@@ -117,6 +132,14 @@ node scripts/measure-room.mjs dist "$OLD_DIST" --desktop --viewport=1164x926 --d
 node scripts/measure-room.mjs dist "$OLD_DIST" --desktop --same-profile --profile=balanced --turn --gpu-queue
 node scripts/measure-room.mjs dist "$OLD_DIST" --desktop --same-profile --profile=balanced --turn --gpu-queue --uncapped --reverse
 ```
+
+用 `--walk --same-profile --step-ms=33.333` 固定 24 人场景中的移动输入。四个地点每轮各测 60 帧，交替顺序跑两轮。均衡和帧率优先预热 24 帧，计入移动中调整负载的过程。画质优先预热 64 帧，等两次抗锯齿采样决策结束，再核对两版尺寸和采样数一致。把 `targets` 的次数相加可得到校园主视角实际重画次数，倒影和阴影另计。通常每 15 帧等 GPU 完成一次。输入间隔短于 14.5 毫秒时，测试脚本每 3 帧回读一次并让浏览器更新同步状态，防止队列积压合并输入。计时扣除回读之后等待浏览器调度的时间。`frameMs` 包含整帧提交与等待，固定运动步长不能当作实测帧率。
+
+站定对照可加 `--paced-idle --same-profile`，让浏览器按实际时间推进，解除浏览器限帧。保留程序对积压帧的调度。四个机位各跑四轮，交替新旧顺序，每轮预热 1.4 秒再记录约 4.35 秒。加 `--reverse-order` 可以倒换每轮的版本顺序再测一次。输出 `callbacks` 是浏览器回调数，`frames` 是实际场景提交数，`main` 只数重新绘制校园主画面的次数。
+
+用 `--audit-sun --same-profile` 单独检查太阳阴影缓存。四处依次定位、站定、前进、停步、原地转向，脚本固定每秒 30 步。只有使用太阳阴影相机并向其阴影图提交几何时才记录到 `updates`，同一帧只计一次。与 `main` 的重画次数对照，可区分阴影图生成和可见表面着色。`metres` 是水平路径长度，`movingFrames` 是水平位移超过 1 厘米的帧数，可用于识别被路障挡住的路段。
+
+画面对比脚本默认用旧版画质优先作参考。加 `--same-profile` 后两版使用相同的桌面档位。`--pressure --turn` 用 33.33 毫秒步长记录广场、南门和湖畔的直行、右转、反向和停止转向。改用 `--moderate --turn` 可核对 20 毫秒步长。加速档记录误差分布，画质优先的严格对比仍按不同像素计数。
 
 为核对加入人物阴影前的路径，可以在单人对照中加 `--no-player-shadow`。它阻止本地投影骨架进入场景，校舍、道路、树木和手部照明保持开启。保持其他参数不变，去掉这个选项复测带投影的完整效果。将步长依次设为 16.666667、19.8、22.5 和 27 毫秒，观察每组日志中的 `targets`。取样策略取决于设备能力，同步长并不保证跨设备配置一致。
 

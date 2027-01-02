@@ -73,7 +73,14 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
   const court = m.finishMaps?.westCourt
   const hedge = m.grove?.hedge ?? m.finishMaps?.hedge
   const ctx = nav.getContext('2d')!
-  const pixels = ctx.getImageData(0, 0, width, depth).data
+  const plan = m.finishMaps?.plantingPlan?.()
+  const test: import('../real3d/plantingPlan').Survey = plan ?? ((_layer, _x, _z, measure) => measure())
+  let data: Uint8ClampedArray | undefined
+  function pixel(x: number, z: number) {
+    data ??= ctx.getImageData(0, 0, width, depth).data
+    return data[((z - top) * width + x - left) * 4]
+  }
+  const lawn = (x: number, z: number) => test('grass', x, z, () => pixel(x, z) === 85)
   const occupied = (x: number, z: number, r: number) => m.blocks.some((o) => contains(o, x, z, r))
   if (m.grove) m.grove.pruneStands = true
   const planting = new Planting()
@@ -89,11 +96,11 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
   bank.lineWidth = 7.06
   const stones = stepPath()
   function shorePosition(x: number, z: number): XZ {
-    if (!bank.isPointInStroke(pond, x, z)) return [x, z]
+    if (!test('bank', x, z, () => bank.isPointInStroke(pond, x, z))) return [x, z]
     for (const r of [0.42, 0.84, 1.26, 1.68, 2.1]) {
       for (let i = 0; i < 12; i++) {
         const a = i * Math.PI / 6, u = x + r * Math.cos(a), v = z + r * Math.sin(a)
-        if (bank.isPointInStroke(pond, u, v) || bank.isPointInStroke(stones, u, v)) continue
+        if (test('steps', u, v, () => bank.isPointInStroke(pond, u, v) || bank.isPointInStroke(stones, u, v))) continue
         if (occupied(u, v, 1.2) || roadMargin(u, v) < 1.4) continue
         if (trees.some(([tx, tz]) => Math.hypot(u - tx, v - tz) < 3.09)) continue
         if (lakeSeats.some((b) => Math.hypot(u - b.x, v - b.z) < 2.4)) continue
@@ -104,10 +111,10 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
   }
   function tree(x: number, z: number, size = 1, choice = -1, species?: Species) {
     if (x < -76 && z > -195 && z < 10) {
-      if (m.finishMaps && (survey.isPointInPath(isle, x, z) || (Math.abs(x + 153) < 7 && z >= -8 && z <= 19)))
-        return
-      if (survey.isPointInPath(pond, x, z) && !survey.isPointInPath(isle, x, z)) return
-      if (survey.isPointInStroke(pond, x, z) || survey.isPointInStroke(isle, x, z)) return
+      if (test(survey.lineWidth > 2 ? 'path' : 'pond', x, z, () =>
+        (!!m.finishMaps && (survey.isPointInPath(isle, x, z) || (Math.abs(x + 153) < 7 && z >= -8 && z <= 19))) ||
+        (survey.isPointInPath(pond, x, z) && !survey.isPointInPath(isle, x, z)) ||
+        survey.isPointInStroke(pond, x, z) || survey.isPointInStroke(isle, x, z))) return
     }
     // Give doorways room for both the footpath and the lower crowns.
     for (const [, a, b] of dorms) {
@@ -129,7 +136,7 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
       x += 1.65
       size *= 0.72
     }
-    if (court?.transplant(x, z)) {
+    if (court && test('court', x, z, () => court.transplant(x, z))) {
       const bank = court.bank(x, z, trees)
       if (!bank) return
       ;[x, z] = bank
@@ -371,9 +378,8 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
   for (let i = 0; i < 950; i++) {
     const x = Math.round(m.rand() * 421) - 201,
       z = Math.round(m.rand() * 782) - 593
-    const g = pixels[((z - top) * width + x - left) * 4]
     if (
-      g !== 85 ||
+      !lawn(x, z) ||
       (x > -157 && x < -95 && z > -157 && z < -109) ||
       (x < 0 && x > -87 && z < -504 && z > -583) ||
       occupied(x, z, 4) ||
@@ -392,7 +398,10 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
     tree(x + 2, 51, 0.92)
     for (const i of [-2, 0, 2]) m.shrub(x + i, 0.76, 35, 1.36, 0.88, 1.38, '#5a883e', true)
   }
-  lakeside(m)
+  // The old summer scene consumed 36 rotations at the pond. The number
+  // of lotus pads accepted by Canvas must not move the avenues after it.
+  if (plan) m.withRandomBudget(36, () => lakeside(m))
+  else lakeside(m)
   for (const [x, z, size] of [
     [-149, -44, 0.52],
     [-147, -24, 0.64],
@@ -411,7 +420,8 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
       const t = i / (count - 1),
         x = start[0] + (end[0] - start[0]) * t + 0.65 * m.rand(),
         z = start[1] + (end[1] - start[1]) * t + 0.65 * m.rand()
-      if (!occupied(x, z, 1.2) && pixels[(Math.round(z - top) * width + Math.round(x - left)) * 4] >= 70)
+      const u = Math.round(x), v = Math.round(z)
+      if (!occupied(x, z, 1.2) && test('verge', u, v, () => pixel(u, v) >= 70))
         tree(x, z, size)
     }
   }
@@ -636,8 +646,7 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
   }
   campusEdge(m, avenue)
   for (const [x, z, species] of floweringTrees) {
-    const surface = pixels[((z - top) * width + x - left) * 4]
-    if (surface === 85) tree(x, z, species === 'acacia' ? 0.98 : 0.76, 4, species)
+    if (lawn(x, z)) tree(x, z, species === 'acacia' ? 0.98 : 0.76, 4, species)
   }
   teachingGarden(m, planting)
   boulevard(m, planting)
@@ -672,7 +681,7 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
     for (let i = 0; i < 220; i++) {
       const x = -68 - Math.floor(56 * (0.5 + 0.5 * Math.sin(i * 59.147)))
       const z = -84 + Math.floor(115 * (0.5 + 0.5 * Math.cos(i * 17.125)))
-      if (pixels[((z - top) * width + x - left) * 4] !== 85 || occupied(x, z, 3)) continue
+      if (!lawn(x, z) || occupied(x, z, 3)) continue
       if (trees.some(([a, b]) => (a - x) ** 2 + (b - z) ** 2 < 18)) continue
       tree(x, z, 1.06 + 0.3 * Math.sin(i * 1.54))
     }
@@ -689,7 +698,7 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
       const x = -195 + Math.round(108 * ((i * 0.754877666) % 1))
       const z = -79 + Math.round(92 * ((i * 0.56984029) % 1))
       if (x < -139 && z < -2 && x > -176) continue
-      if (pixels[((z - top) * width + x - left) * 4] !== 85 || occupied(x, z, 2)) continue
+      if (!lawn(x, z) || occupied(x, z, 2)) continue
       if (trees.some(([u, v]) => Math.hypot(x - u, z - v) < 3.25)) continue
       tree(x, z, 0.98 + 0.32 * Math.sin(i * 1.7))
     }
@@ -715,9 +724,11 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
   }
   // Finish the seeded landscape before adding the groves identified in
   // P31 and A25. Keep the circle, the approach and both shore paths open.
-  landscape(m)
+  // Preserve the seeded campus layout independently of the outlying
+  // ridge. Its perimeter is also sampled with Canvas path tests.
+  if (plan) m.withRandomBudget(47972, () => landscape(m))
+  else landscape(m)
   if (m.finishMaps?.branches) {
-    const lawn = (x: number, z: number) => pixels[((z - top) * width + x - left) * 4] === 85
     for (let i = 0; i < 610; i++) {
       const x = -206 + Math.floor(109 * ((i * 0.754877666) % 1))
       const z = -177 + Math.floor(74 * ((i * 0.56984029) % 1))
@@ -778,19 +789,14 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
     // B06 and A18. A dense canopy over the bank, with an open lawn
     // around the pavilion and a distinct tree line facing the main road.
     const path = stepPath()
-    const grass = (x: number, z: number) => pixels[4 * ((z - top) * width + x - left)] === 85
     survey.lineWidth = 5.92
     for (let i = 1; i <= 3200; i++) {
       const x = -135 + Math.floor(69 * ((i * 0.754877666) % 1))
       const z = -85 + Math.floor(116 * ((i * 0.56984029) % 1))
       if ((x < -104 && z > 12) || (x < -111 && z < -76)) continue
-      if (!grass(x, z) || court?.paved(x, z)) continue
-      if (
-        survey.isPointInPath(pond, x, z) ||
-        survey.isPointInStroke(pond, x, z) ||
-        survey.isPointInStroke(path, x, z)
-      )
-        continue
+      if (!lawn(x, z) || test('paved', x, z, () =>
+        !!court?.paved(x, z) || survey.isPointInPath(pond, x, z) ||
+        survey.isPointInStroke(pond, x, z) || survey.isPointInStroke(path, x, z))) continue
       if (
         lakeSeats.some((b) => Math.hypot(x - b.x, z - b.z) < 3.2) ||
         roadMargin(x, z) < 3.3 ||
@@ -822,7 +828,7 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
     const paint = cover.getImageData(0, 0, width, depth).data
     const turf = (x: number, z: number) => {
       const i = ((Math.floor(z) - top) * width + Math.floor(x) - left) * 4
-      return pixels[i] === 85 && paint[i + 1] > paint[i] + 12 && paint[i + 1] > paint[i + 2] + 36
+      return pixel(Math.floor(x), Math.floor(z)) === 85 && paint[i + 1] > paint[i] + 12 && paint[i + 1] > paint[i + 2] + 36
     }
     const grove = m.grove
     function lawnSpace(u: number, v: number, r: number) {
@@ -897,6 +903,6 @@ export function garden(m: Model, nav: HTMLCanvasElement) {
     }
   }
   m.grove?.glade()
-  planting.finish(m)
+  planting.finish(m, floorHeight, plan)
   return trees
 }

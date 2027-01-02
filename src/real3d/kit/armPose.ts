@@ -192,10 +192,23 @@ function bindKnife(root: T.Group, clips: T.AnimationClip[]) {
   hand.attach(handle)
 }
 
-export function armPose(root: T.Group, clips: T.AnimationClip[], prefix?: string) {
-  const left = wristRoll(root, 'L')
-  const right = wristRoll(root, 'R')
-  const weapon = root.getObjectByName('wpn')!
+// All loadout attachments drive the same skeleton. Capture its bind pose
+// before the first draw: stopping the mixer does not reset unkeyed twist
+// bones, so reading them again on equip would accumulate the previous roll.
+export function bindArms(root: T.Group) {
+  return {
+    root,
+    weapon: root.getObjectByName('wpn')!,
+    left: wristRoll(root, 'L'),
+    right: wristRoll(root, 'R'),
+  }
+}
+
+export function armPose(
+  { root, weapon, left, right }: ReturnType<typeof bindArms>,
+  clips: T.AnimationClip[],
+  prefix?: string,
+) {
   if (!prefix) bindKnife(root, clips)
   const parts = prefix
     ? ['weapon_offset', 'blade', 'rear', 'lock'].map((name) => prefix + name)

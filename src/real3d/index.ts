@@ -11,6 +11,7 @@ import { campusTextures, fitSky, compactCampus } from './mobileTextures'
 import { smokePrograms } from './smokeScreen'
 import { daylightPass } from './daylight'
 import type { RenderProfile } from './renderPolicy'
+import type { addWater } from '../binhai3d/water'
 import { alignSky, cloudField, skyDome } from './skylight'
 import { glazing, skyReflection, closeups } from './photographs'
 import { gardenPlants } from './shrubForm'
@@ -20,10 +21,14 @@ import { photoTrees } from './trees'
 import { facadeDetail } from './openings'
 import { courtWindows } from './courtWindows'
 import { elevations } from './elevations'
-import { raster, bakeHorizon, bakeSky, applySky, lobbyLighting } from './irradiance'
+import { campusSky, readCampusSky, applySky, lobbyLighting } from './irradiance'
 import { readLightAtlas, attachAtlas, unwrapPanels } from './lightAtlas'
 import { readGroveLight } from './groveLight'
 import { barkDetail, libraryDetail, treeStorage } from './treeMaps'
+import { sunBounds } from './sunBounds'
+import { librarySun } from './librarySun'
+import { plantingPlan } from './plantingPlan'
+import { canopyKey, canopyTexture, readCanopy } from './canopyAtlas'
 import { shadowWind } from './treeShade'
 import { shrubLeaves, vineLeaves } from './shrub'
 import { plazaPaving } from './plaza'
@@ -174,24 +179,39 @@ export async function loadScene(
   let audio: ReturnType<typeof fieldAudio> | undefined
   let requested = false
   let atlasData: Uint8Array | undefined
+  let skyData: Uint8Array | undefined
+  let outer: T.DataTexture | undefined
+  let canopyData: Awaited<ReturnType<typeof readCanopy>>
+  let crowns: ReturnType<typeof canopyTexture> | undefined
   let detailed: T.Data3DTexture | undefined
   let grove: T.Data3DTexture | undefined
   const dispose = () => {
     released = true
     sceneRequests.abort()
     atlasData = undefined
+    skyData = undefined
+    canopyData = undefined
     detailed?.dispose()
     grove?.dispose()
     for (const kit of Object.values(equipment)) kit.dispose()
     audio?.dispose()
     Object.values(maps).forEach((t) => t.dispose())
-    for (const source of [models, jacaranda])
-      source?.traverse((o) => {
+    releaseSources()
+  }
+  function releaseSources() {
+    for (const source of [models, jacaranda]) {
+      if (!source) continue
+      source.traverse((o) => {
         if (o instanceof T.Mesh || o instanceof T.Points) {
           o.geometry.dispose()
           o.material.dispose()
         }
       })
+      // The planting callbacks still reference the container. All live
+      // batches now own their attributes, including the shared UV stream.
+      source.clear()
+    }
+    models = jacaranda = undefined
   }
   const files = Object.entries(textures).map(([key, name]) => [key, name + '.jpg'] as const)
   if (!machang) {
@@ -338,6 +358,19 @@ export async function loadScene(
   // Don't hold the campus loading screen at 100% while gear is in flight.
   // On entry tactical() joins this request and owns the loading/error HUD.
   if (initialKit && !budget) void loadGear(initialKit).catch(() => undefined)
+  // Start alongside the existing textures. A slow or missing optional
+  // download must never hold scene creation or block the first frame.
+  let preparingSky = !budget && !machang
+  if (!machang) {
+    readCanopy(sceneRequests.signal, !!budget).then(data => {
+      if (!released) canopyData = data
+    }).catch(() => {}) // The original horizon remains available offline.
+  }
+  if (preparingSky) {
+    readCampusSky(sceneRequests.signal).then(data => {
+      if (preparingSky && !released) skyData = data
+    }).catch(() => {}) // campusSky builds identical fields locally on a miss
+  }
   const results = await Promise.allSettled([
     ...files.map(async ([key, file]) => {
       const map = await texture(file)
@@ -483,14 +516,17 @@ export async function loadScene(
   const housing = machang ? undefined : residences(maps, facades.mirror)
   const footprint = { value: new T.Vector2() }
   const dapple = machang ? undefined : shadowWind(sunOffset)
+  const cardEye = new T.Vector4(0, 0, 0, 1)
   const trees = photoTrees(models!, maps, !machang, footprint, budget)
-  // Match the original caster list, including trees outside the lens.
+  // The light has a different culling volume and sampling grid to the eye.
   // An empty ArrayCamera runs Three's shadow phase without a colour eye.
   // Keep its own frustum clear of the campus to avoid building a second
   // colour queue. The sun still has its original orthographic camera.
+  let libraryDepth: ReturnType<typeof librarySun> | undefined
   let shadowOnly: T.ArrayCamera | undefined
   let scratch: T.WebGLRenderTarget | undefined
-  function drawSun(renderer: T.WebGLRenderer, scene: T.Scene, view: T.PerspectiveCamera) {
+  function drawSun(renderer: T.WebGLRenderer, scene: T.Scene, view: T.PerspectiveCamera, time: number) {
+    if (machang || !renderer.shadowMap.enabled || !renderer.shadowMap.needsUpdate) return
     if (!shadowOnly) {
       shadowOnly = new T.ArrayCamera([])
       shadowOnly.position.y = view.far + 5000
@@ -499,10 +535,18 @@ export async function loadScene(
     const previous = renderer.getRenderTarget()
     const sorted = renderer.sortObjects
     try {
+      if (!libraryDepth?.project(sunlight)) libraryTrees?.full(time)
+      trees.cast(sunlight, time)
+      facades.sun(true)
+      detail?.sun(true)
       renderer.sortObjects = false
       renderer.setRenderTarget(scratch ??= new T.WebGLRenderTarget(1, 1, { depthBuffer: false }))
       renderer.render(scene, shadowOnly)
     } finally {
+      libraryDepth?.restore()
+      trees.restore()
+      facades.sun(false)
+      detail?.sun(false)
       renderer.sortObjects = sorted
       renderer.setRenderTarget(previous)
     }
@@ -511,6 +555,7 @@ export async function loadScene(
   let gardenVisible = false,
     distant = false
   const hedges = clippedHedges(maps.ash, garden, budget)
+  let bounds: ReturnType<typeof sunBounds> | undefined
   let sunlight: T.DirectionalLight
   const usualSun = new T.Color()
   let usualPower = 0
@@ -520,11 +565,12 @@ export async function loadScene(
   let shrubs: ReturnType<typeof shrubLeaves>
   let groundCover: ReturnType<typeof lawnCover>
   let libraryTrees: ReturnType<typeof libraryGrove> | undefined
-  let outer: T.DataTexture | undefined
   let skyVolume: T.Data3DTexture | undefined
   let lobby: ReturnType<typeof lobbyLighting>
   let visibility: ReturnType<typeof walkVisibility> | undefined
   let detail: ReturnType<typeof projectedDetail> | undefined
+  // A pose-only update also needs the last full draw's coverage.
+  let nativeView = false
   function hands(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, now: number) {
     if (!makeRig || !walker.kit) return
     const kit = equipment[walker.kit]
@@ -535,7 +581,7 @@ export async function loadScene(
       active = walker.kit
     }
     rig ??= makeRig(kit, light, pass.target)
-    return rig.draw(renderer, camera, walker, now, still.matches, pass.sceneDepth, pass.sampleShift)
+    return rig.draw(renderer, camera, walker, now, still.matches, pass.sceneDepth, pass.sampleShift, nativeView)
   }
 
   return {
@@ -608,7 +654,9 @@ export async function loadScene(
     resetExposure: pass.resetExposure,
     adapt: pass.adapt,
     lightingChanged: () => walker.kit === 'cs2' && !!atlasData,
-    pending: pass.pending,
+    // A delayed shadow page must also reach a stationary or reduced-motion
+    // camera. Consume it once in render, even if its survey key is stale.
+    pending: () => !!canopyData || pass.pending(),
     releaseRoom: pass.releaseRoom,
     constrained: pass.constrained,
     recompose: pass.recompose,
@@ -633,8 +681,25 @@ export async function loadScene(
     animate: () => trees.near() || !!groundCover?.visible() || gardenVisible,
     render(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera,
       walking = false, reflection?: T.Frustum | null, trim = walking, rippling = false, deathAge?: number,
-      profile: RenderProfile = 'quality', actors?: T.Group, animatedWater = false) {
+      preference?: RenderProfile, actors?: T.Group, lake?: ReturnType<typeof addWater>) {
+      // An explicit desktop quality selection fixes coverage in every
+      // camera. Calls without a selection retain the adaptive default.
+      const profile = preference ?? 'quality'
+      nativeView = !budget && !machang && preference === 'quality'
+      const animatedWater = lake?.nearby
       const match = walking && walker.kit === 'cs2'
+      const useBounds = match && profile !== 'quality'
+      if (canopyData) {
+        if (crowns?.install(canopyData)) {
+          // Drop captures made while the streaming page was unavailable.
+          // The sharp depth map is unchanged and need not be redrawn.
+          bounds?.reset()
+          pass.invalidateLighting()
+        }
+        canopyData = undefined
+      }
+      crowns?.track(sunlight, camera.position)
+      if (!useBounds) bounds?.release()
       if (match) pass.clouds.quality(profile)
       if (match !== street || (match && atlasData)) {
         if (match && atlasData) {
@@ -687,20 +752,23 @@ export async function loadScene(
         shadow.mapSize.x / (shadow.camera.right - shadow.camera.left),
         shadow.camera.far - shadow.camera.near,
       )
-      if (facades.update(camera, renderer.domElement.height)) renderer.shadowMap.needsUpdate = true
+      const screenHeight = renderer.domElement.height
+      cardEye.set(camera.position.x, camera.position.y, camera.position.z,
+        T.MathUtils.clamp(screenHeight * camera.projectionMatrix.elements[5] / 1440, 0.58, 2.8))
+      facades.update(camera, screenHeight)
       tennis?.update(camera.position)
-      housing?.update(camera)
-      school?.update(camera)
-      dining?.update(camera)
+      housing?.update(camera, screenHeight)
+      school?.update(camera, screenHeight)
+      dining?.update(camera, screenHeight)
       cars?.update(camera)
       basketball?.update(camera)
-      shops?.update(camera)
-      south?.update(camera)
+      shops?.update(camera, screenHeight)
+      south?.update(camera, screenHeight)
       hedges.update(camera)
-      detail?.(camera, renderer.domElement.height)
+      detail?.(camera, screenHeight)
       shrubs?.(camera.position)
+      if (useBounds && renderer.shadowMap.needsUpdate) bounds?.reset()
       dapple?.update(still.matches ? 0 : now / 1000, renderer.shadowMap.needsUpdate)
-      libraryTrees?.update(still.matches ? 0 : now / 1000)
       const windTime = still.matches ? 0 : now / 1000
       groundCover?.update(camera, still.matches ? 0 : now / 1000)
       if (budget && !preparing) {
@@ -711,38 +779,39 @@ export async function loadScene(
           fraction => report?.(0.8 + 0.18 * fraction))
         return preparing
       }
+      // Finish the shared map outside the mirror's state save/restore.
+      // Otherwise a window and the main lens refresh the same sun twice.
+      const newSun = renderer.shadowMap.needsUpdate
+      drawSun(renderer, scene, camera, windTime)
+      libraryTrees?.update(windTime, cardEye)
       // A glass probe looks away from the facade. Compute its own draw
       // list and restore it before the lake and main camera are prepared.
-      facades.mirror.update(renderer, scene, camera, now, (view, height) => {
-        const split = profile !== 'quality' && trim && visibility && !budget && renderer.shadowMap.needsUpdate
+      facades.mirror.update(renderer, scene, camera, now, (view, height, aperture) => {
         const pixels = Math.min(renderer.domElement.height, height)
-        if (split) {
-          trees.update(view, windTime, pixels, undefined, undefined, false)
-          drawSun(renderer, scene, view)
-        }
         const probe = trim && !renderer.shadowMap.needsUpdate ? visibility : undefined
         try {
-          probe?.hide(view, undefined, 'window')
-          if (!split) trees.update(view, windTime, pixels, probe?.skipTree, undefined, false)
+          probe?.hide(view, undefined, 'window', aperture)
+          trees.update(view, windTime, pixels, { skipTree: probe?.skipTree, sort: false, aperture })
           renderer.render(scene, view)
         } finally {
           probe?.restore()
         }
-      }, !!budget)
+      }, !!budget, newSun)
       const foreground = walking && walker.tactical && deathAge === undefined ? () => hands(renderer, camera, now) : undefined
-      // Preserve native samples for scopes, aiming and the equipment preview.
+      // Even adaptive presets return to native coverage for the sight
+      // and equipment preview. Handhelds keep their own memory budget.
       const inspect = profile !== 'quality' && walker.inspecting
-      const resolve = !machang && trim && (!foreground || (!walker.preview && !inspect && walker.zoom === 1))
-      const height = pass.frameHeight(renderer, camera, resolve, rippling, profile)
+      const resolve = !machang && trim && !nativeView &&
+        (!foreground || (!walker.preview && !inspect && walker.zoom === 1))
+      const height = pass.frameHeight(renderer, camera, resolve, rippling, profile, newSun)
       const rings = resolve && !budget ? profile : 'quality'
       const trimView = trim && reflection !== null ? visibility : undefined
-      const split = profile !== 'quality' && trimView && !budget && renderer.shadowMap.needsUpdate
-      if (split) {
-        trees.update(camera, windTime, height, undefined, reflection, true, rings)
-        drawSun(renderer, scene, camera)
-      }
       const clip = !renderer.shadowMap.needsUpdate ? trimView : undefined
       try {
+        const turn = !!(clip && reflection && lake?.canCaptureTurn)
+        // A padded capture sees more trees, at the same screen density.
+        // Use the real lens for growth and the expanded one for culling.
+        const lens = camera.projectionMatrix.elements[5]
         const padded = pass.widen(
           renderer,
           scene,
@@ -754,12 +823,18 @@ export async function loadScene(
             !walker.match.contact &&
             walker.match.playing !== 'shoot' &&
             !clip?.nearWall(camera.position),
-          reflection !== undefined,
+          reflection !== undefined && !turn,
         )
+        let drawMirror: ReturnType<typeof addWater>['renderPlanned'] | undefined
         try {
-          const detail = padded === 'reuse'
-          const reflected = clip ? clip.hide(camera, detail ? undefined : reflection, detail ? 'detail' : 'main') : reflection
-          if (!split) trees.update(camera, windTime, height, clip?.skipTree, reflected, true, rings)
+          const preview = padded === 'capture' && turn
+            ? lake?.planMirror(camera, 'turn')
+            : padded === 'reuse' && pass.lastShift && clip ? lake?.planMirror(camera, 'advance') : undefined
+          const detail = padded === 'reuse' && !preview
+          const mirror = preview ?? (turn ? lake?.reflection() : reflection)
+          const reflected = clip ? clip.hide(camera, detail ? undefined : mirror, detail ? 'detail' : 'main') : reflection
+          trees.update(camera, windTime, height, { skipTree: clip?.skipTree, mirror: reflected, profile: rings, lens })
+          if (preview && reflected) drawMirror = lake?.renderPlanned
         } finally {
           if (padded) pass.narrow(camera)
         }
@@ -776,7 +851,8 @@ export async function loadScene(
             !gardenVisible &&
             !garden?.inView(camera)
         if (!foreground) rig?.park()
-        pass.draw(renderer, scene, camera, sunlight, foreground, deathAge, actors)
+        pass.draw(renderer, scene, camera, sunlight, foreground, deathAge, actors, false, drawMirror)
+        if (useBounds) bounds?.update(renderer, sunlight)
       } finally {
         clip?.restore()
       }
@@ -796,11 +872,12 @@ export async function loadScene(
       residence: housing,
       south: south ? { lodge: south.lodge, finish: (scene: T.Scene) => gateFinish(scene, maps) } : undefined,
       plaza: machang ? undefined : (m: import('../binhai3d/model').Model) => plazaPaving(m, maps),
+      plantingPlan: machang ? undefined : plantingPlan,
       westCourt: machang ? undefined : westCourt(),
       vines: machang
         ? undefined
         : (scene: T.Scene, clusters: Parameters<typeof vineLeaves>[2]) =>
-            vineLeaves(scene, maps.ash, clusters),
+            vineLeaves(scene, maps.ash, clusters, cardEye),
       forecourt: machang ? undefined : (m: import('../binhai3d/model').Model) => forecourt(m, maps),
       auditorium: machang ? undefined : (scene: T.Scene) => hallFronts(scene, maps, facades.mirror),
       school,
@@ -840,7 +917,7 @@ export async function loadScene(
       facades.finish(scene)
       hedges.finish(scene)
       shrubs = shrubLeaves(scene, maps.ash, garden)
-      trees.outerBelt(scene)
+      trees.outerBelt(scene, cardEye)
       if (!machang) lakeWalk(scene, maps)
 
       scene.environment = maps.sky
@@ -867,11 +944,18 @@ export async function loadScene(
         libraryTrees = libraryGrove(scene, maps, jacaranda!, footprint, budget)
         sites.push(...libraryTrees.sites)
       }
+      releaseSources()
       groundCover = lawnCover(scene, maps, sites, blocks, machang, garden)
       if (garden) garden.beds.length = 0
-      const height = raster(blocks, sites)
-      outer = bakeHorizon(height, this.sunOffset)
-      skyVolume = bakeSky(blocks, sites, this.sunOffset, height, { binhai: !machang, horizon: outer })
+      preparingSky = false
+      const lighting = campusSky(blocks, sites, this.sunOffset, !machang, skyData)
+      skyData = undefined
+      const forest = machang ? 0 : canopyKey(lighting.key, sites)
+      crowns = machang ? undefined : canopyTexture(lighting.horizon, forest, this.sunOffset)
+      crowns?.install(canopyData)
+      outer = crowns?.map ?? lighting.horizon
+      canopyData = undefined
+      skyVolume = lighting.volume
       light = {
         sun,
         fill,
@@ -880,6 +964,7 @@ export async function loadScene(
         volume: { value: skyVolume },
         hall: tennis?.light,
       }
+      if (!machang && !budget) bounds = sunBounds(outer)
       const visited = new Set<T.Material>()
       const vegetation = dapple && { field: grove, wind: dapple.uniform }
       scene.traverse((mesh) => {
@@ -889,16 +974,18 @@ export async function loadScene(
         else surface(mesh, maps, spray?.material.uniforms.time)
         const panels = !budget && !machang && mesh.userData.surface === 'veined-marble' && unwrapPanels(mesh.geometry)
         if (skyVolume)
-          applySky(mesh.material, skyVolume, !machang, outer, footprint, budget ? undefined : light.volume, panels, vegetation)
+          applySky(mesh.material, skyVolume, !machang, outer, footprint, budget ? undefined : light.volume, panels, vegetation, bounds)
       })
       if (!machang && !budget) lobby = lobbyLighting(scene, light.volume, outer, footprint)
       facades.bind()
       if (!machang) district(scene, maps.roof, maps.road, this.sunOffset, maps.branches, budget?.atlasEdge)
       if (budget) compactCampus(scene, budget)
       if (!machang) {
+        libraryDepth = librarySun(scene, outer, sunOffset)
         visibility = walkVisibility(scene, blocks, !!budget)
         detail = projectedDetail(scene)
       }
+      return { ...lighting, forest }
     },
     dispose() {
       rig?.dispose()
@@ -906,6 +993,7 @@ export async function loadScene(
       facades.mirror.dispose()
       tennis?.dispose()
       cars?.dispose()
+      bounds?.dispose()
       outer?.dispose()
       skyVolume?.dispose()
       scratch?.dispose()

@@ -81,38 +81,56 @@
       camera.fov = 44
       camera.far = 400
       camera.updateProjectionMatrix()
-      let last = [0, 0, 0],
-        previous = [0, 0],
-        drops = 0
-      for (let i = 25 * 4; i <= 205 * 4; i++) {
-        const d = i / 4
-        camera.position.z = d
-        trees.update(camera, 0, 720)
-        const weights = [0, 0, 0]
-        const bark = scene.children.filter((o) => o.visible && o.name.startsWith('bark-'))
-        if (bark.length !== 1 || !bark[0].customDepthMaterial) throw Error('Stem depth at ' + d)
-        const fade = bark[0].geometry.attributes.thinning
-        const pair = [fade.getX(0), fade.getY(0)]
-        for (const obj of scene.children) {
-          if (!obj.visible || !obj.name.startsWith('foliage-')) continue
-          const group = Number(obj.name.slice(-1))
-          weights[group] = obj.geometry.attributes.treeMask.getW(0)
-        }
-        if (i > 100) {
-          for (let j = 0; j < 3; j++) {
-            if (Math.abs(last[j] - weights[j]) > 0.025) throw Error('Frond scale discontinuity ' + d)
-            if (!weights[j] && last[j]) {
-              drops++
-              if (pair[j] !== 1) throw Error('Early branch removal ' + d)
-            }
-          }
-          if (pair.some((w, j) => w < previous[j] || w - previous[j] > 0.011))
-            throw Error('Branch discontinuity ' + d)
-        }
-        last = weights
-        previous = pair
+      const pairs = [0, 2].map(level => ['','-inner'].map(layer =>
+        scene.getObjectByName('foliage-0' + layer + '-lod' + level).geometry))
+      const sunGeometry = scene.getObjectByName('foliage-0-sun-lod2').geometry
+      for (const [shell, inside] of pairs) {
+        if (shell.index !== inside.index || shell.attributes.position !== inside.attributes.position ||
+            inside.drawRange.start + inside.drawRange.count !== shell.index.count)
+          throw Error('Duplicate tree buffers or a missing range')
+        const a = new Set(shell.index.array.subarray(0, inside.drawRange.start))
+        for (const i of shell.index.array.subarray(inside.drawRange.start))
+          if (a.has(i)) throw Error('Duplicate socket in two crown layers')
       }
-      if (drops !== 2) throw Error('Missing branch transition')
+      if (sunGeometry.index !== pairs[1][0].index) throw Error('Shadow buffers duplicated')
+      for (const profile of ['quality', 'balanced', 'speed']) {
+        let last = [0, 0, 0, 0, 0], previous = [0, 0], drops = 0
+        for (let i = 8; i <= 250 * 8; i++) {
+          const d = i / 8
+          camera.position.z = d
+          trees.update(camera, 0, 720, { profile })
+          const weights = [0, 0, 0, 0, 0]
+          const bark = scene.children.filter(o => o.visible && o.name.startsWith('bark-'))
+          if (bark.length !== 1 || !bark[0].customDepthMaterial) throw Error('Stem depth at ' + d)
+          const fade = bark[0].geometry.attributes.thinning
+          const pair = [fade.getX(0), fade.getY(0)]
+          for (const obj of scene.children) {
+            if (!obj.visible || !obj.name.startsWith('foliage-')) continue
+            const level = Number(obj.name.slice(-1))
+            const group = obj.name.includes('-inner-') ? 3 + level / 2 : level
+            weights[group] = obj.geometry.attributes.treeMask.getW(0)
+          }
+          const [shell, inside] = pairs[1]
+          const end = profile === 'quality' ? Infinity : inside.drawRange.start
+          if (sunGeometry.drawRange.count !== Infinity || shell.drawRange.count !== end ||
+              pairs[0][0].drawRange.count !== pairs[0][1].drawRange.start)
+            throw Error('Camera LOD leaked into the sun or overlapping draw ranges')
+          if (i > 8) {
+            for (let j = 0; j < weights.length; j++) {
+              if (Math.abs(last[j] - weights[j]) > 0.025) throw Error('Frond scale discontinuity ' + [profile, j, d])
+              if (!weights[j] && last[j]) {
+                drops++
+                if (j < 2 && pair[j] !== 1) throw Error('Early branch removal ' + d)
+              }
+            }
+            if (pair.some((w, j) => w < previous[j] || w - previous[j] > (profile === 'quality' ? 0.006 : 0.017)))
+              throw Error('Branch discontinuity ' + [profile, d])
+          }
+          last = weights
+          previous = pair
+        }
+        if (drops !== (profile === 'quality' ? 3 : 4)) throw Error('Missing branch transition ' + [profile, drops])
+      }
       camera.position.z = 100
       const detail = (height, fov) => {
         camera.fov = fov

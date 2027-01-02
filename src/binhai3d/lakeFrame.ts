@@ -15,6 +15,7 @@ export function lakeFrame(material: T.ShaderMaterial, sky?: T.Mesh, mobile = fal
   }
   const lens = new T.Vector4()
   const screen = new T.Vector4()
+  const region = new T.Vector4(0, 0, 1, 1)
   const uniforms = material.uniforms
   let environment: T.WebGLCubeRenderTarget | undefined
   uniforms.lakeSky = { value: null }
@@ -23,6 +24,7 @@ export function lakeFrame(material: T.ShaderMaterial, sky?: T.Mesh, mobile = fal
   uniforms.opaqueDepth = { value: null }
   uniforms.waterLens = { value: lens }
   uniforms.waterScreen = { value: screen }
+  uniforms.waterRegion = { value: region }
   uniforms.traceSteps = { value: 0 }
 
   return {
@@ -78,15 +80,15 @@ export function lakeFrame(material: T.ShaderMaterial, sky?: T.Mesh, mobile = fal
       try {
         renderer.setRenderTarget(target)
         renderer.state.bindFramebuffer(gl.READ_FRAMEBUFFER, read)
+        // Straight travel and a cropped scope can leave the guard band
+        // from another frame. Bound both the copy and the optical rays.
+        const clip = source.scissorTest && source.scissor
+        const x = clip ? clip.x : 0, y = clip ? clip.y : 0
+        const endX = clip ? x + clip.z : width, endY = clip ? y + clip.w : height
+        region.set(x / width, y / height, endX / width, endY / height)
         gl.blitFramebuffer(
-          0,
-          0,
-          width,
-          height,
-          0,
-          0,
-          width,
-          height,
+          x, y, endX, endY,
+          x, y, endX, endY,
           gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT,
           gl.NEAREST,
         )

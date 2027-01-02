@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { crownCards } from './crownCards'
 import { type Garden, shrubForm } from './shrubForm'
 
 // Place the photographed ash sprig along a curved branch on the exposed
@@ -174,6 +175,7 @@ export function vineLeaves(
   scene: T.Scene,
   map: T.Texture,
   clusters: Array<[number, number, number, number, number, number]>,
+  eye: T.Vector4,
 ) {
   const mat = new T.MeshStandardMaterial({
     map,
@@ -207,6 +209,7 @@ export function vineLeaves(
       )
   }
   const leaves = new T.InstancedMesh(shoots(true), mat, clusters.length)
+  crownCards(leaves.geometry, mat, eye, 77, true)
   leaves.name = 'arbour-leaves'
   leaves.receiveShadow = leaves.castShadow = true
   const m = new T.Matrix4()

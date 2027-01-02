@@ -4,6 +4,7 @@ async page =>
   page.evaluate(async () => {
     const { FirstPerson } = await import('/src/real3d/firstPerson.ts')
     const { belt } = await import('/src/real3d/strafe.ts')
+    const { arsenalURL, weapons } = await import('/src/real3d/arsenal.ts')
     const { loadProjectRig, projectURL } = await import('/src/real3d/kit/projectRig.ts')
     if (!projectURL) return { available: false }
     const rig = await loadProjectRig(projectURL)
@@ -138,7 +139,55 @@ async page =>
         shots++
       }
       check(!w.magazine.rounds && shots === 30 && low === 6, 'Incorrect burst, low or empty state')
-      return { frequencies, shots, low, slideTravelMm: (closed - open) * 1000 }
+      const optics = []
+      const { signal } = new AbortController()
+      for (const spec of weapons.filter(s => s.scope && arsenalURL(s.key + '.glb'))) {
+        const layer = (await rig.prepareWeapon(spec.id, signal)).apply()
+        const fire = (level, rounds = spec.capacity) => {
+          const gun = create().match
+          gun.equip(spec.id, layer.profile)
+          gun.drawEquipped(primary)
+          gun.advance(2)
+          gun.magazine.rounds = rounds
+          for (let i = 0; i < level; i++) gun.action('alternate')
+          check(gun.scope === level, 'Cannot aim ' + spec.key)
+          tap(gun)
+          check(gun.shot?.dry === !rounds, 'Bad discharge ' + spec.key)
+          return gun
+        }
+        optics.push(spec.key)
+        if (!['awp', 'ssg08'].includes(spec.key)) {
+          check(fire(1).scope === 1, 'Unexpected unzoom ' + spec.key)
+          continue
+        }
+        for (const fps of frequencies) {
+          for (const level of [0, 1, 2]) {
+            const gun = fire(level)
+            check(!gun.scope && gun.zoom === 1, 'Scope still up on shot')
+            gun.action('alternate')
+            gun.trigger(true)
+            gun.trigger(false)
+            const frames = Math.ceil(spec.interval * fps)
+            for (let i = 0; i < frames; i++) {
+              check(!gun.scope, 'Early rezoom ' + spec.key + ' at ' + fps + ' Hz')
+              gun.advance(1 / fps)
+            }
+            check(gun.scope === level && gun.magazine.rounds === spec.capacity - 1, 'Wrong zoom or queued shot')
+          }
+        }
+        for (const action of ['reload', secondary]) {
+          const gun = fire(2)
+          gun.action(action)
+          gun.advance(spec.interval)
+          check(!gun.scope, 'Interrupted cycle resumed during ' + action)
+          gun.advance(5)
+          check(!gun.scope, 'Interrupted cycle resumed after ' + action)
+        }
+        const empty = fire(2, 1)
+        empty.advance(2)
+        check(!empty.scope && fire(1, 0).scope === 1, 'Last round or dry fire changed zoom incorrectly')
+      }
+      return { frequencies, shots, low, optics, slideTravelMm: (closed - open) * 1000 }
     } finally {
       rig.dispose()
     }

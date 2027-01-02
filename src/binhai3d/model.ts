@@ -151,6 +151,7 @@ type Instance = {
   colors: T.Color[]
   geo: T.BufferGeometry
   cast: boolean
+  liveBatchName?: string
   paving?: number[]
 }
 const sashColour = '#e1ccba'
@@ -205,6 +206,13 @@ export class Model {
       factor = Math.imul(factor, factor)
     }
   }
+  // Isolate layout draws from platform-dependent decoration counts.
+  withRandomBudget(draws: number, build: () => void) {
+    const seed = this.seed
+    build()
+    this.seed = seed
+    this.skipRandom(draws)
+  }
   private instance(
     key: string,
     make: () => T.BufferGeometry,
@@ -224,6 +232,7 @@ export class Model {
     if (paving) key = 'box'
     // Split common props into neighbourhoods so a close chase camera can
     // cull whole streets without submitting their geometry to the GPU.
+    const liveBatchName = key === 'box' || key === 'post' ? this.liveBatchName : undefined
     if (['box', 'mould', 'leaves', 'globe', 'post'].includes(key)) {
       const cell = this.soft && key === 'mould' ? 64 : 96
       key += ':' + Math.floor(x / cell) + ':' + Math.floor(z / cell)
@@ -233,6 +242,7 @@ export class Model {
       batch = { geo: make(), transforms: [], colors: [], cast }
       this.geometries.set(key, batch)
     }
+    if (liveBatchName) batch.liveBatchName = liveBatchName
     if (paving) {
       batch.paving ??= []
       batch.paving.push(batch.transforms.length)
@@ -246,6 +256,7 @@ export class Model {
     batch.colors.push(new T.Color(c))
   }
   boxBatch = 'box'
+  liveBatchName?: string
   // Reuse a custom solid at its authored size, including any vertex colours.
   fitting(key: string, make: () => T.BufferGeometry, x: number, y: number, z: number, yaw = 0) {
     this.instance('fitting:' + key, make, x, y, z, 1, 1, 1, '#ffffff', yaw)
@@ -688,6 +699,7 @@ export class Model {
         mesh.setColorAt(i, b.colors[i])
       })
       mesh.userData.surface = key
+      if (b.liveBatchName) mesh.name = b.liveBatchName
       if (this.soft && key.startsWith('leaves:')) mesh.userData.plant = true
       mesh.castShadow = b.cast
       mesh.receiveShadow = true

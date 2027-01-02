@@ -1,6 +1,8 @@
 # 实景校园的离线光照
 
-滨海实景的各模式共用 `public/game/real/binhai-grove-v1.bin`，为树干、枝叶、树根、灌木和近中景草叶提供间接光。实景的 CS2 模式另按校区请求 `*-light-v1.bin`，用于静态表面和第一人称物体。两份数据分别加载。浏览器不支持解压、请求中断或文件不完整时，保留原来的天空体积光照。
+滨海实景的各模式共用 `public/game/real/binhai-grove-v1.bin`，为树干、枝叶、树根、灌木和近中景草叶提供间接光。实景的 CS2 模式另按校区请求 `*-light-v1.bin`，用于静态表面和第一人称物体。这两份数据缺失时，仍可使用天空体积光照。
+
+桌面版滨海还会并行请求 `binhai-sky-v1.bin`。它保存全校的天空光、远景日照遮罩和庭院反射光，省去进图时对每个采样点的多方向积分。文件按 gzip 压缩，解开后依次为 8 字节文件头、688 × 1152 的单通道日照和 224 × 256 × 19 的 RGBA 体积数据。文件头为 `SKY1` 和小端 32 位输入校验值。几何或太阳方向变化、数据缺失或解压未及时完成时，浏览器用相同算法当场计算。移动端沿用本地计算，避免并发下载及解压占用。
 
 ## 和地图预览器的对应关系
 
@@ -34,25 +36,44 @@
 - 更新 Three.js、太阳深度范围或阴影贴图格式后，运行 `npm run test:landscape` 检查遮挡物区分、阴影漂移、叶脉法线和图书馆树木贴图的绑定。若改用深度纹理或方差阴影贴图，需要同步更换叶片标记和采样方法。
 - `primeLighting.ts` 在首次主画面绘制前准备近景叶片、倒影里的立面细节和双面投影材质。图书馆前转向时，镜头边缘也可能首次出现广场石材、荷叶和湖面，这三种材质一起准备。预编译不执行水面的反射绘制。高像素密度下同时准备运动时的合成和重建程序。Three.js r180 的深度绘制不带场景雾，预编译时需匹配这个条件。用 `npm run bench:landscape -- dist 2` 对发布包采样。`shaderLinks` 从首次输入开始计数，`maxMs` 是预热 250 毫秒后最长的帧间隔。
 
+## 树冠投影与可重复的植树位置
+
+树冠覆盖和天光分开计算。近处在太阳视锥内画一组固定枝丫和树干，眼睛看不见的树也能在路面投影。远处从同一组几何沿太阳方向采样。步行时两种表示在以人眼为中心的太阳投影平面上连续交接，接收面只混合一次直射光。建筑遮蔽仍由原来的静态表面和建筑高度场提供。图书馆的四棵乔木在同一张图集里额外存了近景深度，能与其他投影物做深度测试。
+
+1. 修改路缘、湖岸、草坪或树位生成规则后，先用 `planting.mjs` 重新采集 `src/real3d/plantingPlan.json`。脚本绕过原有记录，按图层和坐标保存地表判定。这样浏览器对曲线边界的取整差异不会改变后面一整排树的位置和朝向。新增坐标仍会现场判定。
+2. 更新天空光后，用 `canopy.mjs` 从运行时几何重建两份投影。桌面 `binhai-canopy-v1.bin` 每米 4 个样本，移动端 `binhai-canopy-small-v1.bin` 每米 2 个样本。每次访问只需要其中一份。校验值覆盖天空光输入和逐棵树的位置、树形、朝向。枝叶图集、投影算法或二进制布局调整后要重新生成并检查资源版本。
+3. 两份文件均为 gzip，解压后是 16 字节小端文件头和 RGBA8 数据。头部依次为 32 位标记 `0x3254454c`、32 位校验值、16 位宽、高、每米样本数和保留字段。R 保存建筑遮蔽。左上 384 × 384 的 GBA 留给运行时的阴影深度范围，右侧 GB 是 4 米分块的索引。第 384 行起 GB 保存带一圈边界的覆盖率和加权高度，A 每两个相邻字节组合成图书馆树冠的 12 位相对深度和 4 位透光标记。
+4. 网络失败、数据不匹配或解压延迟时，先用原高度场和实时投影。缓存到达并通过校验后才更换纹理、刷新阴影和背景。移动端复用原有采样器。画面中的树木和行人继续按三维几何绘制。
+
 ## 生成和验证
 
 在安装过前端依赖的 `frontend` 目录执行。采集器需要 Playwright Chromium，可通过 `CHROMIUM_EXECUTABLE_PATH` 指定浏览器。默认启动临时 Vite 服务，也可用 `CAMPUS_URL` 指向正在运行的本地开发服务。Python 依赖由 uv 按脚本头部声明安装。
 
 ```sh
 work="$(mktemp -d)"
+node scripts/campus-light/planting.mjs
 node scripts/campus-light/collect.mjs "$work"
 uv run scripts/campus-light/bake.py "$work" public/game/real
 uv run scripts/campus-light/grove.py "$work" public/game/real
+node scripts/campus-light/sky.mjs
+node scripts/campus-light/canopy.mjs
 npm run test:first-person
 ```
 
 单独更新滨海时，复用同一份采集结果。只更新植被光照可跳过 `bake.py`。
 
 ```sh
+node scripts/campus-light/planting.mjs
 node scripts/campus-light/collect.mjs "$work" binhai
 uv run scripts/campus-light/bake.py "$work" public/game/real --campus binhai
 uv run scripts/campus-light/grove.py "$work" public/game/real
+node scripts/campus-light/sky.mjs
+node scripts/campus-light/canopy.mjs
 ```
+
+修改后可依次运行 `node scripts/campus-light/planting.mjs --check`、`node scripts/campus-light/sky.mjs --check` 和 `node scripts/campus-light/canopy.mjs --check`。投影逐字节检查应使用相同的 Chromium 和图形后端。跨后端以 `scripts/real-canopy-shadow.playwright.js` 内的地面覆盖、转向稳定性和回退断言为准。
+
+天空光可独立生成。运行 `node scripts/campus-light/sky.mjs --check` 会绕过已有文件，用当前建模代码重新计算并逐字节比较解压内容。修改光照算法后也应运行这项检查。运行时只核对高度场和太阳方向，算法或布局改变时需同步更新文件和版本。
 
 另一校区名为 `machangdao`。默认 `--rays 160`，中心区域多采样，外围少采样。试算时可以将输出目录改为临时目录并降低采样数。中间的 `.f32` 和 `.json` 无需发布。
 

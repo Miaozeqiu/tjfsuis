@@ -14,7 +14,8 @@
       readGroveLight(new AbortController().signal),
     ])
     const footprint = { value: new T.Vector2(12.8, 189) }
-    const { sites } = libraryGrove(scene, maps, model, footprint)
+    const grove = libraryGrove(scene, maps, model, footprint)
+    const { sites } = grove
     const crowns = scene.getObjectsByProperty('name', 'library-leaves')
     const trees = scene.getObjectsByProperty('name', 'library-tree')
     scene.updateMatrixWorld(true)
@@ -119,6 +120,54 @@
       )
     }
     if (leaves !== 4 * 15830) throw Error('missing instanced blades')
+    // Every discarded triangle must already have merged a pair of
+    // vertices. Check both stems and twigs across *all* cell boundaries.
+    const eye = new T.Vector4()
+    let removed = 0
+    for (const tree of trees) {
+      const crown = tree.getObjectByName('library-leaves')
+      const wood = [tree, tree.getObjectByName('library-limbs')].map(o => o.geometry)
+      const max = wood.map(g => g.index.count)
+      function at(distance, zoom = 1) {
+        eye.set(tree.position.x, tree.position.y + 6.5 * tree.scale.y,
+          tree.position.z + tree.scale.x * (8 + distance), zoom)
+        grove.update(0, eye)
+      }
+      let count = max.slice(), tips = 15830
+      for (let level = 1; level <= 6; level++) {
+        const cell = 128 / (2 ** (level - 1))
+        at(8 * 2 ** level + .001)
+        if (crown.count > tips) throw Error('Leaf density increased with distance')
+        tips = crown.count
+        wood.forEach((g, part) => {
+          const p = g.attributes.position, start = g.drawRange.count, ix = g.index.array
+          if (!start || start > count[part] || start % 3) throw Error('Invalid grove mesh range')
+          function same(i, j) {
+            return Math.floor(p.getX(i) * cell) === Math.floor(p.getX(j) * cell) &&
+              Math.floor(p.getY(i) * cell) === Math.floor(p.getY(j) * cell) &&
+              Math.floor(p.getZ(i) * cell) === Math.floor(p.getZ(j) * cell)
+          }
+          for (let k = start; k < count[part]; k += 3) {
+            const a = ix[k], b = ix[k + 1], c = ix[k + 2]
+            if (!same(a, b) && !same(b, c) && !same(a, c)) throw Error('Visible branch discarded')
+            removed++
+          }
+          count[part] = start
+        })
+      }
+      if (tips !== Math.ceil(15830 / 8)) throw Error('Far leaf coverage')
+      at(120, 2.5)
+      if (crown.count !== 15830 || wood[1].drawRange.count <= count[1]) throw Error('Grove zoom')
+      at(512)
+      grove.full(0)
+      if (crown.count !== 15830 || wood.some((g, i) => g.drawRange.count !== max[i]))
+        throw Error('Partial library shadow')
+      at(0)
+      if (crown.count !== 15830 || wood.some((g, i) => g.drawRange.count !== max[i]))
+        throw Error('Lost near detail after returning')
+    }
+    if (removed < 10000) throw Error('No wood reduction')
+    grove.full(0)
     // Exercise the final shader combination (sky volume, trunk normal
     // projection, shadow receiver and alpha-tested depth) on a small target.
     const { applySky } = await import('/src/real3d/irradiance.ts')
@@ -165,5 +214,5 @@
       field?.dispose()
       r.dispose()
     }
-    return { trees: trees.length, leaves, worstAngle, worstReversed, bounds, clearances }
+    return { trees: trees.length, leaves, removed, worstAngle, worstReversed, bounds, clearances }
   })

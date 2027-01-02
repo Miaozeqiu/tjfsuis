@@ -1,17 +1,39 @@
 // A wall on one side must not occlude the opposite lobe. A constant
 // foreground patch should follow the campus exposure without influencing it.
 async page => page.evaluate(async () => {
-  const { raster, bakeHorizon, bakeSky } = await import('/src/real3d/irradiance.ts')
+  const { campusSky, readCampusSky, skyFileBytes, skyMagic } = await import('/src/real3d/irradiance.ts')
   const { daylightPass } = await import('/src/real3d/daylight.ts')
   const module = performance.getEntriesByType('resource').find(e => /\/three\.js(\?|$)/.test(e.name))
   const T = await import(module.name)
   const assert = (ok, why) => { if (!ok) throw Error(why) }
   const wall = [{ x: 10, z: 2, w: 5, d: 44, h: 20 }]
-  const height = raster(wall, [])
   const sun = new T.DirectionalLight()
   sun.position.set(220, 265, 0)
-  const horizon = bakeHorizon(height, sun.position)
-  const volume = bakeSky(wall, [], sun.position, height, { binhai: true, horizon })
+  const page = await readCampusSky(new AbortController().signal)
+  assert(page?.length === skyFileBytes && new DataView(page.buffer).getUint32(0, true) === skyMagic, 'Missing Binhai sky')
+  const { horizon, volume, key, cached } = campusSky(wall, [], sun.position, true, page)
+  assert(!cached, 'Accepted the campus bake for a different street')
+  // Reuse the downloaded buffer as a synthetic file for this fixture.
+  new DataView(page.buffer).setUint32(4, key, true)
+  page.set(horizon.image.data, 8)
+  page.set(volume.image.data, 8 + horizon.image.data.length)
+  const valid = campusSky(wall, [], sun.position, true, page)
+  assert(valid.cached && valid.horizon.image.data.buffer === page.buffer && valid.volume.image.data.buffer === page.buffer &&
+    valid.horizon.image.data.byteOffset === 8 && valid.volume.image.data.byteOffset === 8 + horizon.image.data.length,
+    'Sky fields were not read in place')
+  valid.horizon.dispose()
+  valid.volume.dispose()
+  for (const [blocks, light, bytes] of [
+    [[], sun.position, page],
+    [wall, new T.Vector3(-220, 265, 0), page],
+    [wall, sun.position, page.subarray(0, -1)],
+    [wall, sun.position, undefined],
+  ]) {
+    const fallback = campusSky(blocks, [], light, true, bytes)
+    assert(!fallback.cached && fallback.volume.image.data.length === volume.image.data.length, 'Stale or incomplete sky')
+    fallback.horizon.dispose()
+    fallback.volume.dispose()
+  }
   const { data, width, height: rows, depth } = volume.image
   const stride = 4 * width * rows
   const at = stride + 4 * (112 + 192 * width)

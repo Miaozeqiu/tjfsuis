@@ -32,6 +32,15 @@
         },
       )
       const { renderer, scene, camera } = draw
+      // Mark existing spatial batches. Splitting off piers changes the
+      // order of depth ties even when the native camera never moves.
+      const timber = scene.children.filter(o => o.isInstancedMesh && o.name === 'lake-timber')
+      for (const shape of ['box', 'post']) {
+        if (!timber.some(o => o.userData.surface?.startsWith(shape + ':')))
+          throw Error('Missing live timber cells for ' + shape)
+      }
+      if (timber.some(o => !/^(box|post):-?\d+:-?\d+$/.test(o.userData.surface)))
+        throw Error('Lakeside props left their original spatial batches')
       // Own a reflector so each comparison can force the same fresh
       // reflection, including on the second draw with an unchanged lens.
       const original = scene.getObjectByName('campus-water')
@@ -141,6 +150,170 @@
       const shoreline = metrics(movingShore, referenceShore)
       if (shoreline[0] > 0.65 || shoreline[2] > 0.018 || metrics(stillShore, referenceShore)[0] > 0.005)
         throw Error('Near-bank reflection drift ' + JSON.stringify(shoreline))
+      const shoreStep = () => water.update(camera, false, true, true)
+      const advance = () => {
+        camera.position.set(-158.4, 1.67, -33.6)
+        water.update(camera, true)
+        sample(false)
+        camera.position.z -= 0.19
+        shoreStep()
+        const pose = camera.matrixWorld.clone()
+        const probe = mesh.material.uniforms.textureMatrix.value.clone()
+        const target = renderer.getRenderTarget()
+        if (!water.planMirror(camera, 'advance')) throw Error('No mirror scheduled at the shore')
+        // Match daylightPass.draw. Campus haze is applied once during
+        // composition, outside both the normal and scheduled reflection.
+        const density = scene.fog?.density
+        if (scene.fog) scene.fog.density = 0
+        try {
+          water.renderPlanned(renderer, scene)
+        } finally {
+          if (scene.fog) scene.fog.density = density
+        }
+        if (!water.pending || probe.equals(mesh.material.uniforms.textureMatrix.value) ||
+            !pose.equals(camera.matrixWorld) || renderer.getRenderTarget() !== target)
+          throw Error('Mirror schedule changed the camera or target')
+      }
+      advance()
+      camera.position.z -= 0.19
+      shoreStep()
+      if (water.reflection() || !mesh.material.uniforms.trackShore.value) throw Error('Repeated mirror on next step')
+      const predicted = sample()
+      water.update(camera, true)
+      const ahead = metrics(predicted, sample())
+      if (ahead[0] > 0.65 || ahead[2] > 0.018) throw Error('Predicted shore drift ' + JSON.stringify(ahead))
+      for (const [dz, dy] of [[0, 0], [0.04, 0], [-0.19, 0.11]]) {
+        advance()
+        camera.position.z += dz
+        camera.position.y += dy
+        shoreStep()
+        if (!water.reflection()) throw Error('Speculative mirror survived a stop, reversal or jump')
+        const corrected = sample()
+        water.update(camera, true)
+        if (metrics(corrected, sample())[0] > 0.005) throw Error('Camera cut retained the wrong reflection')
+      }
+      // A biased landscape capture and its reflected lens must meet at
+      // the same water-plane point for either direction of rotation.
+      camera.position.set(-158.4, 1.67, -33.88)
+      for (const sign of [1, -1]) {
+        water.update(camera, true)
+        sample(false)
+        camera.rotation.y += sign * 0.054
+        shoreStep()
+        if (!water.canCaptureTurn || !water.reflection()) throw Error('No mirror on the turn')
+        const lens = camera.projectionMatrix
+        const regular = lens.clone()
+        lens.elements[0] *= 0.92
+        lens.elements[5] *= 0.89
+        lens.elements[8] = sign * 0.061
+        camera.projectionMatrixInverse.copy(lens).invert()
+        const point = camera.position.clone().set(-159, mesh.position.y, -44)
+        const eye = point.clone().project(camera)
+        if (!water.planMirror(camera, 'turn')) throw Error('No turn scheduled')
+        lens.copy(regular)
+        camera.projectionMatrixInverse.copy(lens).invert()
+        const density = scene.fog?.density
+        if (scene.fog) scene.fog.density = 0
+        try {
+          water.renderPlanned(renderer, scene)
+        } finally {
+          if (scene.fog) scene.fog.density = density
+        }
+        const matrix = mesh.material.uniforms.textureMatrix.value.clone()
+        const uv = mesh.worldToLocal(point).applyMatrix4(matrix)
+        if (Math.abs(uv.x - (1 - eye.x) / 2) > 1e-5 || Math.abs(uv.y - (1 + eye.y) / 2) > 1e-5)
+          throw Error('Mirror offset does not follow the shifted viewport')
+        sample(false)
+        if (!matrix.equals(mesh.material.uniforms.textureMatrix.value)) throw Error('Second mirror in a turn frame')
+        shoreStep()
+        if (!water.reflection() || water.canCaptureTurn) throw Error('Turn mirror survived a stop')
+        const settled = sample()
+        water.update(camera, true)
+        if (metrics(settled, sample())[0] > 0.005) throw Error('Wrong reflection after turn')
+      }
+      // At the bank, test the actual planned render, two more walking
+      // steps and a stop. The middle frame reuses the landscape and does
+      // not request a water draw. The next capture must reproject from
+      // the last real probe, then release its wider viewport on stopping.
+      const turns = []
+      const bank = camera.position.clone(), facing = camera.quaternion.clone()
+      const target = mesh.getRenderTarget()
+      const nativeWidth = target.width
+      for (const [sign, quick] of [[1, false], [-1, false], [1, true], [-1, true]]) {
+        camera.position.set(-157.3, 1.62, -20.6)
+        camera.rotation.set(.08, .04 * sign, 0, 'YXZ')
+        water.update(camera, true)
+        sample(false)
+        const move = () => {
+          camera.position.z -= .175
+          camera.rotation.y -= sign * .054
+          shoreStep()
+        }
+        const plan = () => {
+          const lens = camera.projectionMatrix, saved = lens.clone()
+          lens.elements[0] *= .92
+          lens.elements[5] *= .89
+          lens.elements[8] = sign * .061
+          try {
+            return water.planMirror(camera, 'turn')
+          } finally {
+            lens.copy(saved)
+          }
+        }
+        move()
+        if (!plan()) throw Error('Missing initial moving probe')
+        const density = scene.fog?.density
+        if (scene.fog) scene.fog.density = 0
+        try {
+          water.renderPlanned(renderer, scene)
+        } finally {
+          if (scene.fog) scene.fog.density = density
+        }
+        sample(false)
+        const width = target.width
+        if (width <= nativeWidth || target.viewport.z !== width ||
+            Math.abs(mesh.camera.projectionMatrix.elements[0] * width -
+              .92 * camera.projectionMatrix.elements[0] * nativeWidth) > .00001)
+          throw Error('The moving probe lost texel density')
+        const matrix = mesh.material.uniforms.textureMatrix.value.clone()
+        move()
+        move()
+        if (!water.canCaptureTurn || plan() || water.reflection()) throw Error('Redundant shoreline capture')
+        let warped = sample()
+        if (!water.pending || !matrix.equals(mesh.material.uniforms.textureMatrix.value))
+          throw Error('Reprojection overwrote its source')
+        if (quick) {
+          // Repeat with a short, unpadded step. Compare against the
+          // exact same final camera on the fresh and stationary frames.
+          camera.position.z -= .009
+          camera.rotation.y -= sign * .003
+          shoreStep()
+          if (water.canCaptureTurn) throw Error('Short step mistaken for a new wide turn')
+          warped = sample()
+          if (!water.pending || !mesh.material.uniforms.trackShore.value ||
+              !matrix.equals(mesh.material.uniforms.textureMatrix.value))
+            throw Error('Native view failed to reuse a valid wide capture')
+        }
+        shoreStep()
+        if (!water.reflection()) throw Error('Stale moving probe after stopping')
+        const stopped = sample()
+        if (target.width !== width || target.viewport.z !== nativeWidth || water.pending)
+          throw Error('Resized or left the extended viewport active after stopping')
+        // The profile switch must invalidate the old backing texture even
+        // without movement or a lighting update.
+        water.update(camera)
+        if (target.width !== nativeWidth || !water.reflection())
+          throw Error('Native profile retained the wide probe')
+        const fresh = sample()
+        const drift = metrics(warped, fresh)
+        if (drift[0] > .65 || drift[2] > .018 || metrics(stopped, fresh)[0] > .005)
+          throw Error('Moving reflection drift ' + JSON.stringify(drift))
+        turns.push(drift)
+      }
+      camera.position.copy(bank)
+      camera.quaternion.copy(facing)
+      water.update(camera, true)
+      sample(false)
       camera.rotation.y += 0.19
       water.update(camera, false, true, true)
       if (!water.reflection()) throw Error('Old reflection on a fast turn')
@@ -287,7 +460,21 @@
       ms += 450
       camera.position.x += 0.05
       frame(false)
-      return { reflections, budgetReflections, shoreline, cleared, error, shimmer, loaded, ratio, w, h }
+      // An explicit menu preference applies to a survey camera as well
+      // as a walk, without disabling the adaptive path on switching back.
+      for (const [walking, profile] of [[false, 'quality'], [true, 'quality'], [false, 'balanced']]) {
+        for (let i = 0; i < 2; i++) {
+          ms += 16
+          camera.position.z -= 0.025
+          water.update(camera, true)
+          render(renderer, scene, camera, walking, water.reflection(), true, false, undefined, profile)
+        }
+        const depth = photo.sceneDepth.image
+        if (profile === 'quality' && (photo.pending() || depth.width !== w || depth.height !== h))
+          throw Error('Quality preference changed the campus grid on a dense display')
+        if (profile === 'balanced' && !photo.pending()) throw Error('Adaptive motion did not resume')
+      }
+      return { reflections, budgetReflections, shoreline, ahead, turns, cleared, error, shimmer, loaded, ratio, w, h }
     } finally {
       delete performance.now
       water?.dispose()

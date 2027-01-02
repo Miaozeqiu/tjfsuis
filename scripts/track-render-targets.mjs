@@ -38,6 +38,10 @@ export function trackTargets() {
   })
   // A half-height attachment can still have the full camera viewport.
   // Distinguish its storage from the pixel spacing of the projection.
+  proto.campusOffscreenSize = function () {
+    const { width, height, framebuffer } = record(this)
+    if (framebuffer && width && height) return width + 'x' + height
+  }
   proto.campusTrimmed = function () {
     const { height, width, framebuffer } = record(this)
     return width === this.canvas.width && height === this.canvas.height &&

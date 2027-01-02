@@ -135,6 +135,34 @@ export async function start() {
       if (player.scope !== 0) throw Error('Optics stuck')
       player.action('reload')
       step(50)
+      if (w.bolt) {
+        player.action('alternate')
+        if (tap().length !== 1 || player.scope) throw Error('Missing unscoped firing pose')
+        const fx = view.effects
+        const shells = fx.scene.getObjectsByProperty('name', 'spent-casing')
+        const depth = new T.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
+        depth.needsUpdate = true
+        const sample = (time, count) => {
+          if (time) player.advance(time - player.seconds)
+          view.draw(player, camera, 1.6)
+          fx.step(player, camera, time * 1000, !player.scope, renderer, depth)
+          if (!view.scene.visible || shells.filter(s => s.visible).length !== count)
+            throw Error('Wrong bolt or casing visibility at ' + time)
+        }
+        try {
+          const ejectAt = w.key === 'awp' ? 21 / 30 : 24 / 30
+          sample(0, 0)
+          sample(ejectAt - 0.001, 0)
+          sample(ejectAt, 1)
+          sample(ejectAt + 0.15, 0)
+          player.advance(w.interval - player.seconds)
+          view.draw(player, camera, 1.6)
+          if (player.scope !== 1 || view.scene.visible) throw Error('Missing restored sight')
+        } finally {
+          fx.clear()
+          depth.dispose()
+        }
+      }
       if (w.group === 'rifle') {
         player.trigger(true)
         step(2)

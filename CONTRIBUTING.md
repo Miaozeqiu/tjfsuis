@@ -52,6 +52,11 @@ npm run test:standalone -- --preview
 
 打开[本地身法练习](http://127.0.0.1:5174/game/3d?map=binhai&at=阅新广场&scene=real&mode=cs2)，按 **B** 打开武器库，在「投掷物」里装备烟雾弹，按住 **X** 后松开低抛，切回主武器按 **J** 穿烟。详见[人物阴影与互动烟雾](docs/real-match-effects.md)。桌面端可在实景菜单切换画质优先、均衡和帧率优先。
 
+身法练习支持 WASD 移动、反向键急停、按住 Shift 静步、按住 Ctrl 或点按 C 蹲下。数字 1 至 3 选择装备，4 选择投掷物，Q 切回上一件。触屏使用摇杆、装备栏和动作键，音效可在暂停菜单切换。
+
+- 默认上滚或下滚一格跳一次，落地时再滚可接跳。按 H 打开「操作说明」，在「滚轮跳」中选择双向、上滚、下滚或关闭。未绑定跳跃的方向用于切换装备。浏览器会记住选择，并保留之前手动设置过的「滚轮下跳」偏好。
+- 空格和触屏「跳跃」键独立生效。关闭「长按连跳」后，需要在触地瞬间重新按键或滚动滚轮。
+
 ### 绿地、车辆与球场
 
 `npm run test:landscape` 检查草叶裁剪、树根与道路的边界、树冠和光照、车轮转向与着地、篮圈高度和挂网位置。在开发服务器上可对照[湖畔树林](http://127.0.0.1:5174/game/3d?map=binhai&scene=real&at=映清湖&view=avenue)、[南门草坪](http://127.0.0.1:5174/game/3d?map=binhai&scene=real&at=学府路南门&view=grass)、[停车区](http://127.0.0.1:5174/game/3d?map=binhai&scene=real&at=篮球场&view=car)和[篮筐近景](http://127.0.0.1:5174/game/3d?map=binhai&scene=real&at=篮球场&view=rim)。
@@ -69,6 +74,8 @@ npm run test:standalone -- --preview
 在[映清湖石桥](http://127.0.0.1:5174/game/3d?map=binhai&scene=real&mode=orbit&at=映清湖&view=stonearch)看倒影，转到[近岸逆光](http://127.0.0.1:5174/game/3d?map=binhai&scene=real&mode=orbit&at=映清湖&view=spangle)或[博语广场踏石池](http://127.0.0.1:5174/game/3d?map=binhai&scene=real&mode=orbit&at=博语广场&view=basin)点按水面。运行 `npm run test:water` 检查水面合成、遮挡、倒影复用和触控。详见[水体参考依据和实现](docs/real-water.md)。
 
 ### 滨海实景的树木和光照
+
+修改道路、建筑轮廓、树位或太阳方向后，按[光照烘焙](scripts/campus-light/README.md)的顺序检查植树位置、天空光和两档树影图集。修改枝叶轮廓或投影材质时也要重验树影。运行 `npm run test:landscape` 可以检查同一地块在近处、远处和转身后的投影，以及建筑细节过渡。[性能对照](docs/real-performance.md)记录了测量方法，也说明如何分别测试树木提交量、内存和整帧耗时。
 
 近看[一食堂的枝叶](http://127.0.0.1:5174/game/3d?map=binhai&scene=real&at=一食堂&view=leaves)，转到[映清湖逆光](http://127.0.0.1:5174/game/3d?map=binhai&scene=real&at=映清湖&view=backlight)检查叶片透光和树下的投影，也可以在[篮网下方](http://127.0.0.1:5174/game/3d?map=binhai&scene=real&at=篮球场&view=net)查看细绳与树冠叠在一起时的边缘。
 

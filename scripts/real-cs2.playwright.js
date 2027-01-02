@@ -49,6 +49,9 @@ async page => {
           s.orientation = camera.quaternion.toArray()
         }
         if (scene.isScene && camera.isPerspectiveCamera && camera.far === 185) {
+          const target = r.getRenderTarget()
+          s.rigSamples = target?.samples
+          s.rigWidth = target?.width
           const visible = []
           scene.traverseVisible(o => {
             if (['AK-47', '沙漠之鹰', '蝴蝶刀', 'HK416', 'MP9'].includes(o.name)) visible.push(o)
@@ -234,6 +237,10 @@ async page => {
   }
   await key('q')
   await ready('沙漠之鹰')
+  await key('h')
+  await page.getByRole('group', { name: '滚轮跳' }).getByRole('button', { name: '关闭', exact: true }).click()
+  await key('Escape')
+  await page.mouse.move(510, 300)
   await page.mouse.wheel(0, -120)
   await ready('AK-47')
   await page.mouse.wheel(0, 120)
@@ -286,6 +293,18 @@ async page => {
     !end.empty && end.frames === end.contacts,
     'Hand attachments ' + end.contacts + ' / ' + end.frames + ' , empty frames ' + end.empty,
   )
+  // The first viewport is below the foreground sampling threshold.
+  // Cross it once, then switch both ways at the same canvas size.
+  if (start.rigSamples > 2) {
+    await page.setViewportSize({ width: 1680, height: 1000 })
+    for (const [label, samples] of [['画质优先', start.rigSamples], ['均衡', 2]]) {
+      await page.getByRole('button', { name: label, exact: true }).click()
+      await key('Escape')
+      await wait(n => window.testKit.rigWidth === 1680 && window.testKit.rigSamples === n, samples)
+      await key('Escape')
+      await page.getByRole('dialog', { name: '漫游菜单' }).waitFor()
+    }
+  }
   check(files.length === 2, 'Unexpected kit reload ' + JSON.stringify(files))
   check(!errors.length, errors.join(' | '))
   return {

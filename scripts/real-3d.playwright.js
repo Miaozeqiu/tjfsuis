@@ -64,6 +64,7 @@
     }
     for (const file of [
       'campus-trees.glb',
+      'binhai-sky-v1.bin',
       'binhai-rooms-v1.webp',
       'ash.png',
       ...binhaiTrees,

@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { cardRange } from './crownCards'
 
 type Patch = { box: T.Box3; visible: boolean }
 type AcceptSphere = (x: number, y: number, z: number, r: number) => boolean
@@ -55,7 +56,8 @@ function batchOrder(max: number, width: number) {
 
 // Keep source order within each batch, including equal-depth leaves.
 export function visibleInstances(source: T.InstancedMesh, chunks: T.Group, cellWidth: number) {
-  const { geometry, material } = source
+  const { material } = source
+  let geometry = source.geometry
   const max = source.instanceMatrix.count
   const view = new T.InstancedMesh(geometry, material, max)
   view.name = source.name
@@ -74,6 +76,7 @@ export function visibleInstances(source: T.InstancedMesh, chunks: T.Group, cellW
   const tint = source.instanceColor
   if (tint)
     view.instanceColor = new T.InstancedBufferAttribute(new Float32Array(max * 3), 3).setUsage(T.DynamicDrawUsage)
+  const range = cardRange(view)
   chunks.add(view)
 
   const patches: Patch[] = []
@@ -149,6 +152,11 @@ export function visibleInstances(source: T.InstancedMesh, chunks: T.Group, cellW
       if (centres && !view.boundingSphere) view.computeBoundingSphere()
       return false
     }
+    // A car park cell can switch its wheel geometry with the same transforms.
+    if (geometry !== source.geometry) {
+      view.geometry = geometry = source.geometry
+      version = -1
+    }
     let dirty = version !== source.instanceMatrix.version || count !== source.count
     if (dirty) measure()
     if (tint && colorVersion !== tint.version) {
@@ -202,6 +210,7 @@ export function visibleInstances(source: T.InstancedMesh, chunks: T.Group, cellW
     // empty set. Keep its original depth key without issuing empty draws.
     if (centres && !view.boundingSphere) view.computeBoundingSphere()
     view.visible = view.count > 0
+    if (view.visible) range?.()
     return true
   }
 }

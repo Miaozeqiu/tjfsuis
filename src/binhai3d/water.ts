@@ -5,6 +5,7 @@ import type { RenderProfile } from '../real3d/renderPolicy'
 import { shoreTexture } from './shore'
 import { lakeFrame } from './lakeFrame'
 import { lakeVisibility } from './lakeVisibility'
+import { mirrorCoverage, probe } from './mirrorCoverage'
 import { lakeLitter, windWaves } from './windWaves'
 import { lakeOptics } from './lakeOptics'
 import { waterEffects } from './waterEffects'
@@ -90,7 +91,8 @@ function waterView() {
   // A convex quad clipped against six planes has at most ten corners.
   let polygon = Array.from({ length: 10 }, () => new T.Vector3())
   let output = polygon.map(() => new T.Vector3())
-  return (view: T.Frustum, vp: T.Matrix4, eye: T.Vector3, crop: T.Vector4, sample: T.Frustum) => {
+  return (view: T.Frustum, vp: T.Matrix4, eye: T.Vector3, crop: T.Vector4, sample: T.Frustum,
+    prior?: ReturnType<typeof mirrorCoverage>, turning = false) => {
     bounds.makeEmpty()
     let nearest = Infinity
     for (const tile of tiles) {
@@ -122,15 +124,19 @@ function waterView() {
         output = swap
       }
       if (count) nearest = Math.min(nearest, tile.distanceToPoint(eye))
-      for (let i = 0; i < count; i++) bounds.expandByPoint(polygon[i].applyMatrix4(vp))
+      for (let i = 0; i < count; i++) {
+        prior?.include(polygon[i])
+        bounds.expandByPoint(polygon[i].applyMatrix4(vp))
+      }
     }
     if (bounds.isEmpty()) return Infinity
     // Mirror UVs use the undisplaced water plane. Allow for maximum ripple
     // displacement, filtering, and the subpixel reuse budget in NDC.
-    const x0 = Math.max(-1, bounds.min.x - 0.062),
-      x1 = Math.min(1, bounds.max.x + 0.062)
-    const y0 = Math.max(-1, bounds.min.y - 0.104),
-      y1 = Math.min(1, bounds.max.y + 0.104)
+    const u = turning ? .084 : .062, v = turning ? .134 : .104
+    const x0 = Math.max(-1, bounds.min.x - u),
+      x1 = Math.min(1, bounds.max.x + u)
+    const y0 = Math.max(-1, bounds.min.y - v),
+      y1 = Math.min(1, bounds.max.y + v)
     if (x0 >= x1 || y0 >= y1) return Infinity
     // Reflector flips the horizontal basis. Clip geometry in world space
     // and the framebuffer in mirror UVs; the lens and resolution stay put.
@@ -335,6 +341,7 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
   const litter = real ? lakeLitter() : undefined
   const effects = waves && waterEffects(scene, mat, level, waves)
   const depthRow = new T.Vector4()
+  const mirrorGrid = new T.Vector4(1, 1, probe.rippleX, probe.rippleY)
   const eyeShift = new T.Vector3(),
     delta = new T.Vector4()
   const inverse = new T.Matrix4()
@@ -348,6 +355,7 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
     mat.uniforms.litterField = { value: litter }
     mat.uniforms.waterLevel = { value: level }
     mat.uniforms.depthRow = { value: depthRow }
+    mat.uniforms.mirrorGrid = { value: mirrorGrid }
     mat.uniforms.eyeShift = { value: eyeShift }
     mat.uniforms.trackShore = { value: false }
     mat.uniforms.reflectedDepth = { value: null }
@@ -365,7 +373,11 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
   scene.add(water)
 
   let configured = false
-  const renderReflection = water.onBeforeRender.bind(water)
+  // Three's Reflector only consumes the first three arguments of the
+  // standard mesh callback. It also works before the main colour pass.
+  const renderReflection = water.onBeforeRender.bind(water) as (
+    renderer: T.WebGLRenderer, world: T.Scene, camera: T.Camera,
+  ) => void
   const frustum = new T.Frustum(),
     vp = new T.Matrix4(),
     previous = new T.Matrix4()
@@ -378,7 +390,6 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
   const limited = new Map<T.InstancedMesh, number>()
   const reflectedEye = new T.Vector3(Infinity, 0, 0),
     reflectedAim = new T.Quaternion(),
-    reflectedLens = new T.Vector2(),
     lastView = new T.Matrix4()
   let mirrorRange = 0,
     lightChanged = false,
@@ -395,6 +406,26 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
   const remap = new T.Matrix4(), corner = new T.Vector3()
   const expandedFrustum = new T.Frustum()
   let expanded = false, widen = false
+  const lastEye = new T.Vector3(Infinity, 0, 0), step = new T.Vector3()
+  const nextVP = new T.Matrix4(), anticipated = new T.Vector3()
+  const sweep = mirrorCoverage()
+  let extend = false, canWarpCentre = false
+  // The landscape decides how much of the next frame to retain from
+  // the last requested view. The shader always warps the last real
+  // colour and depth. Keep the two poses separate across short steps.
+  let projectedCentre = false, checkPadded = false
+  const plannedEye = new T.Vector3(), plannedAim = new T.Quaternion(), plannedLens = new T.Vector2()
+  function rememberView(camera: T.Camera, projected: boolean) {
+    const p = camera.projectionMatrix.elements
+    plannedEye.copy(camera.position)
+    plannedAim.copy(camera.quaternion)
+    plannedLens.set(p[0], p[5])
+    projectedCentre = projected
+  }
+  let next: T.PerspectiveCamera | undefined
+  const lastAim = new T.Quaternion()
+  let steady = false, turning = false
+  let plan: 'advance' | 'turn' | 'ready' | undefined
   const needsReflection = () => expanded || lightChanged || !previous.equals(vp)
   function insideReflection(movement: number) {
     // Bound the parallax at the nearest visible shore as well as the turn.
@@ -407,7 +438,7 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
     }
     return true
   }
-  function canReuse(camera: T.PerspectiveCamera, constrained: boolean, tracking: boolean) {
+  function withinMirrorBudget(camera: T.PerspectiveCamera, constrained: boolean, tracking: boolean) {
     // The cached textureMatrix still projects onto the same water plane.
     // Bound drift at the closest visible bank, including rotations and zoom.
     // The real pass also has an opaque depth buffer. Even at the bank,
@@ -416,27 +447,29 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
     const minimumRange = real ? 0.18 : 9
     if (configured && !lightChanged && mirrorRange > minimumRange && !lastView.equals(vp)) {
       const target = water.getRenderTarget()
-      const focal = Math.max(target.width * lens[0], target.height * lens[5]) * 0.5
+      if (target.viewport.z > probe.width && !projectedCentre) return false // Only sweep.begin can validate this capture.
+      const width = Math.min(probe.width, target.viewport.z)
+      const focal = Math.max(width * lens[0], target.height * lens[5]) * 0.5
       const zoom =
         Math.max(
-          target.width * Math.abs(1 - reflectedLens.x / lens[0]),
-          target.height * Math.abs(1 - reflectedLens.y / lens[5]),
+          width * Math.abs(1 - plannedLens.x / lens[0]),
+          target.height * Math.abs(1 - plannedLens.y / lens[5]),
         ) * 0.5
-      const turn = reflectedAim.angleTo(camera.quaternion)
-      const movement = reflectedEye.distanceTo(camera.position)
+      const turn = plannedAim.angleTo(camera.quaternion)
+      const movement = plannedEye.distanceTo(camera.position)
       if (expanded) {
         const stable = movement < 1e-4 ||
-          (mirrorRange > 45 && movement < 0.47 && Math.abs(camera.position.y - reflectedEye.y) < 0.08)
+          (mirrorRange > 45 && movement < 0.47 && Math.abs(camera.position.y - plannedEye.y) < 0.08)
         return widen && stable && turn < 0.21 && zoom === 0 && insideReflection(movement)
       }
       const shift = movement / mirrorRange
       // Bound newly exposed edges inside the guard band. The depth warp
       // corrects a small translation, but cannot recover disoccluded objects.
       if (real) {
-        if (constrained && !mobile && target.width === 960) {
+        if (constrained && !mobile && width === probe.width) {
           // Leave two texels for filtering inside shoreReflection's warp.
           // A stationary frame always refreshes the exact projection.
-          const guard = Math.min(target.width * 0.029, target.height * 0.049) - 2
+          const guard = Math.min(width * probe.rippleX, target.height * probe.rippleY) - 2
           // On level ground parallax depends on the depth of the reflected
           // object, not just the distance to the water under the bridge.
           // Keep the angular guard. Rebuild on a jump or a large strafe
@@ -448,8 +481,8 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
           ) {
             const { x, y, z } = camera.position
             const axis = camera.matrixWorld.elements
-            const sideways = (x - reflectedEye.x) * axis[0] + (z - reflectedEye.z) * axis[2]
-            if (Math.abs(y - reflectedEye.y) < 0.1 && Math.abs(sideways) < 0.19) return true
+            const sideways = (x - plannedEye.x) * axis[0] + (z - plannedEye.z) * axis[2]
+            if (Math.abs(y - plannedEye.y) < 0.1 && Math.abs(sideways) < 0.19) return true
           }
           return zoom + focal * (shift + 1.55 * turn) < guard && focal * shift < guard * 0.75
         }
@@ -460,12 +493,22 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
     return false
   }
   // Ripples still move on the GPU between camera or lighting changes.
-  water.onBeforeRender = (renderer, world, camera, geometry, material, group) => {
+  water.onBeforeRender = (renderer, world, camera) => {
     const opaque = frame?.capture(renderer, camera, animate && !screened)
     effects?.draw(renderer, camera, opaque)
-    if (mat.uniforms.clarity.value > 0 && needsReflection()) {
+    if (plan !== 'ready') refreshMirror(renderer, world, camera)
+  }
+  function refreshMirror(renderer: T.WebGLRenderer, world: T.Scene, camera: T.Camera) {
+    const ahead = camera === next
+    if (mat.uniforms.clarity.value > 0 && (ahead || needsReflection())) {
       const lens = camera.projectionMatrix.elements
-      if (reuse) {
+      if (!ahead && canWarpCentre) {
+        rememberView(camera, true)
+        reuse = true
+        mat.uniforms.trackShore.value = true
+      }
+      if (!ahead && reuse) {
+        anticipated.set(0, 0, 0)
         if (real) {
           // Old minus current eye, reflected about the horizontal lake.
           const eye = camera.position
@@ -485,7 +528,7 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
         if (real && !mobile && renderer.domElement.clientWidth >= 700) {
           const target = water.getRenderTarget()
           if (renderer.extensions.has('EXT_color_buffer_float')) target.texture.type = T.HalfFloatType
-          target.setSize(960, 540)
+          target.setSize(probe.width, probe.height)
         }
         if (real) {
           const target = water.getRenderTarget()
@@ -494,14 +537,22 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
         }
       }
       const target = water.getRenderTarget()
+      // Grow once on the first sustained desktop turn. A 960 px viewport
+      // continues to use its original texel grid after the pan. There is
+      // no per-frame reallocation when the player changes direction.
+      const extended = ahead && extend
+      if (extended && target.width === probe.width) target.setSize(probe.turnWidth, probe.height)
+      const width = extended ? target.width : Math.min(probe.width, target.width)
+      target.viewport.z = width
+      mirrorGrid.set(width / target.width, 1, probe.rippleX * (extended ? probe.width / width : 1), probe.rippleY)
       target.scissorTest = !!slice
       const flying = effects?.spray.visible
       try {
         if (slice) {
           slice.switchView?.(true)
-          const x = Math.floor(crop.x * target.width),
+          const x = Math.floor(crop.x * width),
             y = Math.floor(crop.y * target.height)
-          target.scissor.set(x, y, Math.ceil(crop.z * target.width) - x, Math.ceil(crop.w * target.height) - y)
+          target.scissor.set(x, y, Math.ceil(crop.z * width) - x, Math.ceil(crop.w * target.height) - y)
           world.traverseVisible((o) => {
             // A downward lens can see more trees in the lake than on land.
             if (
@@ -525,7 +576,7 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
           lens[5] *= guardY
         }
         try {
-          renderReflection(renderer, world, camera, geometry, material, group)
+          renderReflection(renderer, world, camera)
         } finally {
           lens[0] = sx
           lens[5] = sy
@@ -543,7 +594,16 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
         hidden.length = 0
         slice?.switchView?.(false)
       }
-      previous.copy(vp)
+      previous.copy(ahead ? nextVP : vp)
+      if (extended) sweep.record(nextVP, crop, camera)
+      else sweep.reset()
+      if (ahead) {
+        // A sudden stop must resolve the real lens on its first frame.
+        if (plan === 'advance') anticipated.copy(step)
+        else anticipated.set(0, 0, 0)
+        lastView.copy(vp)
+        pending = true
+      } else anticipated.set(0, 0, 0)
       if (real) {
         eyeShift.set(0, 0, 0)
         const m = inverse.copy(water.camera.projectionMatrix).invert().elements
@@ -552,11 +612,69 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
       lightChanged = false
       reflectedEye.copy(camera.position)
       reflectedAim.copy(camera.quaternion)
-      reflectedLens.set(lens[0], lens[5])
+      // Filling missing pixels for an existing request doesn't extend
+      // the request's lifetime. An explicit forward prefetch starts a new one.
+      if (!checkPadded || !turning || plan === 'advance') rememberView(camera, false)
     }
   }
   return {
     effects,
+    get canCaptureTurn() {
+      return turning && !!slice && water.visible
+    },
+    // Plan before visibility culling, draw with the same fog and light as
+    // the main scene. Both paths leave the physical camera untouched.
+    planMirror(camera: T.PerspectiveCamera, kind: 'advance' | 'turn') {
+      if (!(kind === 'advance' ? steady : turning) ||
+          !slice || !mirrorView || !water.visible || !mat.uniforms.clarity.value) return
+      next ??= new T.PerspectiveCamera()
+      next.position.copy(camera.position)
+      next.quaternion.copy(camera.quaternion)
+      next.far = camera.far
+      next.near = camera.near
+      next.projectionMatrix.copy(camera.projectionMatrix)
+      if (kind === 'advance') {
+        // Only prefetch if the next stride would exhaust the shore guard.
+        // Centre the probe between the next two likely positions. The real
+        // eye still has to pass the mirror budget on every subsequent draw.
+        next.position.add(step)
+        next.updateMatrixWorld()
+        if (withinMirrorBudget(next, true, true)) return
+        next.position.addScaledVector(step, 0.5)
+      }
+      next.updateMatrixWorld()
+      // At the shore the landscape may already have room for the next
+      // stride. Test that padded frustum against the last actual capture,
+      // never against a reconstructed image. Water still animates live.
+      extend = kind === 'turn' && sweep.canExtend(next)
+      if (extend && sweep.begin(next)) {
+        nextVP.multiplyMatrices(next.projectionMatrix, next.matrixWorldInverse)
+        frustum.setFromProjectionMatrix(nextVP)
+        const range = mirrorView(frustum, nextVP, next.position, crop, mirrorFrustum, sweep)
+        if (Number.isFinite(range) && sweep.covered) {
+          if (!checkPadded) rememberView(next, false)
+          reuse = true
+          mat.uniforms.trackShore.value = true
+          return
+        }
+      }
+      if (extend) sweep.extend(next)
+      nextVP.multiplyMatrices(next.projectionMatrix, next.matrixWorldInverse)
+      frustum.setFromProjectionMatrix(nextVP)
+      const range = mirrorView(frustum, nextVP, next.position, crop, mirrorFrustum, undefined, extend)
+      if (!Number.isFinite(range)) return
+      // waterView clips in the eye's padded frustum. Three's Reflector
+      // reverses the horizontal basis, so the lens offset must flip too.
+      if (kind === 'turn') next.projectionMatrix.elements[8] *= -1
+      next.projectionMatrixInverse.copy(next.projectionMatrix).invert()
+      plan = kind
+      return slice
+    },
+    renderPlanned(renderer: T.WebGLRenderer, world: T.Scene) {
+      if (!plan || plan === 'ready' || !next) return
+      refreshMirror(renderer, world, next)
+      plan = 'ready'
+    },
     get nearby() {
       return animate
     },
@@ -578,7 +696,16 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
       // mobile. Only change its variant when switching the graphics profile.
       if (real && !mobile && !!mat.defines.TRACK_SHORE !== shoreMotion) {
         if (shoreMotion) mat.defines.TRACK_SHORE = 1
-        else delete mat.defines.TRACK_SHORE
+        else {
+          delete mat.defines.TRACK_SHORE
+          // The native shader reads the complete texture on this profile.
+          const target = water.getRenderTarget()
+          if (target.width > probe.width) {
+            target.setSize(probe.width, probe.height)
+            sweep.reset()
+            lightChanged = true
+          }
+        }
         mat.needsUpdate = true
       }
       pending = false
@@ -628,7 +755,7 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
         const moving = reflectedEye.distanceToSquared(camera.position) >= 1e-8
         widen = (profile === 'speed' || (profile === 'balanced' && distant)) &&
           constrained && checkSurface && !mobile && configured && !lightChanged &&
-          !effects?.active && water.getRenderTarget().width === 960 && !lastSurface.equals(vp) &&
+          !effects?.active && water.getRenderTarget().width >= probe.width && !lastSurface.equals(vp) &&
           (distant || !moving) && (reflectedAim.angleTo(camera.quaternion) > 0.007 || (expanded && moving))
         if (widen) {
           guardX = 1 / (distant ? 1.61 : 1.34)
@@ -662,7 +789,36 @@ export function addWater(scene: T.Scene, real = false, sky?: T.Mesh, mobile = fa
         pending = true
       }
       const tracking = canMeasure && constrained && !effects?.active && mirrorRange < 20
-      reuse = mat.uniforms.clarity.value > 0 && canReuse(camera, constrained, tracking)
+      step.subVectors(camera.position, lastEye)
+      lastEye.copy(camera.position)
+      const distanceSq = step.lengthSq()
+      const angle = lastAim.angleTo(camera.quaternion)
+      lastAim.copy(camera.quaternion)
+      const levelStep = tracking && !widen && !lightChanged && configured && Math.abs(step.y) < 0.06
+      steady = levelStep && !expanded && angle < 0.032 && distanceSq > 0.0001 && distanceSq < 0.059 &&
+        plannedAim.angleTo(camera.quaternion) < 0.04
+      step.y = 0
+      plan = undefined
+      // Do not display a speculative reflection after a reversal or jump,
+      // even if the new eye would just fit the ordinary parallax bound.
+      const expected = !anticipated.lengthSq() || (steady && anticipated.dot(step) > 0)
+      reuse = expected && mat.uniforms.clarity.value > 0 && withinMirrorBudget(camera, constrained, tracking)
+      // A recent centred request can be valid for the main camera
+      // even when its pixels came from a pan. Plan the same landscape,
+      // then test the actual padded lens before skipping its reflection.
+      checkPadded = reuse && projectedCentre
+      if (checkPadded) reuse = false
+      // At smaller angles the normal mirror already spans multiple frames.
+      turning = levelStep && !reuse && (checkPadded || angle >= 0.032) && angle < 0.067 && water.getRenderTarget().width >= probe.width
+      sweep.advance(camera, step, shoreMotion && levelStep && mirrorRange > 1.1 &&
+        distanceSq < .059 && angle > .001 && angle < .067)
+      // Uneven cadence can alternate padded turns and native views.
+      // Never let a skipped native capture cancel the forward prefetch.
+      canWarpCentre = false
+      if (!turning && !reuse && slice && mirrorView && sweep.begin(camera, true)) {
+        const range = mirrorView(frustum, vp, camera.position, crop, mirrorFrustum, sweep)
+        canWarpCentre = Number.isFinite(range) && sweep.covered
+      }
       if (real) mat.uniforms.trackShore.value = reuse && tracking
     },
     observe(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, depth: T.Texture, shift?: T.Vector2) {

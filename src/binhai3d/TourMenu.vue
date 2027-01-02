@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, useTemplateRef, watch } from 'vue'
 import type { RouteLocationRaw } from 'vue-router'
 import type { State } from './tour'
+import { jumpsOnWheel, wheelModes, type WheelJump } from './wheelJump'
 import { profiles, type RenderProfile } from '../real3d/renderPolicy'
 import { names, type Friend } from './plush'
 import nemo from './portraits/nemo.webp'
@@ -27,7 +28,7 @@ export type MenuAction =
   | 'menu'
   | 'help'
   | TourMode
-  | 'manualHop' | 'wheelJump'
+  | 'manualHop'
   | 'sound' | 'north' | 'reset' | 'near' | 'far' | 'toggleRoute' | 'endRoute'
 
 const props = defineProps<{
@@ -43,10 +44,25 @@ const props = defineProps<{
   photo?: string
   returnTo: RouteLocationRaw
 }>()
-const emit = defineEmits<{ action: [value: MenuAction]; choose: [kind: Friend]; graphics: [value: RenderProfile] }>()
+const emit = defineEmits<{
+  action: [value: MenuAction]
+  choose: [kind: Friend]
+  graphics: [value: RenderProfile]
+  wheelJump: [mode: WheelJump]
+}>()
 const portraits: Record<Friend, string> = { nemo, capy, bunny, panda, otter }
 const menu = useTemplateRef('menu')
 const helpTitle = computed(() => props.state.avatar ? '键位说明' : '操作说明')
+const wheelMode = computed(() => props.state.wheelJump ?? 'both')
+function wheelKey(jump: boolean) {
+  const up = jumpsOnWheel(wheelMode.value, 'up') === jump
+  const down = jumpsOnWheel(wheelMode.value, 'down') === jump
+  return up && down ? ' / 滚轮' : up ? ' / 上滚' : down ? ' / 下滚' : ''
+}
+const hopTip = computed(() => {
+  if (wheelMode.value === 'off') return props.state.manualHop ? '落地时再按空格接跳。' : '按住空格连续起跳。'
+  return '落地时' + (wheelMode.value === 'both' ? '上滚或下滚' : wheelModes[wheelMode.value]) + '接跳。'
+})
 const controls = computed(() => {
   const { driving, walking, avatar, tactical } = props.state
   const mouseLook = (!props.photo || tactical) && freeView(props.state)
@@ -66,12 +82,12 @@ const controls = computed(() => {
     ...(props.state.alternate ? [[props.state.alternate,'X / 中键 / 右键']] : []),
     ...(props.state.throwable ? [['按住瞄准 · 松开投掷', '左键 / J']] : props.state.rounds !== undefined ? [[props.state.automatic ? '开火 / 连射' : '单发射击', '锁定后左键 / J']] : []),
     ...(props.state.melee ? [['轻击 / 连击', '左键 / J'], ['重击', 'X / 中键 / K / 右键']] : []),
-    ['静步', '按住 Shift'], ['蹲下 / 起身', 'C'], ['按住蹲下', 'Ctrl'], ['跳跃', '空格'],
-    ['急停', '轻点反向键'], ['连跳', props.state.manualHop ? '落地时点按空格' : '按住空格'], ...(props.state.inspectable ? [['检视', props.state.melee || props.state.alternate ? 'F · 按住持续' : 'F / 中键 / 右键']] : []),
+    ['静步', '按住 Shift'], ['蹲下 / 起身', 'C'], ['按住蹲下', 'Ctrl'], ['跳跃', '空格' + wheelKey(true)],
+    ['急停', '轻点反向键'], ['连跳', props.state.manualHop ? '落地时再跳' : '按住空格'], ...(props.state.inspectable ? [['检视', props.state.melee || props.state.alternate ? 'F · 按住持续' : 'F / 中键 / 右键']] : []),
     ...(props.state.melee ? [['打断检视', 'R'], ['连续翻刀', '交替按 F、R']] : props.state.reloadable ? [['换匣', props.state.rounds !== undefined ? 'R · 满弹打断检视' : 'R']] : []),
     ...(props.state.rounds !== undefined && props.state.inspectable ? [['满弹连续检视', '交替按 F、R']] : []),
     ['上件装备', 'Q'],
-    ['切换装备', (props.state.loadout?.length === 4 ? '1 / 2 / 3 / 4' : '1 / 2 / 3') + (props.state.wheelJump ? ' 或上滚' : ' 或滚轮')], [props.state.wardrobe ? '装备与人物' : '本地模型', 'L'], ['音效开关', 'N'],
+    ['切换装备', (props.state.loadout?.length === 4 ? '1–4' : '1–3') + wheelKey(false)], [props.state.wardrobe ? '装备与人物' : '本地模型', 'L'], ['音效开关', 'N'],
   )
   else if (tactical) list.push(
     ['疾跑', '按住 Shift'], ['冲刺', '双击 Shift'], ['跳跃', '空格'],
@@ -217,11 +233,15 @@ onBeforeUnmount(() => menu.value?.close())
             <button role="switch" :aria-checked="!state.manualHop" @click="emit('action', 'manualHop')">
               长按连跳<i aria-hidden="true"></i>
             </button>
-            <button role="switch" class="wheel-jump" :aria-checked="!!state.wheelJump" @click="emit('action', 'wheelJump')">
-              滚轮下跳<i aria-hidden="true"></i>
-            </button>
+            <div class="wheel-jump" role="group" aria-label="滚轮跳">
+              <span>滚轮跳</span>
+              <div class="graphics">
+                <button v-for="(label, mode) in wheelModes" :key="mode" :aria-pressed="wheelMode === mode"
+                  @click="emit('wheelJump', mode)">{{ label }}</button>
+              </div>
+            </div>
             <p class="hop-tip">
-              按 W 助跑，{{ state.manualHop ? '触地瞬间' + (state.wheelJump ? '下滚或' : '') + '按空格接跳。' : '按住空格连续起跳。' }}腾空后松开 W，按 A 向左转，按 D 向右转，交替加速。
+              按 W 助跑，{{ hopTip }}腾空后松开 W，按 A 向左转，按 D 向右转，交替加速。
             </p>
           </section>
           <dl class="key-list">
@@ -588,23 +608,36 @@ button svg { width: 20px; height: 20px; }
 .jump-settings ~ .touch-help p + p { margin-top: 8px; }
 @media (max-height: 820px) {
   .photo-menu:has(.jump-settings) header { padding-block: 12px; }
-  .menu-body:has(.jump-settings) { padding-block: 12px; }
-  .jump-settings ~ .key-list div { min-height: 33px; }
+  .menu-body:has(.jump-settings) { padding-block: 12px; gap: 8px; }
+  .jump-settings ~ .key-list div { min-height: 32px; }
+}
+@media (min-width: 421px) and (max-width: 470px) {
+  .jump-settings ~ .key-list { column-gap: 12px; padding-inline: 9px; }
+  .jump-settings ~ .key-list div { font-size: 13px; }
 }
 .jump-settings {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0 18px;
-  padding: 0 13px 10px;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 6px 18px;
+  padding: 0 6px 10px;
   border-bottom: 1px solid var(--divider);
 }
-.jump-settings button {
+.jump-settings > button {
   justify-content: space-between;
   font-size: 14px;
   min-height: 40px;
   border-radius: 4px;
 }
+.wheel-jump {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font: var(--menu-font);
+  font-size: 14px;
+}
+.wheel-jump .graphics { flex: 1; grid-template-columns: repeat(4, 1fr); }
 .jump-settings i {
   display: flex;
   align-items: center;
@@ -662,6 +695,7 @@ button svg { width: 20px; height: 20px; }
   .camera { gap: 3px; }
   .camera button { padding-inline: 4px; }
   .game-menu .camera button { font-size: 15px; }
+  .jump-settings { grid-template-columns: 1fr; gap: 5px; }
   .key-list { grid-template-columns: 1fr; }
 }
 @media (max-width: 439px) {

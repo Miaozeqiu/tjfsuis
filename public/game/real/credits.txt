@@ -28,6 +28,8 @@ EZ-Tree 1.1.0 · Daniel Greenheck · MIT，许可全文见 ez-tree-license.txt
 https://github.com/dgreenheck/ez-tree
 滨海枝叶图集 branchlets-v1.png、leaf-frames-v1.png 和 leaf-veins-v1.png 由 scripts/grow-branchlets.mjs 生成，包含法线、局部方向、叶脉密度、粗糙度、色素和覆盖率。
 滨海植被间接光 binhai-grove-v1.bin 由 scripts/campus-light/grove.py 根据校园几何和日照方向计算。
+滨海天空光、远景日照和庭院反射光 binhai-sky-v1.bin 由 scripts/campus-light/sky.mjs 根据建筑和树木高度场生成。
+滨海树冠直射光遮罩和图书馆乔木的投影深度 binhai-canopy-v1.bin、binhai-canopy-small-v1.bin 由 scripts/campus-light/canopy.mjs 对校园树木模型沿太阳方向采样生成。
 
 滨海窗内场景
 教室、阅览室与宿舍由本项目根据校园照片建模。binhai-rooms-v1.webp 由这些模型在 Blender Cycles 中渲染并合成。

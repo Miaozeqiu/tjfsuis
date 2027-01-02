@@ -35,6 +35,12 @@ export const canopyShadow = `
       vec2 edge=min(p.xy,1.-p.xy);
       float border=min(edge.x,edge.y);
       if(p.z>1. || border<0.)return 1.;
+      #ifdef CROWN_PAGES
+        float strength=campusWeight(coord);
+        if(strength<=0.)return 1.;
+      #else
+        float strength=1.;
+      #endif
       vec2 tap=p.xy*size-.5, f=fract(tap);
       vec2 px=1./size, base=(floor(tap)+.5)*px;
       vec4 a=texture2D(atlas,base), b=texture2D(atlas,base+vec2(px.x,0.));
@@ -44,7 +50,7 @@ export const canopyShadow = `
       vec4 weight=vec4(1.-f.x,f.x,1.-f.x,f.x)*vec4(1.-f.y,1.-f.y,f.y,f.y);
       vec4 path=(p.z+bias-samples)*canopySun.y;
       vec4 occluded=weight*smoothstep(-.008,.023,path);
-      leafFlux=dot(occluded*foliage,exp2(-1.63*max(path,vec4(0.))))*intensity*smoothstep(.01,.083,border);
+      leafFlux=strength*dot(occluded*foliage,exp2(-1.63*max(path,vec4(0.))))*intensity*smoothstep(.01,.083,border);
       return 1.-dot(occluded,vec4(intensity));
     }
   #endif
@@ -260,11 +266,13 @@ export function branchMaterial(
         vec3 patchNormal=cross(dFdx(vViewPosition),dFdy(vViewPosition));
         // Take derivatives first. The grazing-angle fade can only remove
         // coverage. Reject guaranteed holes before normalising the frame.
-        if(coverage<=cut-feather)discard;
-        float angle=abs(dot(normalize(patchNormal),normalize(vViewPosition)));
-        float facing=smoothstep(.012,.154,angle);
-        float fade=smoothstep(4.,14.,length(vViewPosition));
-        coverage*=mix(facing,1.,fade);
+        if(coverage<=cut-feather || (leafSamples<=1. && coverage<cut-.00001))discard;
+        float eye2=dot(vViewPosition,vViewPosition);
+        if(eye2<196.){
+          float angle=abs(dot(normalize(patchNormal),normalize(vViewPosition)));
+          float facing=smoothstep(.012,.154,angle);
+          coverage*=mix(facing,1.,smoothstep(4.,14.,sqrt(eye2)));
+        }
         ${motion ? '' : 'if(leafAxis.w==0.)coverage=1.;'}
         // Integrated mip alpha keeps the outer line of a crown fine when a
         // single leaf becomes narrower than a pixel. No screen-space noise.

@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { displayTransform } from './colourGrade'
 import { nearField } from './nearField'
-import { motionBudget, speedReuse, type RenderProfile } from './renderPolicy'
+import { fullCoverageLimit, landscapeBudget, motionBudget, shortView, withinView, type RenderProfile } from './renderPolicy'
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
 
 // Two complementary subpixel samples of the lit scene. Reproject the earlier
@@ -140,41 +140,57 @@ export function motionResolve(samples: number, movingSamples: number, optics: Re
     generateMipmaps: true,
   })
   let steady = false
+  let landscape = shortView
   let next = 0,
     active = false,
     last = -Infinity
-  let intervals = 0, elapsed = 0, adaptiveScale = 1
-  let pressure = false
-  let single = false, retried = false
+  let intervals = 0, elapsed = 0, late = 0, adaptiveScale = 1
+  let pressure = false, retried = false
+  let coverage: 'normal' | 'direct' | 'reduced' = 'normal'
+  let fullGrid = false
   let recovery = 0
   let profile: RenderProfile = 'quality'
   let boosted = false, reproject = false
   let lastPressure = -Infinity
-  function measure(interval: number, ratio: number) {
-    // Ignore a one-off shader stall. First try lighter coverage at the
-    // same resolution limits, then measure the result for twice as long.
-    if (single && retried) return
+  function measure(interval: number, ratio: number, nativeCoverage: boolean) {
+    // Ignore a one-off shader stall. A steady 30 Hz display also reports
+    // 33 ms when the GPU has time to spare. Count actual long frames
+    // before clamping the interval so 16 / 60 ms bursts aren't hidden.
+    if (coverage === 'reduced' && retried) return
+    if (nativeCoverage && coverage !== 'reduced' && interval > 35) late++
     elapsed += Math.min(42, interval)
-    const window = single ? 120 : pressure ? 32 : 16
-    if (++intervals < window) return
+    const window = coverage === 'reduced' ? 120 : pressure && coverage === 'normal' ? 32 : 16
+    intervals++
+    if (coverage === 'normal' && intervals >= 8 && late >= 4) {
+      // Retain the pixel grid and use the direct edge filter before
+      // shrinking the picture. This avoids allocating a second live
+      // multisample surface right in the middle of a slow turn.
+      coverage = elapsed < 35 * intervals ? 'direct' : 'reduced'
+      pressure = true
+      recovery = intervals = elapsed = late = 0
+      return
+    }
+    if (intervals < window) return
     const meanMs = elapsed / intervals
-    intervals = elapsed = 0
+    const overloaded = coverage === 'direct' && late >= 6 && meanMs > 30
+    intervals = elapsed = late = 0
     // A busy courtyard should not lower the resolution for the rest
     // of a walk. Retry once after three stable windows, even when the
     // profile was already using single coverage before the slowdown.
-    if (boosted && pressure && !retried && !single) {
+    if (boosted && pressure && !retried && coverage !== 'reduced') {
       recovery = meanMs < 17.2 ? recovery + 1 : 0
       if (recovery === 3) {
+        coverage = 'normal'
         pressure = false
         retried = true
         return
       }
     }
-    if (single) {
+    if (coverage === 'reduced') {
       // After leaving a heavy area, restore coverage without waiting for
       // a stop. Permit one retry per move so buffers never oscillate.
       if (meanMs < 17.2) {
-        single = false
+        coverage = 'normal'
         if (boosted) pressure = false
         retried = true
       }
@@ -187,8 +203,9 @@ export function motionResolve(samples: number, movingSamples: number, optics: Re
       }
     } else if (meanMs >= 20) {
       adaptiveScale = ratio
-      // A 4x-only driver couldn't take the intermediate 2x step.
-      single = meanMs >= (movingSamples > 2 ? 21 : 23.5)
+      // On the quality path a 4x-only driver has no 2x step.
+      const limit = nativeCoverage ? 35 : movingSamples > 2 ? 21 : 23.5
+      if (overloaded || meanMs >= limit) coverage = 'reduced'
     }
   }
   const view = new T.Matrix4(),
@@ -236,6 +253,24 @@ export function motionResolve(samples: number, movingSamples: number, optics: Re
     get steady() {
       return active && steady && !target.samples
     },
+    get useNativeTarget() {
+      return active && fullGrid && coverage === 'normal'
+    },
+    get captureSamples() {
+      if (!active || !fullGrid) return 0
+      const large = size.x * size.y > fullCoverageLimit
+      // At moderate load, keep the existing 2x backdrop through Full HD.
+      if (coverage === 'direct') return !large && movingSamples === 2 ? 2 : 0
+      // Some drivers only expose 4x. Above Full HD keep the live 4x
+      // surface but avoid a second large set of 4x renderbuffers.
+      return large && movingSamples > 2 ? 0 : movingSamples
+    },
+    get landscape() {
+      return landscape
+    },
+    get sampleTime() {
+      return last
+    },
     get active() {
       return active
     },
@@ -253,7 +288,8 @@ export function motionResolve(samples: number, movingSamples: number, optics: Re
     prepare(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, ratio: number, rippling = false, adaptive = false,
       preference: RenderProfile = 'quality', density = 1) {
       const { width, height } = renderer.domElement
-      const budget = motionBudget(width, height, density, preference)
+      const budget = motionBudget(width, height, density, preference, samples > 1)
+      const nativeCoverage = !!budget?.native
       const usable = !!budget || ratio < 1
       if (profile !== preference) {
         profile = preference
@@ -274,20 +310,22 @@ export function motionResolve(samples: number, movingSamples: number, optics: Re
         Math.abs(facing.dot(camera.quaternion)) > 0.99
       const moving = continuous && (rippling || !view.equals(offset))
       if (moving) {
-        measure(now - last, ratio)
+        measure(now - last, ratio, nativeCoverage)
         if (pressure) lastPressure = now
       } else {
-        intervals = elapsed = 0
+        intervals = elapsed = late = 0
         // A dense screen already uses the motion target from the first
         // moving frame. Don't rebuild it on every short pause during a pan.
         // Static frames, sights and previews still use the native target.
         if (adaptive || !continuous || now - lastPressure > 1200) {
           adaptiveScale = 1
-          pressure = single = retried = false
+          coverage = 'normal'
+          pressure = retried = false
           recovery = 0
         }
       }
-      const scale = budget ? (pressure ? budget.busy : budget.normal) : adaptive ? adaptiveScale : ratio
+      fullGrid = nativeCoverage && coverage !== 'reduced'
+      const scale = budget ? (pressure && !fullGrid ? budget.busy : budget.normal) : adaptive ? adaptiveScale : ratio
       const resolve = moving && (!!budget || scale < 1)
       const w = Math.round(width * scale),
         h = Math.round(height * scale)
@@ -298,21 +336,22 @@ export function motionResolve(samples: number, movingSamples: number, optics: Re
       // A guard band can cover a short walking step. A fast swing
       // would pay for both passes and reveal pixels outside the cache.
       // Make the choice on the stable lens, before adding sample jitter.
-      // At 30 Hz a normal stride can take longer than the old cutoff.
-      // After sustained pressure allow up to 6.5 m/s, capped at the
-      // speed profile's total displacement. A teleport still invalidates.
+      // A long step must also fit the actual interval at walking speed,
+      // including head movement. A short frame cannot borrow the whole
+      // 30 Hz allowance for a camera cut or a sudden lateral displacement.
       const stepMs = now - last
-      const slowWalk = pressure && preference === 'speed'
-      const stepSq = slowWalk ? Math.min(speedReuse.distanceSq, Math.max(0.017, (stepMs * 0.0065) ** 2)) : 0.017
+      landscape = landscapeBudget(preference === 'speed', pressure)
+      // The speed preset permits more small steps from one capture,
+      // not a larger single sideways jump between two camera poses.
+      const stepLimit = landscapeBudget(false, pressure)
       steady =
         !!budget &&
         moving &&
         w * h <= 3800000 &&
-        stepMs > 0 &&
-        stepMs < (slowWalk ? speedReuse.ms : 30) &&
+        withinView(camera, eye, stepMs, stepLimit) &&
         p[0] === lens.x &&
         p[5] === lens.y &&
-        eye.distanceToSquared(camera.position) < stepSq &&
+        eye.distanceToSquared(camera.position) < Math.max(shortView.distanceSq, (stepMs * 0.0066) ** 2) &&
         Math.abs(facing.dot(camera.quaternion)) > 0.99945
       active = resolve
       reproject = resample
@@ -324,9 +363,9 @@ export function motionResolve(samples: number, movingSamples: number, optics: Re
       lens.set(p[0], p[5])
       view.copy(offset)
       if (!active) return
-      // Share one colour/depth pair between pressure levels. A sample
-      // count change needs new renderbuffers even at identical dimensions.
-      const desired = single || budget?.single ? 0 : budget || pressure ? movingSamples : samples
+      // The layered path borrows the stationary MSAA target, leaving
+      // this surface unallocated until a direct or reduced draw.
+      const desired = coverage === 'reduced' || budget?.layered ? 0 : budget || pressure ? movingSamples : samples
       const resolveEdges = boosted && !desired
       quad.material = resolveEdges ? edges : material
       uniforms.edgeSoftening.value = !desired ? 0.52 : desired < samples ? 0.25 : 0

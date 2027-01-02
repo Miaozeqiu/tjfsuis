@@ -94,7 +94,7 @@ async page => {
     // zoom. A visible subset shares that choice without uploading again.
     {
       const scene = new T.Scene()
-      const g = distantProfile(new T.PlaneGeometry(1, 1, 2, 2), 0.1, () => [0, 6, 2, 6, 8, 2])
+      const g = distantProfile(new T.PlaneGeometry(1, 1, 2, 2), 0.1, i => (i >= 6 ? 6 : 0) + (i % 3 === 2 ? 2 : 0))
       const fine = g.index.array.slice()
       const mesh = new T.InstancedMesh(g, new T.MeshBasicMaterial(), 2)
       const m = new T.Matrix4()
@@ -114,6 +114,10 @@ async page => {
           throw Error('Wrong projected detail ' + [far, start, count])
       }
       test(true)
+      update.sun(true)
+      if (g.drawRange.start !== 0 || g.drawRange.count !== fine.length) throw Error('Reduced sun detail')
+      update.sun(false)
+      if (g.drawRange.start !== fine.length || g.drawRange.count !== 6) throw Error('Lost eye detail')
       camera.zoom = 3
       camera.updateProjectionMatrix()
       test(false)

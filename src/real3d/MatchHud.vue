@@ -206,7 +206,7 @@ const actions = computed(
         >
           <span v-if="state.cooldown" class="empty">冷却 {{state.cooldown}} 秒</span>
           <span v-else-if="state.primed" class="empty">松开投掷</span>
-          <span v-else-if="state.alternate && locked && state.rounds" class="empty alt-hint">X　{{state.alternate==='开镜'?alternate:state.alternate}}</span>
+          <span v-else-if="state.alternate && locked && state.rounds && !state.cyclingBolt" class="empty alt-hint">X　{{state.alternate==='开镜'?alternate:state.alternate}}</span>
           <span v-else-if="!state.rounds && !state.reloading && state.reloadable" class="empty">空仓<span> · R 换匣</span></span>
           <strong>{{ state.rounds }}</strong>
           <span class="total"><span aria-hidden="true">/ </span>{{ state.capacity }}</span>
@@ -262,7 +262,7 @@ const actions = computed(
       >
         {{ label }}
       </button>
-      <button v-if="alternate" class="secondary" @pointerdown.left.prevent="startMove(altFire?'heavy':'alternate',$event)"
+      <button v-if="alternate" class="secondary" :disabled="state.cyclingBolt" @pointerdown.left.prevent="startMove(altFire?'heavy':'alternate',$event)"
         @pointerup="releaseMove" @lostpointercapture="releaseMove" @pointercancel="releaseMove" @contextmenu.prevent
         @click="!$event.detail && activate(altFire?'heavy':'alternate')">{{alternate}}</button>
       <button
@@ -783,6 +783,9 @@ const actions = computed(
     border-color: #8dffe2b5;
     -webkit-touch-callout: none;
     user-select: none;
+  }
+  .moves button:disabled {
+    opacity: .5;
   }
   .moves button:is(:active, [aria-pressed='true']) {
     background: #0d262ddb;

@@ -6,6 +6,9 @@ import { leafTag } from './treeShade'
 export const softSun = `
 #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0
 uniform vec2 sunFootprint;
+#ifdef CACHED_SUN
+uniform bool sunBoundsReady;
+#endif
 #ifdef TREE_SHADE
 uniform vec4 shadowWind;
 ${leafTag}
@@ -13,6 +16,11 @@ ${leafTag}
 float campusDisc(sampler2D atlas,vec2 resolution,float intensity,float bias,float radius,vec4 coord){
   vec3 p=coord.xyz/coord.w;
   vec3 a=dFdx(p), b=dFdy(p);
+  // Evaluate derivatives in every lane. Skip the search and filter
+  // when this pixel only uses the immutable part of the sun field.
+  #ifdef CROWN_PAGES
+    if(campusWeight(coord)<=0.)return 1.;
+  #endif
   float det=a.x*b.y-b.x*a.y;
   vec2 slope=vec2(a.z*b.y-b.z*a.y,a.x*b.z-b.x*a.z);
   slope*=sign(det)/max(1e-16,abs(det));
@@ -20,6 +28,17 @@ float campusDisc(sampler2D atlas,vec2 resolution,float intensity,float bias,floa
   vec2 texel=1./resolution;
   slope=clamp(slope,vec2(-.00046*sunFootprint.y),vec2(.00046*sunFootprint.y));
   p.z+=bias;
+  #ifdef CACHED_SUN
+    if(sunBoundsReady){
+      // Reach is at most 7.6 texels, plus rounding to texel centres.
+      // Include receiver slope, the blocker threshold and packing error.
+      ivec2 tile=ivec2(min(p.xy*resolution,resolution-1.))/8;
+      vec3 range=texelFetch(outerShade,tile,0).gba;
+      float offset=dot(abs(slope),8.5*texel)+.00004;
+      if(p.z+offset<dot(range.xy,vec2(256.,1.)/257.))return 1.;
+      if(p.z-offset>range.z)return 1.-intensity;
+    }
+  #endif
   vec2 dir=vec2(.619,.785);
   mat2 spiral=mat2(-.737369,.67549,-.67549,-.737369);
   float blockers=0.,separation=0.;

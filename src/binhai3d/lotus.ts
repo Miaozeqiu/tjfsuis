@@ -31,14 +31,10 @@ function leaf() {
   g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
   g.setIndex(indices)
   g.computeVertexNormals()
-  return distantProfile(g, 0.095, () => {
-    // Keep the upturned rim and the original dish centre on the far bank.
-    const far: number[] = []
-    for (let i = 0; i < n; i += 2) {
-      const a = 2 * n + i, b = 2 * n + ((i + 2) % n)
-      far.push(0, b, a, a, b, a + n, b, b + n, a + n)
-    }
-    return far
+  return distantProfile(g, 0.095, i => {
+    // Collapse the two inner rings into the existing centre and
+    // pair up adjacent ribs. Keep both rows of the upturned rim.
+    return i < 2 * n ? 0 : i - i % 2
   })
 }
 function blossom() {
@@ -87,7 +83,7 @@ function waxyLeaf() {
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-      blade=position.xz;`,
+      blade=transformed.xz;`,
       )
     shader.fragmentShader =
       'varying vec2 blade;\n' +

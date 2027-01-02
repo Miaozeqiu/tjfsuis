@@ -2,6 +2,7 @@ import type { MobileBudget } from './mobile'
 import * as T from 'three'
 import type { TreeSite } from '../binhai3d/scenery'
 import { libraryTrees } from '../binhai3d/details'
+import { groveLod, socketRow } from './groveLod'
 import { markLeafDepth } from './treeShade'
 
 type Maps = Record<string, T.Texture>
@@ -208,6 +209,7 @@ export function libraryGrove(
   const geometry = (name: string) => (model.getObjectByName(name) as T.Mesh).geometry
   const { position, normal, _axis, _exposure } = geometry('sockets').attributes
   const sites: TreeSite[] = []
+  const profiles: ReturnType<typeof groveLod>[] = []
   // Use a stable subset of the sockets on phones, including in mirrors and
   // the shadow pass. Broaden each frond to keep the canopy closed.
   const stride = budget?.lite ? 3 : budget ? 2 : 1
@@ -232,14 +234,21 @@ export function libraryGrove(
       across = new V(),
       up = new V()
     function wood(name: string, mat: T.Material) {
-      const g = geometry(name).clone(),
-        v = g.getAttribute('position'),
-        n = g.getAttribute('normal')
+      // Only the clearance warp and the folded triangle order are local.
+      // All four trees use the original bark coordinates, including seams.
+      const base = geometry(name)
+      const g = new T.BufferGeometry()
+      const v = base.attributes.position.clone()
+      const n = new T.BufferAttribute(new Int16Array(3 * v.count), 3, true)
+      g.setIndex(base.index!.clone())
+      g.setAttribute('position', v)
+      g.setAttribute('uv', base.attributes.uv)
       for (let j = 0; j < v.count; j++) {
-        prune(p.fromBufferAttribute(v, j), up.fromBufferAttribute(n, j))
+        prune(p.fromBufferAttribute(v, j), up.fromBufferAttribute(base.attributes.normal, j))
         v.setXYZ(j, p.x, p.y, p.z)
         n.setXYZ(j, up.x, up.y, up.z)
       }
+      g.setAttribute('normal', n)
       const m = new T.Mesh(g, mat)
       m.castShadow = m.receiveShadow = true
       return m
@@ -262,12 +271,13 @@ export function libraryGrove(
         .makeBasis(across, axis, up)
         .scale(size.set(l * 0.89, l, l))
         .setPosition(p)
-      crown.setMatrixAt(k / stride, matrix)
+      const row = socketRow(k / stride, crown.count)
+      crown.setMatrixAt(row, matrix)
       const warm = 0.5 + 0.5 * Math.sin(k * 62.74 + angle)
       tint
         .setRGB(1.01 + 0.41 * warm, 1.15 + 0.16 * warm, 1.17 - 0.27 * warm)
         .multiplyScalar(0.22 + 0.89 * _exposure.getX(k))
-      crown.setColorAt(k / stride, tint)
+      crown.setColorAt(row, tint)
     }
     crown.castShadow = crown.receiveShadow = true
     crown.customDepthMaterial = depth
@@ -278,12 +288,18 @@ export function libraryGrove(
     tree.rotation.y = angle
     tree.scale.set(scale, scale * (i % 2 ? 0.925 : 1), scale)
     tree.add(crown, arms)
+    profiles.push(groveLod(tree, arms, crown))
     scene.add(tree)
     sites.push({ x, z, h: tree.scale.y * 12.89, width: 10 * scale, angle, index: i, treePit: true })
   }
   return {
     sites,
-    update(time: number) {
+    full(time: number) {
+      wind.value = time
+      for (const profile of profiles) profile.full()
+    },
+    update(time: number, eye: T.Vector4) {
+      for (const profile of profiles) profile.update(eye)
       wind.value = time
     },
   }

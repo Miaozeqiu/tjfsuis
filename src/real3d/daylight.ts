@@ -410,7 +410,13 @@ export function daylightPass(campus = false, preload?: readonly T.Texture[], mob
     people,
     compose,
     get sceneDepth() { return uniforms.depth.value! },
+    get lastShift() { return travelling?.lastShift },
     get sampleShift() { return motion?.active ? motion.jitter : undefined },
+    invalidateLighting() {
+      travelling?.invalidate()
+      motion?.invalidate()
+      field?.invalidate()
+    },
     street(enabled: boolean) {
       if (enabled) travelling?.invalidate()
       else travelling?.release()
@@ -474,14 +480,16 @@ export function daylightPass(campus = false, preload?: readonly T.Texture[], mob
         baseLens.copy(camera.projectionMatrix)
         baseInverse.copy(camera.projectionMatrixInverse)
         const output = motion?.active ? motion.target : target
-        const reused = travelling.plan(renderer, scene, camera, output, fast)
-        // A pending planar reflection can wait for the next full pass.
+        const reused = travelling.plan(
+          renderer, scene, camera, output, motion?.landscape, motion?.sampleTime, motion?.captureSamples,
+        )
+        // The lake may draw its mirror separately on a reused frame.
         // Never update its texture matrix from a padded or shifted frustum.
         if (mirror && !reused) {
           travel = false
           return false
         }
-        if (!reused) travelling.widenLens(camera.projectionMatrix, output.width, output.height)
+        if (!reused) travelling.widenLens(camera.projectionMatrix, output.width, output.height, true)
         camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert()
         return reused ? 'reuse' : 'capture'
       }
@@ -497,6 +505,7 @@ export function daylightPass(campus = false, preload?: readonly T.Texture[], mob
       enabled: boolean,
       rippling = false,
       profile: RenderProfile = 'quality',
+      newSun = false,
     ) {
       configure(renderer)
       const allowed = enabled && uniforms.hdr.value
@@ -514,14 +523,14 @@ export function daylightPass(campus = false, preload?: readonly T.Texture[], mob
         motion?.steady &&
         !rippling &&
         uniforms.street.value &&
-        !renderer.shadowMap.needsUpdate
+        !newSun && !renderer.shadowMap.needsUpdate
       )
       if (portable) {
         travel = portable(
           camera,
           renderer.domElement,
           target,
-          enabled && uniforms.street.value && !rippling && !renderer.shadowMap.needsUpdate,
+          enabled && uniforms.street.value && !rippling && !newSun && !renderer.shadowMap.needsUpdate,
         )
       }
       // Choose the same physical detail for both frames of a pair and
@@ -530,12 +539,15 @@ export function daylightPass(campus = false, preload?: readonly T.Texture[], mob
     },
     draw(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera,
       sun: T.DirectionalLight, foreground?: () => Foreground | undefined, deathAge = -1,
-      actors?: T.Group, cached = false) {
+      actors?: T.Group, cached = false, mirror?: (renderer: T.WebGLRenderer, scene: T.Scene) => void) {
       configure(renderer)
       uniforms.deathAge.value = deathAge
       const temporal = motion?.active ? motion : undefined
-      let sceneTarget = temporal?.target ?? target
-      if (!temporal) {
+      // A 1:1 moving frame can borrow the stationary MSAA target for
+      // live branches, people and windows. The padded backdrop keeps
+      // its own sample spacing and never includes the live roster.
+      let sceneTarget = temporal && !temporal.useNativeTarget ? temporal.target : target
+      if (sceneTarget === target) {
         renderer.getDrawingBufferSize(size)
         target.setSize(size.x, size.y)
       } else size.set(sceneTarget.width, sceneTarget.height)
@@ -587,6 +599,9 @@ export function daylightPass(campus = false, preload?: readonly T.Texture[], mob
       if (fog) fog.density = 0
       try {
         if (temporal?.reproject) temporal.project(camera)
+        // Same fog and scene state as a nested reflection, without
+        // touching the moving colour/depth or the physical camera.
+        mirror?.(renderer, scene)
         const transfer = travel && foreground && deathAge < 0
         if (!transfer) travelling?.invalidate()
         if (transfer && travelling) {

@@ -131,6 +131,29 @@
       const small = frame()
       bed.material.color.set(0xf99954)
       if (diff(small, frame(), 52) < 600) throw Error('Stale opaque buffer after resize')
+      // Poison the undrawn band with two different colours. Neither may
+      // enter the newly drawn region via a refracted or reflected ray.
+      const cropped = colour => {
+        target.scissorTest = false
+        bed.material.color.set(colour)
+        frame()
+        target.scissorTest = true
+        target.scissor.set(26, 17, 218, 146)
+        bed.material.color.set(0x918e69)
+        return frame()
+      }
+      const red = cropped(0xff0000), cyan = cropped(0x00ffff)
+      let changed = 0
+      for (let y = 17; y < 163; y++)
+        for (let x = 26; x < 244; x++) {
+          const i = 4 * (y * target.width + x)
+          if (Math.abs(red[i] - cyan[i]) + Math.abs(red[i+1] - cyan[i+1]) + Math.abs(red[i+2] - cyan[i+2]) > 6)
+            changed++
+        }
+      if (changed || diff(red, cyan, 17) < 1000) throw Error('Stale pixels in cropped water ' + changed)
+      target.scissorTest = false
+      frame()
+      if (!uniforms.waterRegion.value.equals(new T.Vector4(0, 0, 1, 1))) throw Error('Leaked water region')
       return { reflection, refraction, caustics, deepCaustics, splash, ripples, settled, throughRail, ghost }
     } finally {
       renderer.setRenderTarget(null)

@@ -66,15 +66,16 @@
     throw Error('Unexpected pressure target')
   const retina = motionBudget(2016, 1344, 0.64, 'speed')
   const retinaBalanced = motionBudget(2016, 1344, 0.64, 'balanced')
-  for (const budget of [retina, retinaBalanced]) {
-    if (!budget.single || budget.normal !== 0.64 || budget.busy !== budget.normal)
-      throw Error('Incorrect dense display budget')
-  }
+  if (!retina.layered || retina.normal !== 0.64 || retina.busy !== retina.normal ||
+      !retinaBalanced.layered || retinaBalanced.busy !== 0.64 || retinaBalanced.normal !== 1 ||
+      motionBudget(2100, 1700, 0.64, 'balanced').normal !== 0.64 ||
+      motionBudget(2016, 1344, 0.64, 'balanced', false).normal !== 0.64)
+    throw Error('Incorrect dense display budget')
   const balancedHD = motionBudget(1920, 1080, 1, 'balanced')
   const fastHD = motionBudget(1920, 1080, 1, 'speed')
-  if (balancedHD.normal !== 1 || !balancedHD.single || !fastHD.single || fastHD.normal >= balancedHD.normal ||
+  if (balancedHD.normal !== 1 || !balancedHD.layered || !fastHD.layered || fastHD.normal >= balancedHD.normal ||
       balancedHD.busy >= balancedHD.normal || fastHD.busy >= fastHD.normal ||
-      motionBudget(1360, 768, 1, 'balanced').single)
+      motionBudget(1360, 768, 1, 'balanced').layered)
     throw Error('Incorrect display size thresholds')
   const renderer = new T.WebGLRenderer()
   const gl = renderer.getContext()
@@ -138,23 +139,80 @@
         throw Error('A single stall changed the native projection')
       if (motion.target.texture.type !== T.HalfFloatType || motion.target.texture.format !== T.RGBAFormat)
         throw Error('Balanced motion lost the surface roughness channel')
-      if (drive(16, 21) !== busy || !motion.reproject || motion.material.uniforms.history.value)
+      if (!motion.useNativeTarget || motion.captureSamples !== 2 || drive(16, 21) !== normal ||
+          drive(32, 1000 / 30) !== normal || motion.reproject || motion.captureSamples !== 2)
+        throw Error('Lost edge coverage at a steady refresh rate')
+      if (drive(7, 38) !== normal || drive(1, 38) !== busy || !motion.reproject ||
+          motion.captureSamples || motion.material.uniforms.history.value)
         throw Error('Reused stale native history under load')
-      if (drive(96, 16) !== normal || motion.reproject || motion.jitter.lengthSq())
+      if (drive(119, 16) !== busy || drive(1, 16) !== normal || motion.reproject ||
+          motion.jitter.lengthSq() || motion.captureSamples !== 2)
         throw Error('Native projection did not recover')
-      if (drive(16, 21) !== busy || drive(128, 16) !== busy)
+      if (drive(16, 21) !== normal || drive(8, 38) !== busy || drive(128, 16) !== busy)
         throw Error('Repeated resolution changes in one movement')
     } finally {
       motion.dispose()
     }
-    // At 30 Hz only a sustained overload in speed mode can justify
-    // reusing a single landscape. A fast, long stride, a new lens, a
-    // missed frame and a turn all invalidate it independently.
+    // On a high-DPI display even extended uneven pacing should retain
+    // the canvas grid. Sustained overload can still shrink the image.
+    for (const recover of [true, false]) {
+      const mid = motionResolve(4, 2, {})
+      const dense = { domElement: { width: 2100, height: 1277 } }
+      function step(dt) {
+        now += dt
+        lens.position.z -= 0.03
+        mid.prepare(dense, lens, 0.72, false, false, 'balanced', 0.72)
+      }
+      try {
+        step(16)
+        for (let i = 0; i < 56; i++) step(i % 2 ? 16 : 50)
+        if (mid.useNativeTarget || mid.captureSamples || !mid.steady || mid.target.samples ||
+            mid.target.width !== 2100 || mid.reproject || mid.jitter.lengthSq())
+          throw Error('Missed full-sized direct rendering under load')
+        for (let i = 0; i < (recover ? 48 : 16); i++) step(recover ? 16 : i % 2 ? 21 : 50)
+        if (recover ? !mid.useNativeTarget || mid.captureSamples !== 2 :
+            !mid.reproject || mid.target.width !== 1512 || mid.target.samples || mid.captureSamples)
+          throw Error('Wrong coverage after ' + (recover ? 'recovery' : 'overload'))
+      } finally {
+        mid.dispose()
+      }
+    }
+    for (const [samples, width, height, density, capture] of [
+      [4, 1920, 1080, 1, 4],
+      [4, 2100, 1277, 0.72, 0],
+      [0, 1920, 1080, 1, 0],
+    ]) {
+      const fallback = motionResolve(samples, samples, {})
+      const screen = { domElement: { width, height } }
+      function advance(dt) {
+        now += dt
+        lens.position.z -= 0.01
+        fallback.prepare(screen, lens, density, false, density === 1, 'balanced', density)
+      }
+      try {
+        advance(16)
+        advance(16)
+        if (fallback.captureSamples !== capture || fallback.useNativeTarget !== !!samples || fallback.reproject)
+          throw Error('Wrong MSAA fallback ' + samples + '/' + width)
+        if (samples) {
+          for (let i = 0; i < 8; i++) advance(i % 2 ? 60 : 16)
+          if (fallback.useNativeTarget || fallback.reproject || fallback.captureSamples || fallback.target.width !== width)
+            throw Error('Alternating slow frames should shed MSAA before pixels')
+          for (let i = 0; i < 16; i++) advance(40)
+          if (!fallback.reproject || fallback.target.width >= width) throw Error('Missing slow-device fallback')
+        }
+      } finally {
+        fallback.dispose()
+      }
+    }
+    // At 30 Hz strafing needs sustained pressure. An approach can reuse
+    // earlier, provided both its distance and velocity are plausible.
     const stepper = motionResolve(4, 2, {})
     const walker = camera.clone()
-    const step = (dt, dx, expected, profile = 'speed') => {
+    const step = (dt, dx, expected, profile = 'speed', dz = 0) => {
       now += dt
       walker.position.x += dx
+      walker.position.z += dz
       stepper.prepare(monitor, walker, 0.82, false, true, profile)
       if (stepper.steady !== expected) throw Error('Invalid slow-walk reuse at ' + dt + '/' + dx + ' ' + profile)
     }
@@ -175,8 +233,19 @@
       step(33, 0.16, false)
       step(33, 0, false)
       step(33, 0.16, false)
-      for (let i = 0; i < 20; i++) step(33, 0.10, false, 'balanced')
+      for (let i = 0; i < 16; i++) step(33, 0.10, false, 'balanced')
+      step(33, 0.18, true, 'balanced')
+      step(33, 0.21, false, 'balanced')
+      step(50, 0, true, 'balanced', -0.27)
+      step(50, 0, false, 'balanced', 0.27)
+      step(56, 0, false, 'balanced', -0.10)
+      step(16, 0, false, 'balanced', -0.18)
       step(33, 0.16, false, 'speed')
+      step(25, 0, true, 'speed', -0.136)
+      step(33, 0, true, 'speed', -0.211)
+      step(33, 0, false, 'balanced', -0.18)
+      step(25, 0, true, 'balanced', -0.136)
+      step(33, 0, true, 'balanced', -0.211)
     } finally {
       stepper.dispose()
     }

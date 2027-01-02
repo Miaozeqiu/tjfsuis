@@ -77,12 +77,12 @@ function medianSprig() {
   g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
   g.setIndex(indices)
   g.computeVertexNormals()
-  return distantProfile(g, 0.033, () => {
-    const far: number[] = []
-    // Preserve the tip, shoulders, root and colour gradient of each blade.
-    for (let i = 0; i < stem; i += 9)
-      for (const j of [1, 2, 8, 2, 4, 8, 8, 4, 6, 4, 5, 6]) far.push(i + j)
-    return far
+  return distantProfile(g, 0.033, i => {
+    // Keep the midrib, point, shoulders and root of every blade.
+    // The two stem faces contract onto their centreline.
+    if (i >= stem) return i - (i - stem) % 2
+    const slot = i % 9
+    return slot && slot % 2 === 0 ? i - 1 : i
   })
 }
 

@@ -1,7 +1,7 @@
 import type { MobileBudget } from '../mobile'
 import { modelTextures } from '../mobileTextures'
 import * as T from 'three'
-import { armPose, sourceWeight } from './armPose'
+import { armPose, bindArms, sourceWeight } from './armPose'
 import { fireEffects } from './fireEffects'
 import { rifleSight } from './rifleSight'
 import { weapons, arsenalURL } from '../arsenal'
@@ -257,7 +257,8 @@ export async function loadProjectRig(url: string, signal?: AbortSignal, budget?:
     T.LoaderUtils.extractUrlBase(url),
   )
   const mixer = new T.AnimationMixer(scene)
-  const originalPose = armPose(scene, animations)
+  const arms = bindArms(scene)
+  const originalPose = armPose(arms, animations)
   let pose = originalPose
   const catalog = new Map<Item, ReturnType<typeof entry>>(belt.map((i) => [i, entry()]))
   for (const clip of animations) {
@@ -294,7 +295,6 @@ export async function loadProjectRig(url: string, signal?: AbortSignal, budget?:
     animations: T.AnimationClip[]
   }
   const extras = new Map<Item, Addon>()
-  const socket = scene.getObjectByName('wpn')!
   function release(addon: Addon) {
     addon.mount.removeFromParent()
     for (const clip of addon.animations) mixer.uncacheClip(clip)
@@ -359,11 +359,11 @@ export async function loadProjectRig(url: string, signal?: AbortSignal, budget?:
         stop()
         // Reparent without preserving world coordinates. The supplied
         // local socket transform already references this exact hand rig.
-        socket.add(mount)
+        arms.weapon.add(mount)
         mount.visible = false
         let constraints: ReturnType<typeof armPose>
         try {
-          constraints = armPose(scene, takes, prefix)
+          constraints = armPose(arms, takes, prefix)
         } catch (error) {
           mount.removeFromParent()
           throw error

@@ -1,6 +1,7 @@
 import * as T from 'three'
+import { profileOf } from './facadeLod'
 
-type Tile = { box: T.Box3; start: number; end: number }
+type Tile = { box: T.Box3; start: number; end: number; depth?: number }
 type Range = { start: number; count: number; materialIndex: number }
 
 // Neighbouring pieces of the ground tend to enter a view together. Store
@@ -11,9 +12,18 @@ function landscape(source: T.BufferGeometry) {
     p = source.attributes.position
   const cells = new Map<number, Tile>()
   const v = new T.Vector3()
-  const key = (i: number) => Math.floor(p.getX(i) / 20) * 4096 + Math.floor(p.getZ(i) / 20)
+  // Kerbs rise above the lake's clip plane even where every adjacent
+  // asphalt triangle is below it. Pack low triangles contiguously so a
+  // mirror can reject those ranges without a second set of indices.
+  // This split is only a sort key. The actual frustum decides visibility.
+  const key = (i: number) => {
+    const a = index[i]
+    const low = p.getY(a) < .025 && p.getY(index[i + 1]) < .025 && p.getY(index[i + 2]) < .025
+    const cell = Math.floor(p.getX(a) / 20) * 4096 + Math.floor(p.getZ(a) / 20)
+    return cell * 2 + Number(low)
+  }
   for (let i = 0; i < index.length; i += 3) {
-    const k = key(index[i])
+    const k = key(i)
     let cell = cells.get(k)
     if (!cell) {
       cell = { box: new T.Box3(), start: 0, end: 0 }
@@ -23,8 +33,10 @@ function landscape(source: T.BufferGeometry) {
     for (let j = i; j < i + 3; j++) cell.box.expandByPoint(v.fromBufferAttribute(p, index[j]))
     cell.end += 3
   }
+  // Within each height band preserve the previous cell order. A different
+  // traversal can change which coplanar surfaces win at a shared edge.
   const tiles = Array.from(cells.entries())
-    .sort(([a], [b]) => a - b)
+    .sort(([a], [b]) => (a & 1) - (b & 1) || a - b)
     .map(([, cell]) => cell)
   let offset = 0
   for (const tile of tiles) {
@@ -34,7 +46,7 @@ function landscape(source: T.BufferGeometry) {
   }
   const packed = index.slice()
   for (let i = 0; i < index.length; i += 3) {
-    const c = cells.get(key(index[i]))!
+    const c = cells.get(key(i))!
     packed[c.end++] = index[i]
     packed[c.end++] = index[i + 1]
     packed[c.end++] = index[i + 2]
@@ -49,11 +61,15 @@ function strips(source: T.BufferGeometry) {
     p = source.attributes.position
   const tiles: Tile[] = [],
     v = new T.Vector3()
+  const cells = profileOf(source)?.cells
+  let level = 0
   for (let start = 0; start < index.count; ) {
     const box = new T.Box3()
-    const end = Math.min(index.count, start + 384)
+    const tier = cells?.[level]
+    const end = tier?.end ?? Math.min(index.count, start + 384)
     for (let i = start; i < end; i++) box.expandByPoint(v.fromBufferAttribute(p, index.array[i]))
-    tiles.push({ box, start, end })
+    tiles.push({ box, start, end, depth: tier?.depth })
+    if (end === tier?.end) level++
     start = end
   }
   return { tiles, index }
@@ -61,6 +77,8 @@ function strips(source: T.BufferGeometry) {
 
 export function visibleTiles(mesh: T.Mesh) {
   const source = mesh.geometry
+  const profile = profileOf(source)
+  const point = new T.Vector3()
   const { tiles, index } = mesh.name === 'campus-terrain' ? landscape(source) : strips(source)
   for (const { box } of tiles) box.applyMatrix4(mesh.matrixWorld).expandByScalar(0.015)
   // Keep the original run order, including coplanar trim. One coarse
@@ -93,6 +111,7 @@ export function visibleTiles(mesh: T.Mesh) {
     let last: Range | undefined
     const ranges = reflected ? lake : main
     const pool = pools[reflected ? 1 : 0]
+    if (profile) point.set(profile.eye.x, profile.eye.y, profile.eye.z)
     ranges.length = 0
     let end = 0, group = 0
     for (let i = 0; i < tiles.length; i++) {
@@ -104,8 +123,12 @@ export function visibleTiles(mesh: T.Mesh) {
         }
       }
       const tile = tiles[i]
+      if (profile && tile.depth !== Infinity) {
+        if (tile.start >= source.drawRange.count) break
+        if (tile.box.distanceToPoint(point) > tile.depth! * profile.eye.w + 0.01) continue
+      }
       if (!visible(tile.box)) continue
-      if (!last || tile.start - last.start - last.count > 3072) {
+      if (!last || tile.start - last.start - last.count > (profile ? 2200 : 3072)) {
         last = pool[ranges.length] ??= { start: 0, count: 0, materialIndex: 0 }
         last.start = tile.start
         ranges.push(last)

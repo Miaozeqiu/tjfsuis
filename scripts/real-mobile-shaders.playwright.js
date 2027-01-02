@@ -61,14 +61,19 @@ async page => page.evaluate(async () => {
     const tree = new T.InstancedMesh(geometry, new T.MeshStandardMaterial(), 1)
     tree.material.userData.grove = true
     tree.customDepthMaterial = new T.MeshDepthMaterial({ side: T.DoubleSide, depthPacking: T.RGBADepthPacking })
-    roof.castShadow = tree.castShadow = true
-    scene.add(roof, tree)
+    const stamp = new T.Mesh(geometry, new T.MeshBasicMaterial({ side: T.DoubleSide }))
+    stamp.visible = false
+    stamp.name = 'library-sun'
+    stamp.customDepthMaterial = new T.ShaderMaterial({ side: T.DoubleSide })
+    roof.castShadow = tree.castShadow = stamp.castShadow = true
+    scene.add(roof, tree, stamp)
     await prepare('respawn')
     if (!has(foliage) || !has(facade) || has(hidden)) throw Error('Missing range-dependent material')
-    if (depths.length !== 2 || !depths.includes(tree.customDepthMaterial)) throw Error('Missing shadow variant')
-    const owned = depths.find(m => m !== tree.customDepthMaterial)
+    const borrowed = [tree.customDepthMaterial, stamp.customDepthMaterial]
+    if (depths.length !== 3 || !borrowed.every(m => depths.includes(m))) throw Error('Missing shadow variant')
+    const owned = depths.find(m => !borrowed.includes(m))
     session.abort()
-    if (renderer.properties.has(owned) || !renderer.properties.has(tree.customDepthMaterial))
+    if (renderer.properties.has(owned) || borrowed.some(m => !renderer.properties.has(m)))
       throw Error('Wrong shadow program ownership')
     if (renderer.getRenderTarget() !== live || scene.fog !== fog || scene.children.some(mesh => mesh.parent !== scene))
       throw Error('Scene changed by shader warmup')

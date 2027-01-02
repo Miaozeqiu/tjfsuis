@@ -270,8 +270,8 @@ export class Planting {
       m.oval(u, y + 0.084, z, 0.095, 0.08, 0.1, '#ffbb35', true)
     }
   }
-  finish(m: Model, surface = floorHeight) {
-    m.finishMaps?.branches?.(m.scene, this.sites)
+  finish(m: Model, surface = floorHeight, survey?: import('../real3d/plantingPlan').Survey) {
+    m.finishMaps?.branches?.(m.scene, this.sites, survey)
     const shadow = pattern(128, 128, (c) => {
       const g = c.createRadialGradient(64, 64, 0, 64, 64, 64)
       g.addColorStop(0, m.soft ? 'rgba(49,40,74,.53)' : 'rgba(48,18,50,.59)')

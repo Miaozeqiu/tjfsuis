@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { speedReuse } from './renderPolicy'
+import { shortView, withinView } from './renderPolicy'
 
 // Keep one pre-exposure, world-only HDR and depth sample. Reuse ends
 // at the first displacement, age or frame-count limit.
@@ -12,7 +12,7 @@ const reproject = `
   #endif
   uniform sampler2D colour, depth;
   uniform vec2 dimensions, margin;
-  uniform bool second;
+  uniform bool second, multisampled;
   float readDepth(vec2 uv){return textureLod(depth,uv,0.).r;}
   void main(){
     if(!second){
@@ -67,7 +67,10 @@ const reproject = `
     float dz=(farClip.z-zp*farClip.w)/(zp*col.w-col.z);
     gl_FragDepth=clamp(1.+.5*dz,0.,1.);
     vec2 sub=mix(f,f*f*(3.-2.*f),.5);
-    vec2 sampleAt=mix(sub,step(vec2(.5),f),.75*(1.-weight));
+    // The resolved colour already contains the fractional coverage
+    // of a rail or window bar. Snapping it to the nearest depth texel
+    // would put the stair step back on every reused frame.
+    vec2 sampleAt=multisampled?sub:mix(sub,step(vec2(.5),f),.75*(1.-weight));
     vec2 pixel=(floor(p)+.5+sampleAt)/grid;
     vec3 center=textureLod(colour,pixel,0.).rgb;
     vec3 left=textureLod(colour,pixel-vec2(1./grid.x,0.),0.).rgb;
@@ -81,7 +84,8 @@ const reproject = `
     // and glass that invents a new reflecting surface at the join.
     ivec2 texel=ivec2(clamp(floor(pixel*grid),vec2(0.),grid-1.));
     float roughness=texelFetch(colour,texel,0).a;
-    gl_FragColor=vec4(max(vec3(0.),center+clamp(.50*high,-.32*center,.47*center)),roughness);
+    float sharpen=multisampled?.32:.50;
+    gl_FragColor=vec4(max(vec3(0.),center+clamp(sharpen*high,-.32*center,.47*center)),roughness);
   }
 `
 
@@ -122,10 +126,24 @@ export function handheldMotion() {
 const fineDetail =
   /^foliage-.*-lod[01]$|^shoot-tips-|^willow-strands|^blossom-shoots-|^lawn-|^bark-.*-lod0$|^arbour-leaves$|^hedge-shoots$|^lotus-(flowers|leaves)$|^shrub-sprigs$|^plaza-flowers$|^basket-(cord|supports|glass)|^cut-kerbs$/
 
-// Keep the fabric, thin canopy members and the sign in the same pass.
+// Keep open timberwork and the fabric, ribs and sign at the south gate live.
 // A single depth layer can't represent the sky visible through the ribs.
 export function movingDetail(name: string, handheld: boolean) {
-  return fineDetail.test(name) || (!handheld && name.startsWith('south-'))
+  return fineDetail.test(name) ||
+    (!handheld && (name.startsWith('south-') || name === 'lake-timber'))
+}
+
+// Keep the full row live when any of its leaves can move appreciably
+// against the background. Decide once per capture, before hiding the
+// foreground. The decision must not flip on a reused frame.
+function nearShoots(batch: T.InstancedMesh, eye: T.Vector3, focal: number) {
+  const range = Math.max(22, focal * .065)
+  const data = batch.instanceMatrix.array
+  for (let i = 12; i < batch.count * 16; i += 16) {
+    if ((data[i] - eye.x) ** 2 + (data[i + 1] - eye.y) ** 2 + (data[i + 2] - eye.z) ** 2 < range * range)
+      return true
+  }
+  return false
 }
 
 // Draw the complete reveal, glazing and mullions together. Reusing one
@@ -138,13 +156,19 @@ export function landscapeShift(handheld = false) {
   // Work in whole derivative quads. A capture keeps the native spacing,
   // with some of its horizontal margin shifted into the turn. Reserve the
   // old walking margin behind us as well, for parallax and a quick reversal.
-  const padX = (h: number) => Math.ceil(h * (handheld ? 0.011 : 0.032)) * 2
-  const padY = (h: number) => Math.ceil(h * (handheld ? 0.008 : 0.024)) * 2
+  const padX = (h: number) => Math.ceil(h * (handheld ? 0.011 : 0.035)) * 2
+  const padY = (h: number) => Math.ceil(h * (handheld ? 0.008 : 0.029)) * 2
   let pan = 0
-  function widenLens(view: T.Matrix4, width: number, height: number) {
-    const w = width + 2 * padX(height)
+  let insetX = 0, insetY = 0
+  function widenLens(view: T.Matrix4, width: number, height: number, culling = false) {
+    // A straight run only writes the middle of the padded target. Cull
+    // to the scissor plus a texel on each side. Keep the actual projection
+    // and reprojection matrices on the full, unmodified sampling grid.
+    const x = culling ? Math.max(0, insetX - 1) : 0
+    const y = culling ? Math.max(0, insetY - 1) : 0
+    const w = width + 2 * (padX(height) - x)
     const sx = width / w
-    const sy = height / (height + 2 * padY(height))
+    const sy = height / (height + 2 * (padY(height) - y))
     const lens = view.elements
     lens[0] *= sx
     lens[8] = lens[8] * sx + (2 * pan) / w
@@ -159,6 +183,7 @@ export function landscapeShift(handheld = false) {
   const margin = { value: new T.Vector2() }
   const dimensions = { value: new T.Vector2() }
   const second = { value: false }
+  const multisampled = { value: false }
   const earlier = { value: new T.Matrix4() }
   const material = new T.ShaderMaterial({
     name: 'MovingLandscape',
@@ -169,6 +194,7 @@ export function landscapeShift(handheld = false) {
       dimensions,
       margin,
       second,
+      multisampled,
       earlier,
     },
     depthFunc: T.AlwaysDepth,
@@ -190,11 +216,16 @@ export function landscapeShift(handheld = false) {
   // The far part of a view transforms projectively. All four corners
   // must lie inside the old lens, with three texels for jitter and filtering.
   function covered(camera: T.PerspectiveCamera) {
-    test.multiplyMatrices(camera.matrixWorld, camera.projectionMatrixInverse)
-    test.premultiply(previous)
+    test.multiplyMatrices(previous, camera.matrixWorld)
     const a = test.elements
-    const maxX = 1 - 6 / frame.width
-    const maxY = 1 - 6 / frame.height
+    const maxX = 1 - (6 + 2 * insetX) / frame.width
+    const maxY = 1 - (6 + 2 * insetY) / frame.height
+    // A straight capture can leave the outer band untouched. Require the
+    // projected eye as well as all four far corners inside the drawn area:
+    // every point along a ray then stays inside, including the near probe.
+    if ((insetX || insetY) && (a[15] <= 0 || Math.abs(a[12]) > a[15] * maxX || Math.abs(a[13]) > a[15] * maxY))
+      return false
+    test.multiply(camera.projectionMatrixInverse)
     for (let y = -1; y <= 1; y += 2) {
       for (let x = -1; x <= 1; x += 2) {
         const u = a[0] * x + a[4] * y + a[8] + a[12]
@@ -211,6 +242,9 @@ export function landscapeShift(handheld = false) {
     inverse = new T.Matrix4()
   const eye = new T.Vector3(),
     facing = new T.Quaternion()
+  // projection is saved during draw and includes reconstruction jitter.
+  // Compare the optical centre before jitter on the two real cameras.
+  const centre = new T.Vector2()
   let then = -Infinity,
     now = -Infinity
   const lights: T.Object3D[] = []
@@ -218,32 +252,41 @@ export function landscapeShift(handheld = false) {
   // can fill the gap between two thin blades, or leave a basket net
   // behind after its pole is already in the new camera.
   const thin: T.Object3D[] = []
+  const facades: T.Object3D[] = []
+  const shoots: T.InstancedMesh[] = []
+  let permanent = 0
   const front: T.Object3D[] = []
   let saved: T.Scene | undefined
+  let lastShift = false
   let remaining = 0,
     childCount = 0
   function collect(world: T.Scene) {
-    thin.length = 0
+    thin.length = facades.length = shoots.length = 0
+    function add(mesh: T.Object3D) {
+      if (mesh instanceof T.InstancedMesh && /^(arbour-leaves|foliage-\d+-lod1)$/.test(mesh.name)) shoots.push(mesh)
+      else if (movingDetail(mesh.name, handheld)) thin.push(mesh)
+    }
     // The walking culler draws its own InstancedMesh copies inside
     // a container. Include the copies as well as the originals.
     for (const child of world.children) {
-      if (movingDetail(child.name, handheld)) thin.push(child)
-      else if (liveOpenings(child, handheld)) thin.push(...child.children)
+      if (liveOpenings(child, handheld)) facades.push(child)
       else if (child.userData.walkingBatches)
-        for (const view of child.children) {
-          if (movingDetail(view.name, handheld)) thin.push(view)
-        }
+        for (const view of child.children) add(view)
+      else add(child)
     }
+    permanent = thin.length
     saved = world
     childCount = world.children.length
   }
   return {
     material,
+    get lastShift() { return lastShift },
     widenLens,
     // Preserve physical size at stop/start. A fixed view uses only the
     // lower-left native rectangle, with zero offset for texelFetch.
     still(width: number, height: number) {
       then = -Infinity
+      frame.scissorTest = false
       frame.setSize(width + padX(height) * 2, height + padY(height) * 2)
       frame.viewport.set(0, 0, width, height)
       return frame
@@ -258,9 +301,12 @@ export function landscapeShift(handheld = false) {
       world: T.Scene,
       camera: T.PerspectiveCamera,
       output: T.WebGLRenderTarget,
-      fast: boolean,
+      limit = shortView,
+      sampledAt?: number,
+      samples = 0,
     ) {
-      now = performance.now()
+      const last = now
+      now = handheld ? performance.now() : sampledAt ?? performance.now()
       if (saved !== world || childCount !== world.children.length) {
         then = -Infinity
         collect(world)
@@ -268,35 +314,49 @@ export function landscapeShift(handheld = false) {
       const { width, height } = output
       const compact = !handheld && output.texture.type === T.UnsignedInt101111Type
       const type = compact ? T.UnsignedInt101111Type : T.HalfFloatType
-      if (type !== frame.texture.type) {
+      // Changing the sample count also changes the renderbuffers.
+      // Invalidate before testing reuse, even at identical dimensions.
+      if (type !== frame.texture.type || samples !== frame.samples) {
         frame.dispose()
+        frame.samples = samples
+        multisampled.value = samples > 1
         frame.texture.type = type
         frame.texture.format = compact ? T.RGBFormat : T.RGBAFormat
         then = -Infinity
       }
+      const p = camera.projectionMatrix.elements
       second.value =
         remaining > 0 &&
-        now > then &&
-        now - then < (fast ? speedReuse.ms : 26) &&
+        withinView(camera, eye, now - then, handheld ? shortView : limit) &&
         !renderer.shadowMap.needsUpdate &&
         width === dimensions.value.x &&
         height === dimensions.value.y &&
         Math.abs(facing.dot(camera.quaternion)) > (handheld ? 0.999984 : 0.99945) &&
-        eye.distanceToSquared(camera.position) < (fast ? speedReuse.distanceSq : 0.017) &&
-        camera.projectionMatrix.elements[10] === projection.elements[10] &&
-        camera.projectionMatrix.elements[14] === projection.elements[14] &&
-        camera.projectionMatrix.elements[0] === projection.elements[0] &&
-        camera.projectionMatrix.elements[5] === projection.elements[5]
+        p[10] === projection.elements[10] && p[14] === projection.elements[14] &&
+        p[0] === projection.elements[0] && p[5] === projection.elements[5] &&
+        p[8] === centre.x && p[9] === centre.y
       if (!handheld) {
         if (second.value && !covered(camera)) second.value = false
         if (!second.value) {
           right.set(1, 0, 0).applyQuaternion(facing)
           aim.set(0, 0, -1).applyQuaternion(camera.quaternion)
           const yaw = right.dot(aim)
-          const reserve = Math.ceil(height * 0.011) * 2
+          // Bias the band further into a sustained turn. A 74-degree
+          // vertical lens at 30 Hz can otherwise miss by just a few pixels.
+          const reserve = Math.ceil(height * (Math.abs(yaw) > 0.045 ? 0.004 : 0.011)) * 2
           pan = Math.abs(yaw) > 0.009 ? Math.sign(yaw) * (padX(height) - reserve) : 0
+          const dx = camera.position.x - eye.x, dz = camera.position.z - eye.z
+          const ahead = aim.x * dx + aim.z * dz
+          const straight = then > -Infinity && !pan && Math.abs(facing.dot(camera.quaternion)) > 0.99998 &&
+            ahead > 0 && ahead * ahead > 0.82 * eye.distanceToSquared(camera.position)
+          insetX = straight ? Math.max(0, padX(height) - reserve) : 0
+          insetY = straight ? Math.max(0, padY(height) - reserve) : 0
         }
       }
+      // Schedule optional mirror work only on the last expected reuse.
+      // This prediction cannot grant an extra frame of background reuse.
+      lastShift = second.value && (remaining === 1 || now - then + (now - last) >= limit.approachMs)
+      if (!second.value) centre.set(p[8], p[9])
       return second.value
     },
     draw(
@@ -308,6 +368,14 @@ export function landscapeShift(handheld = false) {
       fast: boolean,
     ) {
       front.length = 0
+      // A whole elevation belongs to one layer for the lifetime of a
+      // capture, including when the eye moves across a projected threshold.
+      if (!second.value) {
+        thin.length = permanent
+        for (const group of facades) if (!group.userData.cacheFacade) thin.push(...group.children)
+        const focal = output.height * camera.projectionMatrix.elements[5] * .5
+        for (const mesh of shoots) if (mesh.visible && nearShoots(mesh, camera.position, focal)) thin.push(mesh)
+      }
       for (const mesh of thin) if (mesh.visible && mesh.parent?.visible) front.push(mesh)
       const { width, height } = output
       if (second.value) {
@@ -326,6 +394,8 @@ export function landscapeShift(handheld = false) {
         margin.value.set(x - pan, y)
         frame.setSize(width + x * 2, height + y * 2)
         frame.viewport.set(0, 0, frame.width, frame.height)
+        frame.scissorTest = !!(insetX || insetY)
+        if (frame.scissorTest) frame.scissor.set(insetX, insetY, frame.width - 2 * insetX, frame.height - 2 * insetY)
         try {
           then = -Infinity
           for (const part of front) part.visible = false
@@ -344,7 +414,7 @@ export function landscapeShift(handheld = false) {
         lights.length = 0
         for (const child of world.children) if ((child as T.Light).isLight) lights.push(child)
         // Additional reuse is bounded by total displacement and age.
-        // At 60 Hz this means one previous view, or two in speed mode.
+        // Never reproject a reconstructed frame, even on a long stride.
         remaining = fast ? 3 : 2
         then = now
       }
@@ -366,7 +436,7 @@ export function landscapeShift(handheld = false) {
       then = -Infinity
       frame.setSize(1, 1)
       saved = undefined
-      front.length = thin.length = lights.length = 0
+      front.length = thin.length = lights.length = facades.length = shoots.length = 0
     },
     dispose() {
       material.dispose()

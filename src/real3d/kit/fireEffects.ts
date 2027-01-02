@@ -121,7 +121,7 @@ export async function fireEffects(model: T.Group, casings: (T.Mesh | undefined)[
       born: -Infinity,
       seed: 0,
       size: 0,
-      ejects: true,
+      shellBorn: -Infinity,
       silenced: false,
       electric: false,
       socket: slots[0]!.muzzle,
@@ -137,16 +137,17 @@ export async function fireEffects(model: T.Group, casings: (T.Mesh | undefined)[
     previous: Shot | undefined,
     owner: Strafe | undefined
   let current: (typeof pool)[number] | undefined
+  let pendingEject: T.Object3D | undefined
   let scrape: Swing | undefined
   function clear() {
     for (const p of pool) {
       dust.age(p.index, -1)
-      p.born = -Infinity
+      p.born = p.shellBorn = -Infinity
       p.smoke.visible = p.shell.visible = false
     }
     flash.visible = dust.mesh.visible = false
     light.intensity = 0
-    scrape = current = owner = previous = undefined
+    pendingEject = scrape = current = owner = previous = undefined
   }
   function step(
     w: Strafe,
@@ -194,13 +195,15 @@ export async function fireEffects(model: T.Group, casings: (T.Mesh | undefined)[
           ? stock.muzzle
           : ((left || silenced) && model.getObjectByName(prefix + 'muzzle_flash2')) ||
             model.getObjectByName(prefix + 'muzzle_flash')
-      const eject =
-        w.weaponId < 3 ? stock.eject : model.getObjectByName(prefix + (left ? 'shell_eject2' : 'shell_eject'))
       if (!muzzle) return
       const p = (current = pool[next]!)
       next = (next + 1) % pool.length
       p.socket = muzzle
-      p.ejects = !!eject
+      pendingEject =
+        w.weaponId < 3 ? stock.eject : model.getObjectByName(prefix + (left ? 'shell_eject2' : 'shell_eject'))
+      p.shellBorn = -Infinity
+      p.shell.geometry = mesh.geometry
+      p.shell.material = mesh.material
       p.silenced = silenced
       p.electric = electric
       p.born = now
@@ -209,46 +212,49 @@ export async function fireEffects(model: T.Group, casings: (T.Mesh | undefined)[
       p.size = (silenced ? 5 : electric ? 10 : rifle ? 19 : 15) * (0.91 + p.seed * 0.18)
       p.basis.copy(world.quaternion)
       muzzle.getWorldPosition(p.origin)
-      if (eject) {
-        eject.getWorldPosition(p.vent)
-        // The casing emitters use local X along shell_eject, Z up and
-        // gravity -600. Convert source lengths into the hand layer's cm.
-        const speed = rifle ? 200 + 50 * p.seed : 250 + 30 * p.seed
-        p.velocity
-          .fromArray(eject.userData.direction)
-          .transformDirection(eject.matrixWorld)
-          .multiplyScalar(speed * 2.54)
-        p.velocity.y += (50 + 25 * p.seed) * 2.54
-        p.shell.geometry = mesh.geometry
-        p.shell.material = mesh.material
-      }
       flash.rotation.z = p.seed * Math.PI * 2
     }
     if (!current) return
+    // Bolt rifles eject after the muzzle plume is gone. Sample the animated
+    // socket and camera at that clip event, including any turn since the shot.
+    if (pendingEject && w.seconds >= (w.spec.bolt?.ejectAt ?? 0)) {
+      const p = current
+      p.shellBorn = now
+      p.basis.copy(world.quaternion)
+      pendingEject.getWorldPosition(p.vent)
+      // The casing emitters use local X along shell_eject, Z up and
+      // gravity -600. Convert source lengths into the hand layer's cm.
+      const speed = w.slot === 0 ? 200 + 50 * p.seed : 250 + 30 * p.seed
+      p.velocity
+        .fromArray(pendingEject.userData.direction)
+        .transformDirection(pendingEject.matrixWorld)
+        .multiplyScalar(speed * 2.54)
+      p.velocity.y += (50 + 25 * p.seed) * 2.54
+      pendingEject = undefined
+    }
     flash.visible = false
     light.intensity = 0
     inverse.copy(world.quaternion).invert()
     for (const p of pool) {
       const age = Math.max(0, now - p.born) / 1000
+      const shellAge = Math.max(0, now - p.shellBorn) / 1000
       dust.age(p.index, Math.min(1, age / 0.34))
-      if (age >= 0.39) {
-        p.shell.visible = p.smoke.visible = false
-        continue
-      }
+      const { shell, smoke, seed, size } = p
+      shell.visible = shellAge < 0.118
+      smoke.visible = !p.electric && age > 0 && age < 0.39
+      if (age >= 0.39 && !shell.visible) continue
       // Keep released particles in their original direction as the player turns.
       turn.multiplyQuaternions(inverse, p.basis)
-      const { shell, smoke, seed, size } = p
-      shell.visible = p.ejects && age < 0.118
       if (shell.visible) {
-        const t = age + 0.006
+        const t = shellAge + 0.006
         shell.position.copy(p.vent).addScaledVector(p.velocity, t)
         shell.position.y -= 762 * t * t
         shell.position.applyQuaternion(turn)
         shell.rotation.set(1.35 + 54 * t, seed * 2 + 26 * t, 33 * t)
         shell.quaternion.premultiply(turn)
       }
+      if (age >= 0.39) continue
       const life = age / 0.39
-      smoke.visible = !p.electric && age > 0
       smoke.position.copy(p.origin)
       smoke.position.y += 10 * life
       smoke.position.z -= 14 * life

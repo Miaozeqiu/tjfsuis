@@ -40,6 +40,7 @@ import { buildings } from './campus'
 import { ground, top, left } from './ground'
 import { garden } from './park'
 import { Paths, places as binhaiPlaces, type View } from './routes'
+import { jumpsOnWheel, type WheelJump } from './wheelJump'
 const rad = pi / 180
 const clamp = T.MathUtils.clamp
 export type CampusPlan = ReturnType<ReturnType<typeof start>['plan']>
@@ -69,6 +70,7 @@ export type State = {
   throwable?: boolean
   alternate?: string
   scoped?: number
+  cyclingBolt?: boolean
   burst?: boolean
   cooldown?: number
   primed?: boolean
@@ -76,7 +78,7 @@ export type State = {
   velocity?: number
   hops?: number
   manualHop?: boolean
-  wheelJump?: boolean
+  wheelJump?: WheelJump
   quiet?: boolean
   reloading?: boolean
   reloadable?: boolean
@@ -373,6 +375,7 @@ export function start(
     state.loadout = state.cs2 ? walker.match.equipped : undefined
     state.weaponId = walker.match.weaponId
     state.scoped = state.cs2 ? walker.match.scope : 0
+    state.cyclingBolt = state.cs2 && walker.match.cyclingBolt
     state.alternate = state.cs2 ? walker.match.alternate : undefined
     state.burst = walker.match.bursts.has(walker.match.weaponId)
     state.cooldown = walker.match.cooldownLeft
@@ -994,7 +997,7 @@ export function start(
         deathAge,
         state.graphics,
         !rippling && !updateShadow && !water?.pending ? actors : undefined,
-        water?.nearby,
+        water,
       )
       if (preparing) return preparing
       if (!photo.clouds.opaque) water?.observe(renderer, camera, photo.sceneDepth, photo.sampleShift)
@@ -1746,19 +1749,25 @@ export function start(
   canvas.addEventListener(
     'wheel',
     (e) => {
+      if (state.paused || e.defaultPrevented) return
       e.preventDefault()
-      if (state.paused) return
       if (state.tactical) {
-        // A trackpad flick can send inertial ticks for longer than a swap.
-        if (!e.ctrlKey && e.deltaY) {
-          if (state.cs2 && state.wheelJump && e.deltaY > 0) {
-            if (path.length || state.auto) stopRoute()
-            walker?.motion.jump('tap', Math.max(0, e.timeStamp - lastTime) / 1000)
-            return
-          }
-          if (e.timeStamp - lastWheel > 150) footAction(state.cs2 ? (e.deltaY > 0 ? 'next' : 'previous') : 'swap')
-          lastWheel = e.timeStamp
+        if (!walker || !state.walking || play?.blocked || document.hidden) return
+        if (e.metaKey || !e.deltaY || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return
+        const direction = e.deltaY > 0 ? 'down' : 'up'
+        // Each notch is a separate tap. The swap cooldown would discard
+        // inputs near touchdown, and a tap must not release a held Space.
+        if (state.cs2 && jumpsOnWheel(state.wheelJump, direction)) {
+          // Pinch gestures set ctrlKey without pressing the crouch key.
+          if (e.ctrlKey && !keys.has('ControlLeft') && !keys.has('ControlRight')) return
+          if (path.length || state.auto) stopRoute()
+          walker.motion.jump('tap', Math.max(0, e.timeStamp - lastTime) / 1000)
+          return
         }
+        if (e.ctrlKey) return
+        // A trackpad flick can send inertial ticks for longer than a swap.
+        if (e.timeStamp - lastWheel > 150) footAction(state.cs2 ? (direction === 'down' ? 'next' : 'previous') : 'swap')
+        lastWheel = e.timeStamp
         return
       }
       zoom(Math.exp(clamp(e.deltaY, -120, 120) * 0.0018))

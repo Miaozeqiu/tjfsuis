@@ -17,6 +17,7 @@ const firstPerson = process.argv.includes('--first-person')
       'real-firing-clock',
       ...effects,
       'real-motion-depth',
+      'real-motion-bounds',
       'real-handheld',
       'real-weapon-actions',
       'real-inspect',
@@ -40,18 +41,22 @@ const defaults = process.argv.includes('--campus')
   : process.argv.includes('--effects') ? effects
   : firstPerson.length ? firstPerson : ['real-water', 'real-water-optics', 'real-water-input']
 const mobile = process.argv.includes('--mobile')
-const fixtures = mobile ? ['real-mobile', 'real-mobile-recovery', 'real-mobile-low', 'real-mobile-shaders'] : process.argv.includes('--landscape')
+const fixtures = mobile ? ['real-mobile', 'real-mobile-recovery', 'real-mobile-low', 'real-mobile-shaders', 'real-canopy-shadow'] : process.argv.includes('--landscape')
   ? [
       'real-landscape',
       'real-lawn',
       'real-hedges',
       'real-foliage',
       'real-canopy',
+      'real-canopy-shadow',
+      'real-facade-lod',
       'real-sycamore',
       'real-grove-light',
+      'real-reflection-bounds',
       'real-reconstruction',
       'real-motion-layers',
       'real-frame-budget',
+      'real-campus-aa',
       'real-motion-targets',
       'real-lower-lens',
       'real-field-layer',

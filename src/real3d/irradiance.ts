@@ -1,5 +1,7 @@
 import * as T from 'three'
+import { lightAssetUrl } from '../assetUrl'
 import { canopyShadow } from './branchlets'
+import { canopyProjection } from './canopyAtlas'
 import { groveIrradiance } from './groveLight'
 import { softSun } from './lighting'
 import { panelAtlas, reflectionAtlas, surfaceAtlas } from './lightAtlas'
@@ -154,6 +156,10 @@ export function bakeSky(
       pixels.subarray(nx * nz * skyLayers * 4),
       nx,
     )
+  return skyTexture(pixels, depth)
+}
+
+function skyTexture(pixels: Uint8Array, depth: number) {
   const volume = new T.Data3DTexture(pixels, nx, nz, depth)
   volume.format = T.RGBAFormat
   volume.magFilter = volume.minFilter = T.LinearFilter
@@ -188,30 +194,107 @@ export function bakeHorizon(height: Float32Array, sun: T.Vector3) {
         }
       }
   }
+  return horizonTexture(pixels)
+}
+
+function horizonTexture(pixels: Uint8Array) {
   const map = new T.DataTexture(pixels, width, length, T.RedFormat)
   map.magFilter = map.minFilter = T.LinearFilter
   map.needsUpdate = true
   return map
 }
 
+// The outer sun field, sky lobes and courtyard bounce depend on this
+// raster, not on the player's eye. Keep the exact original texture layouts
+// so the surface atlas can still append its pages without a conversion.
+const horizonBytes = width * length
+const volumeBytes = nx * nz * (skyLayers + 1) * 4
+export const skyFileBytes = 8 + horizonBytes + volumeBytes
+export const skyMagic = 0x31594b53 // SKY1
+
+export async function readCampusSky(signal: AbortSignal) {
+  if (typeof DecompressionStream === 'undefined') return
+  const file = await fetch(lightAssetUrl('binhai-sky-v1.bin'), { signal })
+  if (!file.ok || !file.body) return
+  const reader = file.body.pipeThrough(new DecompressionStream('gzip')).getReader()
+  const bytes = new Uint8Array(skyFileBytes)
+  let cursor = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return cursor === bytes.length ? bytes : undefined
+    if (cursor + value.length > bytes.length) {
+      await reader.cancel()
+      return
+    }
+    bytes.set(value, cursor)
+    cursor += value.length
+  }
+}
+
+function skyKey(height: Float32Array, sun: T.Vector3) {
+  // Compare the actual inputs, including trees selected by the scene.
+  // A different map revision must not inherit old building shadows.
+  const data = new Uint32Array(height.buffer, height.byteOffset, height.length)
+  let key = 2166136261
+  for (let i = 0; i < data.length; i++) key = Math.imul(key ^ data[i]!, 16777619)
+  for (const v of new Uint32Array(new Float32Array(sun.toArray()).buffer)) key = Math.imul(key ^ v, 16777619)
+  return key >>> 0
+}
+
+export function campusSky(blocks: Footprint[], sites: TreeSite[], sun: T.Vector3, binhai: boolean, page?: Uint8Array) {
+  const height = raster(blocks, sites)
+  const key = binhai ? skyKey(height, sun) : 0
+  if (binhai && page?.byteLength === skyFileBytes) {
+    const header = new DataView(page.buffer, page.byteOffset, 8)
+    if (header.getUint32(0, true) === skyMagic && header.getUint32(4, true) === key) {
+      const horizon = horizonTexture(page.subarray(8, 8 + horizonBytes))
+      const volume = skyTexture(page.subarray(8 + horizonBytes), skyLayers + 1)
+      return { horizon, volume, key, cached: true }
+    }
+  }
+  const horizon = bakeHorizon(height, sun)
+  const volume = bakeSky(blocks, sites, sun, height, { binhai, horizon })
+  return { horizon, volume, key, cached: false }
+}
+
 // Both fields use the same sun direction. Crossfade visibility in light
 // space before direct BRDF evaluation so indirect light is never shadowed twice.
 const distantShadow = `
   uniform sampler2D outerShade;
-  float campusSun(float nearSun,vec4 location,vec3 viewPos,vec3 normalVS,vec2 baked){
+  #ifdef CROWN_PAGES
+    ${canopyProjection}
+  #endif
+  float campusWeight(vec4 location){
     vec2 edge=min(location.xy,1.-location.xy);
     float nearWeight=smoothstep(.008,.09,min(edge.x,edge.y))
       *smoothstep(0.,.06,min(location.z,1.-location.z));
+    #ifdef CROWN_PAGES
+      vec2 fromEye=abs(location.xy-crownFocus.xy);
+      nearWeight*=1.-crownFocus.z*smoothstep(.245,.336,max(fromEye.x,fromEye.y));
+    #endif
+    return nearWeight;
+  }
+  float campusSun(float nearSun,vec4 location,vec3 viewPos,vec3 normalVS,vec2 baked){
+    float nearWeight=campusWeight(location);
     if(nearWeight>=1.)return nearSun;
-    vec3 p=cameraPosition+(normalVS*1.12-viewPos)*mat3(viewMatrix);
+    vec3 world=cameraPosition-viewPos*mat3(viewMatrix);
+    vec3 p=world+normalVS*mat3(viewMatrix)*1.12;
     vec2 uv=(p.xz-vec2(${ox - margin}.,${oz - margin}.))/vec2(${width}.,${length}.);
     vec2 bounds=min(uv,1.-uv);
     float inside=smoothstep(0.,.026,min(bounds.x,bounds.y));
-    float top=texture2D(outerShade,uv).r*63.75;
+    #ifdef CROWN_PAGES
+      vec2 invSize=1./vec2(textureSize(outerShade,0));
+      uv=clamp(uv*vec2(${width}.,${length}.),vec2(.5),vec2(${width - 0.5},${length - 0.5}))*invSize;
+    #endif
+    float top=textureLod(outerShade,uv,0.).r*63.75;
     float farSun=1.-.91*inside*smoothstep(.15,1.92,top-p.y);
-    // The near map includes moving leaves and fine geometry. Hand off to
-    // the precomputed visibility once, instead of darkening it twice.
-    return mix(mix(farSun,baked.x,baked.y),nearSun,nearWeight);
+    farSun=mix(farSun,baked.x,baked.y);
+    #ifdef CROWN_PAGES
+      // The building charts and the bare masonry horizon exclude trees.
+      // The near map includes them. Attenuate only the far contribution.
+      if(crownRate>0.)farSun*=1.-treeShade(world,invSize);
+    #endif
+    return mix(farSun,nearSun,nearWeight);
   }
 `
 const direct = T.ShaderChunk.lights_fragment_begin.replace(
@@ -366,6 +449,7 @@ export function applySky(
   field?: T.IUniform<T.Data3DTexture>,
   panels = false,
   vegetation?: { field?: T.Data3DTexture; wind: T.IUniform<T.Vector4> },
+  bounds?: { sampler: T.IUniform<T.Texture>; ready: T.IUniform<boolean> },
 ) {
   if (!(material instanceof T.MeshStandardMaterial || material instanceof T.MeshLambertMaterial)) return
   const ground = volume.image.depth > skyLayers
@@ -375,6 +459,8 @@ export function applySky(
     !!footprint && material instanceof T.MeshStandardMaterial && !material.transparent && !material.alphaTest
   const grove = material.userData.grove ? vegetation?.field : undefined
   const grass = !!footprint && !!vegetation && !!material.userData.sward
+  const cachedSun = outer && (solid || grass) ? bounds : undefined
+  const crowns = outer?.userData.canopy
   const baked = !grove && !!field && !!outer && !material.transparent && !material.alphaTest
   const reflective =
     baked &&
@@ -383,13 +469,15 @@ export function applySky(
   material.customProgramCacheKey = () =>
     key +
     ':sky-volume-' +
-    [binhai, !!outer, solid, ground, baked, reflective, panels, !!grove, !!vegetation, grass].join(':')
+    [binhai, !!outer, solid, ground, baked, reflective, panels, !!grove, !!vegetation, grass, !!cachedSun, !!crowns].join(':')
   material.onBeforeCompile = (shader, renderer) => {
     previous.call(material, shader, renderer)
     if (solid || grass) {
       shader.uniforms.sunFootprint = footprint!
       if (vegetation) shader.uniforms.shadowWind = vegetation.wind
-      const flags = (vegetation ? '#define TREE_SHADE\n' : '') + (grass ? '#define GRASS_SHADE\n' : '')
+      if (cachedSun) shader.uniforms.sunBoundsReady = cachedSun.ready
+      const flags = (cachedSun ? '#define CACHED_SUN\n' : '') +
+        (vegetation ? '#define TREE_SHADE\n' : '') + (grass ? '#define GRASS_SHADE\n' : '')
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <shadowmap_pars_fragment>',
         '#include <shadowmap_pars_fragment>\n' + flags + softSun,
@@ -401,7 +489,13 @@ export function applySky(
         )
     }
     if (outer) {
-      shader.uniforms.outerShade = { value: outer }
+      shader.uniforms.outerShade = cachedSun?.sampler ?? { value: outer }
+      if (crowns) {
+        shader.uniforms.crownRight = { value: crowns.right }
+        shader.uniforms.crownUp = { value: crowns.up }
+        shader.uniforms.crownRate = crowns.rate
+        shader.uniforms.crownFocus = { value: crowns.focus }
+      }
       const leaves = !!shader.uniforms.canopySun
       if (leaves)
         shader.fragmentShader = shader.fragmentShader.replace(
@@ -411,6 +505,7 @@ export function applySky(
       const filter = solid || grass ? 'campusDisc' : leaves ? 'leafShadow' : 'getShadow'
 
       shader.fragmentShader =
+        (crowns ? '#define CROWN_PAGES\n' : '') +
         distantShadow +
         shader.fragmentShader.replace(
           '#include <lights_fragment_begin>',

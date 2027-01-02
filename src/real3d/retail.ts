@@ -333,8 +333,8 @@ export function retail(maps: Maps, mirror: WindowMirror) {
       decals.finish(scene)
       stockroom.finish(scene)
     },
-    update(camera: T.Camera) {
-      section.update(camera)
+    update(camera: T.Camera, height?: number) {
+      section.update(camera, height)
       stockroom.update(camera)
     },
   }

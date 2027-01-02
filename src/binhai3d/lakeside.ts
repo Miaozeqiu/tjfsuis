@@ -273,10 +273,16 @@ export function lakeside(m: Model) {
     )
   }
   m.boxBatch = oldBatch
+  // One depth layer cannot show both a thin post and the far bank.
+  // Tag the original box and post cells for live drawing without splitting
+  // the batches or changing depth ties in native views.
+  const previous = m.liveBatchName
+  if (m.finishMaps && !m.budget) m.liveBatchName = 'lake-timber'
   footbridge(m, bridges[0])
   footbridge(m, jetty)
   terrace(m)
   pavilion(m)
+  m.liveBatchName = previous
   lotus(m)
 }
 

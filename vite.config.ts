@@ -21,7 +21,8 @@ function kitFile(dir: string, name: string) {
 // Rebuild the cache key when geometry or lighting changes under that format.
 function lightRevisions() {
   const revisions: Record<string, string> = {}
-  for (const name of ['binhai-light-v1.bin', 'binhai-grove-v1.bin']) {
+  for (const name of ['binhai-light-v1.bin', 'binhai-grove-v1.bin', 'binhai-sky-v1.bin',
+    'binhai-canopy-v1.bin', 'binhai-canopy-small-v1.bin']) {
     const file = path.join(root, 'public/game/real', name)
     if (existsSync(file)) revisions[name] = createHash('sha256').update(readFileSync(file)).digest('hex').slice(0, 12)
   }

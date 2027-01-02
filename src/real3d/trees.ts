@@ -1,10 +1,12 @@
 import type { MobileBudget } from './mobile'
 import type { RenderProfile } from './renderPolicy'
 import * as T from 'three'
+import { crownCards } from './crownCards'
 import { barkRelief } from './bark'
 import { branchMaterial, branchUv, shootOutline } from './branchlets'
 import { leafTips, tipMaterial } from './leafTips'
 import { formTree, smoothLeader } from './treeForm'
+import { sunTrees } from './sunTrees'
 import { markLeafDepth } from './treeShade'
 import { shootExposure } from './shootExposure'
 import { stepPath } from '../campus/lakeWalk'
@@ -130,15 +132,21 @@ function shoots(
     indices.push(first, first + 1, first + 2, first, first + 2, first + 3)
   }
   const g = new T.BufferGeometry()
-  for (const [name, arr] of Object.entries({ position: positions, normal: normals, uv, color: colors }))
-    g.setAttribute(name, new T.Float32BufferAttribute(arr, name === 'uv' ? 2 : 3))
+  g.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
   if (nested) {
-    g.setAttribute('span', new T.Float32BufferAttribute(frames, 4))
+    // Keep sockets and shape in full precision. Half precision represents
+    // every sheet ID and every 0, .5 and 1 UV on the shadow mesh exactly.
+    const half = (values: number[], size: number) =>
+      new T.Float16BufferAttribute(Uint16Array.from(values, T.DataUtils.toHalfFloat), size)
+    g.setAttribute('normal', new T.BufferAttribute(Int16Array.from(normals, n => Math.round(n * 32767)), 3, true))
+    g.setAttribute('color', half(colors, 3))
+    g.setAttribute('uv', half(uv, 2))
+    g.setAttribute('span', half(frames, 4))
     g.setAttribute('skyAccess', new T.Uint8BufferAttribute(access, 1, true))
     // Bound the widest possible cover at this level, not only the rest
     // position. This also covers the stem while the shoot is growing.
     const bounds = new T.Box3()
-    const scale = [1.2, 1.87, 3.07][level]
+    const scale = [1.2, 1.87, 4.0][level]
     for (let i = 0; i < anchors.length / 4; i++) {
       base.fromArray(anchors, i * 4)
       pos
@@ -150,6 +158,10 @@ function shoots(
       bounds.expandByPoint(pos)
     }
     g.boundingBox = bounds.expandByScalar(0.026)
+  } else {
+    g.setAttribute('normal', new T.Float32BufferAttribute(normals, 3))
+    g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+    g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
   }
   g.setAttribute('twig', new T.Float32BufferAttribute(anchors, 4))
   g.setIndex(indices)
@@ -304,9 +316,9 @@ function leafMaterial(map: T.Texture, level: number, wind: T.IUniform<number>) {
 
 // Projected scale relative to a 720p / 44 degree reference lens. Take the
 // actual matrix so a zoom and an off-axis window reflection both work.
-function detailScale(view: T.PerspectiveCamera, height: number) {
+function detailScale(lens: number, height: number) {
   return T.MathUtils.clamp(
-    (height * view.projectionMatrix.elements[5] * Math.tan((22 * Math.PI) / 180)) / 720,
+    (height * lens * Math.tan((22 * Math.PI) / 180)) / 720,
     0.55,
     1.65,
   )
@@ -349,7 +361,7 @@ function branchAxes(wood: T.BufferGeometry) {
 // diameter below a few pixels, reuse the original rings and seam vertices,
 // sampling fewer sides around the circumference. Keep all branch endpoints
 // on the same axis as the leaves and use the same indices for depth.
-function stemIndices(wood: T.BufferGeometry, far: boolean) {
+function lightStem(wood: T.BufferGeometry, far: boolean) {
   const ix = wood.index!
   const end = far ? primaryEnd : secondaryEnd
   const indices: number[] = []
@@ -377,7 +389,46 @@ function stemIndices(wood: T.BufferGeometry, far: boolean) {
       }
     }
   }
-  return indices
+  // The reduced index only visits a prefix of this breadth-first mesh.
+  // Don't clone and upload every last twig in both smaller generations.
+  let count = 0
+  for (const i of indices) count = Math.max(count, i + 1)
+  const stem = new T.BufferGeometry()
+  for (const [name, attr] of Object.entries(wood.attributes)) {
+    const data = attr.array.slice(0, count * attr.itemSize)
+    stem.setAttribute(name, new T.BufferAttribute(data, attr.itemSize, attr.normalized))
+  }
+  stem.setIndex(indices)
+  return stem
+}
+
+// Prefer exposed twigs on the outline. Within each neighbourhood keep one
+// fine shoot in three, or one coarse shoot in two. Complementary ranges
+// share both the vertex and the element buffers. The sun always reads the
+// whole coarse index and the high-detail lens submits it as a single draw.
+function shelteredShoots(shell: T.BufferGeometry, coarse: boolean) {
+  const unit = coarse ? 12 : 24
+  const group = unit * (coarse ? 2 : 3)
+  const inner = new T.BufferGeometry()
+  const { skyAccess, twig } = shell.attributes
+  const ix = shell.index!.array
+  const outside: number[] = [], inside: number[] = []
+  const score = (i: number) => skyAccess.getX(i) + 0.26 * twig.getW(i)
+  for (let j = 0; j < ix.length; j += group) {
+    let keep = j
+    for (let k = j + unit; k < Math.min(ix.length, j + group); k += unit)
+      if (score(ix[k]) > score(ix[keep])) keep = k
+    for (let k = j; k < Math.min(ix.length, j + group); k++)
+      (k >= keep && k < keep + unit ? outside : inside).push(ix[k])
+  }
+  for (const [name, attribute] of Object.entries(shell.attributes)) inner.setAttribute(name, attribute)
+  inner.boundingBox = shell.boundingBox
+  ix.set(outside)
+  ix.set(inside, outside.length)
+  inner.setIndex(shell.index)
+  inner.setDrawRange(outside.length, inside.length)
+  shell.setDrawRange(0, outside.length)
+  return inner
 }
 
 // Start/end of each projected detail transition at a reference lens.
@@ -386,8 +437,8 @@ function stemIndices(wood: T.BufferGeometry, far: boolean) {
 const fullRing = [25, 62, 72, 136] as const
 const detailRings = {
   quality:  { crown: fullRing, wood: fullRing },
-  balanced: { crown: fullRing, wood: [10, 26, 33, 60] },
-  speed:    { crown: [20, 47, 59, 107], wood: [10, 22, 27, 49] },
+  balanced: { crown: [21, 53, 60, 110], wood: [10, 26, 33, 60] },
+  speed:    { crown: [18, 44, 54, 96], wood: [10, 22, 27, 49] },
 } as const
 
 const axisHeader = 'attribute vec4 branchAxis; attribute vec2 thinning;\n'
@@ -478,15 +529,19 @@ export function photoTrees(
     previous: Tree[]
     values: Float32Array
     part: number
+    tint: 'leaf' | 'bark' | 'bud'
+    mask?: T.InstancedBufferAttribute
   }>()
+  const projections: ReturnType<typeof sunTrees>[] = []
   const batches: {
     sites: Tree[]
     spread: number
-    tips?: T.InstancedMesh
+    tips: T.InstancedMesh[]
+    meshes: T.InstancedMesh[]
     blades?: T.InstancedMesh
     levels: T.InstancedMesh[][]
   }[] = []
-  function plant(scene: T.Scene, sites: TreeSite[]) {
+  function plant(scene: T.Scene, sites: TreeSite[], survey?: import('./plantingPlan').Survey) {
     const trail = autumn ? stepPath() : null
     const clearance = trail ? document.createElement('canvas').getContext('2d') : null
     if (clearance) clearance.lineWidth = 8.15
@@ -499,8 +554,8 @@ export function photoTrees(
       envMapIntensity: 0.38,
     })
     bark.normalScale.setScalar(autumn ? 0.94 : 0.63)
-    const flowers = sprayMaterial(wind),
-      willowLeaves = sprayMaterial(wind, true, maps.veins, sun)
+    const flowers = sprayMaterial(wind, autumn),
+      willowLeaves = sprayMaterial(wind, autumn, true, maps.veins, sun)
     const barkDepth = autumn ? limbDepth(wind) : undefined
     bark.customProgramCacheKey = () => 'stem-' + autumn + '-' + !!maps.facades
     bark.onBeforeCompile = (shader) => {
@@ -619,23 +674,38 @@ export function photoTrees(
       const p = wood.attributes.position
       if (id === 4) for (let i = 0; i < p.count; i++) p.setY(i, p.getY(i) - droop(p.getX(i), p.getZ(i)))
       if (autumn) wood.setAttribute('branchAxis', branchAxes(wood))
+      const meshes: T.InstancedMesh[] = []
+      function register(mesh: T.InstancedMesh, part: number, tint: 'leaf' | 'bark' | 'bud') {
+        mesh.userData.plant = true
+        mesh.receiveShadow = true
+        mesh.frustumCulled = false
+        mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
+        mesh.count = 0
+        mesh.setColorAt(0, new T.Color())
+        mesh.instanceColor!.setUsage(T.DynamicDrawUsage)
+        const attrs = mesh.geometry.attributes
+        const mask = (attrs.treeMask ?? attrs.thinning ?? attrs.growth) as T.InstancedBufferAttribute | undefined
+        rows.set(mesh, {
+          order: [],
+          previous: [],
+          values: new Float32Array(mask?.array.length ?? 0),
+          part, tint, mask,
+        })
+        meshes.push(mesh)
+        scene.add(mesh)
+      }
       const adorned = parts.filter((s) => s.bloom || s.willow)
-      const tips = adorned.length
-        ? new T.InstancedMesh(
-            sprays(leaf, id === 4, autumn && (!budget || id === 4), budget?.lite ? 0.45 : budget ? 0.72 : 1),
-            id === 4 ? willowLeaves : flowers,
-            adorned.length,
-          )
-        : undefined
-      if (tips) {
-        tips.name = id === 4 ? 'willow-strands' : 'blossom-shoots-' + id
-        tips.receiveShadow = true
-        tips.frustumCulled = false
-        tips.instanceMatrix.setUsage(T.DynamicDrawUsage)
-        tips.count = 0
-        tips.setColorAt(0, new T.Color())
-        tips.userData.plant = true
-        scene.add(tips)
+      const tips: T.InstancedMesh[] = []
+      if (adorned.length) {
+        const bands = sprays(leaf, id === 4, autumn && (!budget || id === 4), budget?.lite ? 0.45 : budget ? 0.72 : 1, autumn)
+        for (const g of bands) {
+          const part = new T.InstancedMesh(g, id === 4 ? willowLeaves : flowers, adorned.length)
+          part.name = (id === 4 ? 'willow-strands' : 'blossom-shoots-' + id) + (tips.length ? '-inner' : '')
+          if (autumn)
+            g.setAttribute('growth', new T.InstancedBufferAttribute(new Float32Array(adorned.length), 1).setUsage(T.DynamicDrawUsage))
+          register(part, 6 + tips.length, 'bud')
+          tips.push(part)
+        }
       }
       const spread = species % 2 === 0 ? 1.19 : 1.08
       const blades =
@@ -644,17 +714,13 @@ export function photoTrees(
           : undefined
       if (blades) {
         blades.name = 'shoot-tips-' + id
-        blades.frustumCulled = false
-        blades.receiveShadow = true
-        blades.instanceMatrix.setUsage(T.DynamicDrawUsage)
-        blades.count = 0
-        blades.setColorAt(0, new T.Color())
-        blades.userData.plant = true
         blades.renderOrder = 8
-        scene.add(blades)
+        blades.geometry.computeBoundingBox()
+        blades.geometry.boundingBox!.expandByScalar(0.032)
+        register(blades, 8, 'leaf')
       }
       const levels = [0, 1, 2].map((level) => {
-        const sticks = wood.clone()
+        const sticks = autumn && level ? lightStem(wood, level === 2) : wood.clone()
         // EZ-Tree emits branches breadth first. Omit the finest twigs at distance.
         if (autumn) {
           if (!level) smoothLeader(sticks)
@@ -664,7 +730,6 @@ export function photoTrees(
               T.DynamicDrawUsage,
             ),
           )
-          if (level) sticks.setIndex(stemIndices(wood, level === 2))
           sticks.computeBoundingBox()
           // Trunk bend, taper and wind all stay inside this margin.
           sticks.boundingBox!.expandByScalar(0.032)
@@ -679,31 +744,26 @@ export function photoTrees(
           ),
         ]
         if (barkDepth) pair[0].customDepthMaterial = barkDepth
-        // Fill opaque depth before evaluating coverage and lighting on
-        // overlapping leaf surfaces hidden by walls and trunks.
-        if (autumn) pair[1].renderOrder = 7 + level * 0.2
-        pair[1].customDepthMaterial = leafDepth(wind, autumn, leaves.map)
-        pair[1].geometry.setAttribute(
-          'treeMask',
-          new T.InstancedBufferAttribute(new Float32Array(parts.length * 4), 4).setUsage(T.DynamicDrawUsage),
-        )
-        pair.forEach((mesh, i) => {
-          mesh.name = (i ? 'foliage' : 'bark') + '-' + id + '-lod' + level
-          mesh.userData.plant = true
-          mesh.castShadow = mesh.receiveShadow = true
-          mesh.frustumCulled = false
-          mesh.instanceMatrix.setUsage(T.DynamicDrawUsage)
-          mesh.count = 0
-          mesh.setColorAt(0, new T.Color())
-          mesh.instanceColor!.setUsage(T.DynamicDrawUsage)
-          rows.set(mesh, {
-            order: [],
-            previous: [],
-            values: new Float32Array(parts.length * (i ? 4 : 2)),
-            part: level * 2 + i,
-          })
-          scene.add(mesh)
-        })
+        if (autumn && level !== 1) {
+          const crown = pair[1].geometry
+          pair.push(new T.InstancedMesh(shelteredShoots(crown, level === 2), leaves, parts.length))
+        }
+        const depth = leafDepth(wind, autumn, leaves.map)
+        for (let i = pair.length - 1; i >= 0; i--) {
+          const mesh = pair[i]
+          if (i) {
+            // Fill depth with the outer leaves before the sheltered ones.
+            if (autumn) mesh.renderOrder = 7 + level * 0.2 + (i === 2 ? 0.1 : 0)
+            mesh.customDepthMaterial = depth
+            mesh.geometry.setAttribute(
+              'treeMask',
+              new T.InstancedBufferAttribute(new Float32Array(parts.length * 4), 4).setUsage(T.DynamicDrawUsage),
+            )
+          }
+          mesh.name = (i ? 'foliage' : 'bark') + '-' + id + (i === 2 ? '-inner' : '') + '-lod' + level
+          mesh.castShadow = true
+          register(mesh, level * 2 + Math.min(i, 1), i ? 'leaf' : 'bark')
+        }
         return pair
       })
       const instances = parts.map((site) => {
@@ -756,7 +816,8 @@ export function photoTrees(
           const mature = Math.max(h, (high ? 9.25 : 8.31) + 2.91 * sample)
           h = T.MathUtils.lerp(h, mature, edge)
           width = T.MathUtils.lerp(width, Math.max(width, 8.82 + 3.06 * sample), edge)
-          if (trail && clearance?.isPointInStroke(trail, x, z)) {
+          const trim = () => !!(trail && clearance?.isPointInStroke(trail, x, z))
+          if (survey ? survey('trail', x, z, trim) : trim()) {
             width = Math.min(width, 5.32 + 2.28 * sample)
             h = Math.min(h, 6.84 + 2.37 * sample)
           }
@@ -840,13 +901,14 @@ export function photoTrees(
           bounds: [],
         }
       })
-      batches.push({ sites: instances, levels, tips, blades, spread })
+      if (autumn) projections.push(sunTrees(scene, levels, instances, spread))
+      batches.push({ sites: instances, levels, tips, blades, spread, meshes })
     }
   }
   // The landscape belt on the opposite shore used to be a row of
   // solid icosahedra. Reuse the distant leaf atlas on branching crowns.
   // Only the low trunk and coarse shoots participate at this range.
-  function outerBelt(scene: T.Scene) {
+  function outerBelt(scene: T.Scene, eye: T.Vector4) {
     const mesh = scene.getObjectByName('distant-trees')
     if (!(mesh instanceof T.InstancedMesh)) return
     const leaf = shoots((model.getObjectByName('leaf1') as T.Mesh).geometry, 2, false)
@@ -893,6 +955,7 @@ export function photoTrees(
       `,
         )
     }
+    if (autumn) crownCards(leaf, mat, eye, 192)
     mesh.material = mat
     const wood = new T.CylinderGeometry(0.013, 0.025, 0.62, 5, 1, true).translate(0, 0.31, 0)
     const stems = new T.InstancedMesh(wood, new T.MeshLambertMaterial({ color: '#6c5b4e' }), mesh.count)
@@ -929,14 +992,13 @@ export function photoTrees(
   let directFirst = false
   function slot(
     mesh: T.InstancedMesh,
-    mask: T.BufferAttribute | undefined,
     item: Tree,
     cull: boolean,
     mirror?: T.Frustum | null,
   ) {
     // World transforms and the wind envelope are immutable. Only build
     // a part's bounds the first time it reaches this detail level.
-    const { order, part } = rows.get(mesh)!
+    const { order, part, mask } = rows.get(mesh)!
     const box = cull ? (item.bounds[part] ??= mesh.geometry.boundingBox!.clone().applyMatrix4(item.matrix)) : null
     const first = directFirst ? frustum : mirror
     const second = directFirst ? mirror : frustum
@@ -954,15 +1016,15 @@ export function photoTrees(
   // An individual tree never changes its transform or pigment. Moving
   // the camera changes its slot and the continuous growth masks only.
   // Compare after packing both cameras, before limiting the shorter draw.
-  function commit(mesh: T.InstancedMesh, trunk: boolean) {
-    const { order, previous, values } = rows.get(mesh)!
+  function commit(mesh: T.InstancedMesh) {
+    const { order, previous, values, tint, mask } = rows.get(mesh)!
     let first = mesh.count, end = 0
     for (let i = 0; i < mesh.count; i++) {
       const tree = order[i]
       if (tree === previous[i]) continue
       previous[i] = tree
       mesh.setMatrixAt(i, tree.matrix)
-      mesh.setColorAt(i, trunk ? brown : tree.tone)
+      mesh.setColorAt(i, tint === 'bark' ? brown : tint === 'bud' ? tree.bloom ?? willowTint : tree.tone)
       first = Math.min(first, i)
       end = i + 1
     }
@@ -972,7 +1034,6 @@ export function photoTrees(
         attribute.needsUpdate = true
       }
     }
-    const mask = mesh.geometry.getAttribute(trunk ? 'thinning' : 'treeMask') as T.InstancedBufferAttribute | undefined
     if (mask) {
       // Most distant rows stay fully grown. Compare the packed floats
       // (including both views), not the unrounded JS coverage factors.
@@ -990,13 +1051,27 @@ export function photoTrees(
   }
   let near = false,
     close = false
-  function update(camera: T.PerspectiveCamera, time: number, height?: number,
-    skipTree?: ReturnType<typeof import('./visibility').walkVisibility>['skipTree'],
-    mirror?: T.Frustum | null,
-    sort = true,
-    profile: RenderProfile = 'quality',
-  ) {
-    const focal = autumn && height ? detailScale(camera, height) * (budget?.lite ? 0.68 : budget ? 0.86 : 1) : 1
+  function cast(sun: T.DirectionalLight, time: number) {
+    sun.updateWorldMatrix(true, false)
+    sun.target.updateWorldMatrix(true, false)
+    sun.shadow.updateMatrices(sun)
+    wind.value = time
+    for (const batch of projections) batch.project(sun.shadow.getFrustum())
+  }
+  function restore() {
+    for (const batch of projections) batch.restore()
+  }
+  type TreeView = {
+    skipTree?: ReturnType<typeof import('./visibility').walkVisibility>['skipTree']
+    mirror?: T.Frustum | null
+    sort?: boolean
+    profile?: RenderProfile
+    lens?: number
+    aperture?: T.Frustum
+  }
+  function update(camera: T.PerspectiveCamera, time: number, height?: number, view: TreeView = {}) {
+    const { skipTree, mirror, sort = true, profile = 'quality', lens = camera.projectionMatrix.elements[5], aperture } = view
+    const focal = autumn && height ? detailScale(lens, height) * (budget?.lite ? 0.68 : budget ? 0.86 : 1) : 1
     // Projected diameters of the third-generation twigs become subpixel
     // well before their leaf clusters. Use independent rings, tied to
     // the unjittered display lens, never to a fluctuating frame time.
@@ -1005,7 +1080,8 @@ export function photoTrees(
 
     near = close = false
     camera.updateMatrixWorld()
-    frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
+    if (aperture) frustum.copy(aperture)
+    else frustum.setFromProjectionMatrix(pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse))
     // Once the horizon leaves the top of the image most foliage belongs
     // to the reflection. Avoid drawing the entire far bank a second time.
     directFirst =
@@ -1017,20 +1093,23 @@ export function photoTrees(
     // same order when panning, reflecting or refreshing the shadow map.
     const order = sort && autumn && skipTree && lastOrder.distanceToSquared(camera.position) > 4
     if (order) lastOrder.copy(camera.position)
-    for (const { sites, levels, tips, blades, spread } of batches) {
+    const thinCoarse = autumn && profile !== 'quality'
+    for (const { sites, levels, tips, blades, spread, meshes } of batches) {
+      if (autumn) {
+        const [, shell, inner] = levels[2]
+        shell.geometry.setDrawRange(0, thinCoarse ? inner.geometry.drawRange.start : Infinity)
+      }
       if (order) {
         for (const item of sites)
           item.distanceSq = (item.site.x - camera.position.x) ** 2 + (item.site.z - camera.position.z) ** 2
         sites.sort((a, b) => a.distanceSq - b.distanceSq)
       }
-      if (tips) tips.count = 0
-      if (blades) blades.count = 0
-      for (const pair of levels) {
-        pair[0].count = pair[1].count = 0
-        pair[0].userData.mirrorCount = pair[1].userData.mirrorCount = autumn && mirror ? 0 : undefined
+      for (const mesh of meshes) {
+        mesh.count = 0
+        mesh.userData.mirrorCount = autumn && mirror ? 0 : undefined
       }
       for (const item of sites) {
-        const { site, matrix, tone, range, bloom } = item
+        const { site, range, bloom } = item
         sphere.set(item.centre, item.radius)
         const visible = frustum.intersectsSphere(sphere)
         const d = sphere.center.distanceTo(camera.position) / range
@@ -1038,7 +1117,7 @@ export function photoTrees(
         // those trees even on shadow refreshes when skipTree is disabled.
         // An off-axis lens requests the full mirror with a null frustum.
         const inView = visible || (autumn && (mirror === null || mirror?.intersectsSphere(sphere)))
-        if (!inView && d > 28) continue
+        if (!inView && (autumn || d > 28)) continue
         if (visible && d < 42) near = true
         if (skipTree?.(visible, site.x, site.z, item.margin, site.h * 1.25 + 1)) continue
         if (visible && d < 14) close = true
@@ -1051,25 +1130,36 @@ export function photoTrees(
         const limbs = wood === crown ? second : T.MathUtils.smoothstep(r, wood[2], wood[3])
         const level = autumn ? (twigs < 1 ? 0 : limbs < 1 ? 1 : 2) : d < 53 ? 0 : d < 132 ? 1 : 2
         const trunk = levels[level][0]
-        const cull = autumn && !!skipTree && !site.form
+        const cull = autumn && mirror !== null && !site.form
         const thinning = trunk.geometry.getAttribute('thinning') as T.InstancedBufferAttribute
-        const i = slot(trunk, thinning, item, cull, mirror)
+        const i = slot(trunk, item, cull, mirror)
         if (i >= 0 && autumn) thinning.setXY(i, twigs, limbs)
-        if (tips && (site.willow || bloom) && inView && d < (site.willow ? 111 : 65)) {
-          tips.setMatrixAt(tips.count, matrix)
-          tips.setColorAt(tips.count++, bloom ?? willowTint)
+        const grow = (part: T.InstancedMesh, area: number) => {
+          if (area <= 0) return
+          const k = slot(part, item, cull, mirror)
+          if (k >= 0 && autumn) part.geometry.attributes.growth.setX(k, Math.sqrt(area))
         }
-        if (blades && inView && !site.form && r < 12) {
-          const k = blades.count++
-          blades.setMatrixAt(k, matrix)
-          blades.setColorAt(k, tone)
-          blades.geometry.getAttribute('growth').setX(k, 1 - T.MathUtils.smoothstep(r, 5.4, 12))
+        let accent = 0
+        if (tips.length && (site.willow || bloom) && inView) {
+          if (autumn) {
+            // Keep the strand and its last leaf. The intervening blades
+            // and small blossoms fold individually into their attachment.
+            const thin = site.willow ? T.MathUtils.smoothstep(r, 13, 31) : T.MathUtils.smoothstep(r, 10, 24)
+            const far = site.willow ? T.MathUtils.smoothstep(r, 63, 98) : T.MathUtils.smoothstep(r, 33, 54)
+            grow(tips[1], 1 - thin)
+            grow(tips[0], (1 + 1.24 * thin) * (1 - far))
+            if (bloom) accent = 0.064 + 0.043 * thin + 0.117 * far
+          } else {
+            if (d < (site.willow ? 111 : 65)) grow(tips[0], 1)
+            if (bloom) accent = 0.064 + 0.16 * T.MathUtils.smoothstep(d, 22, 56)
+          }
         }
-        const accent = bloom ? 0.064 + 0.16 * T.MathUtils.smoothstep(d, 22, 56) : 0
-        const add = (lod: number, coverage: number) => {
-          const leaves = levels[lod][1]
+        if (blades && inView && !site.form && r < 12)
+          grow(blades, (1 - T.MathUtils.smoothstep(r, 5.4, 12)) ** 2)
+        const add = (lod: number, coverage: number, layer = 1) => {
+          const leaves = levels[lod][layer]
           const mask = leaves.geometry.getAttribute('treeMask') as T.InstancedBufferAttribute
-          const row = slot(leaves, mask, item, cull, mirror)
+          const row = slot(leaves, item, cull, mirror)
           if (row < 0) return
           mask.setXYZW(
             row,
@@ -1085,10 +1175,15 @@ export function photoTrees(
           // Clumping causes overlap, so a literal fourfold increase would
           // inflate the visual silhouette. Calibrated in forest/range.cjs.
           const base = spread
+          const inner = T.MathUtils.smoothstep(r, 14, crown[1] * 0.58)
+          if (inner < 1) add(0, base * Math.sqrt(1 - inner), 2)
           if (first < 1) add(0, base * Math.sqrt(1 - first))
-          const middle = 1 + 1.44 * first
+          const middle = 1 + 0.48 * (first + 2 * inner)
           if (second < 1) add(1, base * Math.sqrt(middle * (1 - second)))
-          add(2, base * Math.sqrt(middle * (1 + (spread > 1.1 ? 1.68 : 1.4) * second)))
+          const distant = thinCoarse ? T.MathUtils.smoothstep(r, 114, 186) : 0
+          const coarse = base * Math.sqrt(middle * (1 + (spread > 1.1 ? 1.68 : 1.4) * second))
+          if (thinCoarse && distant < 1) add(2, coarse * Math.sqrt(1 - distant), 2)
+          add(2, coarse * Math.sqrt(1 + 0.68 * distant))
         } else if ((d > 47 && d < 59) || (d > 121 && d < 143)) {
           const low = d < 80 ? 0 : 1
           const mix = low === 0 ? T.MathUtils.smoothstep(d, 47, 59) : T.MathUtils.smoothstep(d, 121, 143)
@@ -1096,34 +1191,22 @@ export function photoTrees(
           if (mix > 0) add(low + 1, -mix)
         } else add(level, 1)
       }
-      if (blades) {
-        blades.visible = blades.count > 0
-        if (blades.visible) {
-          blades.instanceMatrix.needsUpdate = true
-          blades.instanceColor!.needsUpdate = true
-          blades.geometry.getAttribute('growth').needsUpdate = true
+      for (const mesh of meshes) {
+        mesh.visible = mesh.count > 0
+        if (!mesh.visible) continue
+        commit(mesh)
+        if (directFirst) {
+          const total = mesh.count
+          mesh.count = mesh.userData.mirrorCount
+          mesh.userData.mirrorCount = total
         }
       }
-      if (tips) {
-        tips.visible = tips.count > 0
-        tips.instanceMatrix.needsUpdate = true
-        tips.instanceColor!.needsUpdate = true
-      }
-      for (const pair of levels)
-        for (const mesh of pair) {
-          mesh.visible = mesh.count > 0
-          if (!mesh.visible) continue
-          commit(mesh, mesh === pair[0])
-          if (directFirst) {
-            const total = mesh.count
-            mesh.count = mesh.userData.mirrorCount
-            mesh.userData.mirrorCount = total
-          }
-        }
     }
   }
   return {
     plant,
+    cast,
+    restore,
     wind,
     outerBelt,
     update,

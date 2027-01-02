@@ -6,6 +6,7 @@ async page =>
     if (!projectURL) return { available: false }
     const { cuffContact } = await import('/scripts/cuff-contact.mjs')
     const { belt, Strafe } = await import('/src/real3d/strafe.ts')
+    const { weapons, arsenalURL } = await import('/src/real3d/arsenal.ts')
     const assert = (value, message) => {
       if (!value) throw Error(message)
     }
@@ -74,12 +75,22 @@ async page =>
       magTravel = 0,
       bladeAngle = 0
     try {
-      for (const item of belt) {
-        const { choices, timing, variants, clips: table } = rig.forItem(item)
-        const slot = belt.indexOf(item)
-        const weapon = find(item)
+      // Keep the same pair of arms across replacements. Rebinding the
+      // unkeyed roll bones in the previous weapon's pose compounds the twist.
+      const replacements = ['m4a4', 'm4a1_silencer', 'awp', 'm4a4']
+        .filter(key => arsenalURL(key + '.glb'))
+        .map(key => weapons.find(w => w.key === key).id)
+      const { signal } = new AbortController()
+      for (const id of [...belt.keys(), ...replacements]) {
+        const slot = weapons[id].slot
+        const item = belt[slot]
+        const extra = id >= belt.length
+        const data = extra ? (await rig.prepareWeapon(id, signal)).apply() : rig.forItem(item)
+        const { choices, timing, variants, clips: table } = data
+        const weapon = find(extra ? 'armory' + id + '_mount' : item)
         assert(weapon.parent === find('wpn'), 'Equipment is detached')
-        w.item = item
+        w.equip(id, data.profile)
+        w.drawEquipped(item)
         w.tracks.set(item, timing)
         w.variants.set(item, variants)
         const mag = find('slot' + slot + '_clip')
@@ -95,7 +106,7 @@ async page =>
             w.seconds = t
             rig.draw(w, camera, 1.6)
             root.updateMatrixWorld(true)
-            assert(weapon.visible && belt.filter(id => find(id).visible).length === 1, 'Mixed slots')
+            assert(weapon.visible && belt.filter(id => find(id).visible).length === (extra ? 0 : 1), 'Mixed slots')
             for (const { bone, length, contact, checkRoll } of wrists) {
               checkRoll(clip.name, t)
               const actual = bone.getWorldPosition(a).distanceTo(bone.parent.getWorldPosition(b))
@@ -108,7 +119,7 @@ async page =>
             for (const { name, test } of uniformContacts) {
               assert(test(), 'Detached ' + name + ' during ' + clip.name + ' at ' + t)
             }
-            if (motion === 'reload') {
+            if (!extra && motion === 'reload') {
               if (t === 0) origin.copy(mag.position)
               magTravel = Math.max(magTravel, mag.position.distanceTo(origin))
             }
@@ -118,12 +129,14 @@ async page =>
             frames++
           }
         }
+        if (id === belt.length - 1)
+          assert(clips >= 32 && frames >= 2732 && channels >= 4070, 'Missing project takes')
       }
       assert(maxLengthError < 0.02, 'Broken forearm ' + maxLengthError)
       if (glove) assert(contacts === 2 * frames, 'Incomplete wrist checks')
       assert(magTravel > 0.15 && bladeAngle > 0.6, 'Equipment track did not move')
-      assert(clips >= 32 && frames >= 2732 && channels >= 4070, 'Missing project takes')
       return {
+        replacements,
         frames,
         clips,
         channels,

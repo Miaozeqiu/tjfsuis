@@ -97,7 +97,7 @@ export function leafTips(source: T.BufferGeometry, spread: number, shape: number
   }
   const geo = new T.BufferGeometry()
   geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
-  geo.setAttribute('rib', new T.Float32BufferAttribute(ribs, 3))
+  geo.setAttribute('rib', new T.Float16BufferAttribute(Uint16Array.from(ribs, T.DataUtils.toHalfFloat), 3))
   geo.setAttribute('twig', new T.Float32BufferAttribute(twig, 3))
   geo.setAttribute('socket', new T.Float32BufferAttribute(sockets, 3))
   geo.setAttribute(
@@ -106,6 +106,8 @@ export function leafTips(source: T.BufferGeometry, spread: number, shape: number
   )
   geo.setIndex(indices)
   geo.computeVertexNormals()
+  const normal = Int16Array.from(geo.attributes.normal.array, n => Math.round(n * 32767))
+  geo.setAttribute('normal', new T.BufferAttribute(normal, 3, true))
   return geo
 }
 

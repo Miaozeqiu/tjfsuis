@@ -14,6 +14,7 @@ function pitch(run: number, length: number, rise: number) {
     index: number[] = []
   const ripple = [0, 0.012, 0.058, 0.066, 0.022, 0.003]
   const n = columns * ripple.length
+  const uStep = 1 / (ripple.length * 27)
   for (let row = 0; row < rows; row++) {
     const lip = 0.045 + 0.004 * Math.cos(3.15 * row)
     const first = position.length / 3
@@ -48,16 +49,10 @@ function pitch(run: number, length: number, rise: number) {
   g.computeVertexNormals()
   // Retain every trough and crest, including the sharp vertical lips.
   // The intermediate bevels are smaller than a pixel on the far approach.
-  return distantProfile(g, 0.091, () => {
-    const far: number[] = []
-    for (let row = 0; row < rows; row++)
-      for (let j = 0; j < n; j += 3) {
-        const a = (row * (n + 1) + j) * 4
-        const b = a + 12
-        far.push(a, a + 1, b, b, a + 1, b + 1, a + 2, a + 3, b + 2, b + 2, a + 3, b + 3)
-      }
-    return far
-  })
+  return distantProfile(g, 0.091, i => {
+    const col = Math.floor(i / 4) % (n + 1)
+    return i + 4 * (Math.round(col / 3) * 3 - col)
+  }, uStep)
 }
 
 export function libraryPitches(

@@ -115,14 +115,18 @@ export function viewRig(
     },
     draw(
       renderer: T.WebGLRenderer, world: T.PerspectiveCamera, w: FirstPerson, now: number, reduced: boolean,
-      depth: T.Texture = background.depthTexture!, sampleShift?: T.Vector2,
+      depth: T.Texture = background.depthTexture!, sampleShift?: T.Vector2, nativeView = false,
     ) {
       const previousWidth = size.x, previousHeight = size.y
       renderer.getDrawingBufferSize(size)
-      if (previousWidth !== size.x || previousHeight !== size.y) {
-        // Drop storage for the inactive height too on a window resize.
+      const samples = !nativeView && size.x * size.y >= 1_600_000 ? Math.min(2, background.samples) : background.samples
+      if (previousWidth !== size.x || previousHeight !== size.y || full.samples !== samples) {
+        // Release both heights on a preset change, even when the canvas
+        // size is unchanged. The next action can switch from half to full.
         full.setSize(1, 1)
         cropped?.setSize(1, 1)
+        full.samples = samples
+        if (cropped) cropped.samples = samples
       }
       // Reframe only the viewmodel when the fitting panel takes up space.
       // The campus keeps the same lens and stays still behind it.
@@ -182,7 +186,6 @@ export function viewRig(
       if (size.x !== target.width || height !== target.height) {
         target.setSize(size.x, height)
         target.viewport.set(0, 0, size.x, size.y)
-        target.samples = size.x * size.y >= 1_600_000 ? Math.min(2, background.samples) : background.samples
       }
       const pending = renderer.shadowMap.needsUpdate
       try {

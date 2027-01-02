@@ -7,13 +7,18 @@ import { trackTargets } from './track-render-targets.mjs'
 
 const wideTurn = process.argv.includes('--wide-turn')
 const firstPerson = process.argv.includes('--first-person')
+const turning = process.argv.includes('--turn')
+const locationName = process.argv.find(arg => arg.startsWith('--at='))?.slice(5)
+if (turning && !firstPerson) throw Error('Use --turn with --first-person for a walking turn')
 const targets = process.argv.includes('--targets')
 const uncapped = process.argv.includes('--uncapped')
 const profile = process.argv.find(arg => arg.startsWith('--profile='))?.slice('--profile='.length)
+const sameProfile = process.argv.includes('--same-profile')
 const compare = process.argv.includes('--compare-profiles')
 const reverse = process.argv.includes('--reverse-order')
 if (profile && !['quality', 'balanced', 'speed'].includes(profile)) throw Error('Unknown render profile')
 if (compare && profile) throw Error('Select one profile or compare all three')
+if (sameProfile && !profile) throw Error('Select --profile when using --same-profile')
 const losslessDir = process.argv.find(arg => arg.startsWith('--lossless='))?.slice('--lossless='.length)
 if (wideTurn && firstPerson) throw Error('Select one camera route')
 const [outDir, scale, reference, viewport = '1152x768'] = process.argv.slice(2).filter(arg => !arg.startsWith('--'))
@@ -58,13 +63,15 @@ try {
     ['学府路南门', 'avenue'],
     ['主楼', 'forecourt'],
   )
-  for (const [at, view, mode = view ? 'orbit' : 'walk'] of sites) {
-    if (firstPerson && mode !== 'cs2') continue
+  const selected = sites.filter(([at, , mode]) =>
+    (!firstPerson || mode === 'cs2') && (locationName === undefined || at === locationName))
+  if (!selected.length) throw Error('No route for --at=' + locationName + ' in this mode')
+  for (const [at, view, mode = view ? 'orbit' : 'walk'] of selected) {
     const builds = lossless ? [baseline, lossless, candidate] : baseline ? [baseline, candidate] : [candidate]
     const cases = compare
       ? [...(baseline ? [undefined] : []), 'quality', 'balanced', 'speed']
         .map(setting => [setting ? candidate : baseline, setting])
-      : builds.map(vite => [vite, vite === candidate ? profile : undefined])
+      : builds.map(vite => [vite, sameProfile || vite === candidate ? profile : undefined])
     // A second run in the opposite order also balances the cold start
     // and any change in load between the middle and ends of a series.
     if (reverse) cases.reverse()
@@ -77,7 +84,7 @@ try {
         ...(setting && { profile: setting }),
         ...(uncapped && { uncapped: true }),
       }
-      console.log(JSON.stringify({ at, mode, view, viewport, dpr, wideTurn, ...pair, ...result }))
+      console.log(JSON.stringify({ at, mode, view, viewport, dpr, wideTurn, ...(turning && { turning }), ...pair, ...result }))
     }
   }
 
@@ -134,20 +141,28 @@ try {
         await page.mouse.move(540, 388)
         await page.mouse.down()
         await page.mouse.move(540, 436)
-      } else await page.keyboard.down('w')
+      } else {
+        await page.keyboard.down('w')
+        // Use the controller's continuous yaw without pointer-lock prompts.
+        // Each sample has its own page, which closes with both keys held.
+        if (turning) await page.keyboard.down('ArrowRight')
+      }
       const results = await page.locator('canvas.viewport').evaluate(async (canvas, { orbit, wideTurn, equipped }) => {
         // Count animation frames with an actual colour draw on the campus
         // context. Several HDR, mirror or shadow clears still count as one.
         const gl = canvas.getContext('webgl2')
         const clear = gl.clear
         const frames = []
-        const world = {}, foreground = {}
+        const world = {}, foreground = {}, offscreenFrames = {}
+        const sizes = new Set()
         let target, gear, trimmed = false, trimmedFrames = 0
         let queued = false,
           done = false
         const start = performance.now()
         gl.clear = function (bits) {
           if (this.campusTarget && bits & this.COLOR_BUFFER_BIT) {
+            const viewport = this.campusOffscreenSize()
+            if (viewport) sizes.add(viewport)
             if (!target) target = this.campusTarget()
             else if (equipped) {
               gear = this.campusTarget(true) || gear
@@ -163,7 +178,10 @@ try {
                 if (target) world[target] = (world[target] || 0) + 1
                 if (gear) foreground[gear] = (foreground[gear] || 0) + 1
                 if (trimmed) trimmedFrames++
+                // One per displayed frame, even if a pass clears twice.
+                for (const size of sizes) offscreenFrames[size] = (offscreenFrames[size] || 0) + 1
               }
+              sizes.clear()
               target = gear = undefined
               trimmed = false
             })
@@ -202,7 +220,7 @@ try {
         const percentile = (p) => Number(dt[Math.ceil(dt.length * p) - 1].toFixed(1))
         return {
           canvas: [canvas.width, canvas.height],
-          ...(gl.campusTarget && { world, ...(equipped && { foreground, trimmedFrames }) }),
+          ...(gl.campusTarget && { world, offscreenFrames, ...(equipped && { foreground, trimmedFrames }) }),
           frames: frames.length,
           fps: Number(((1000 * dt.length) / (frames.at(-1) - frames[0])).toFixed(1)),
           medianMs: percentile(0.5),
