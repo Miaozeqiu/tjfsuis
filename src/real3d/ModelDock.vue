@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, useTemplateRef } from 'vue'
 import type { start } from '../binhai3d/tour'
-import { armSlot, belt, type Item, type ModelSlot, type Motion } from './strafe'
+import { armSlot, belt, gearSlots, type Item, type ModelSlot, type Motion } from './strafe'
+import { weapons } from './arsenal'
 import ClipTimeline from './ClipTimeline.vue'
 import ClipPicker from './ClipPicker.vue'
 import ActorPreview from './ActorPreview.vue'
@@ -24,12 +25,13 @@ const labels = [
 const panel = useTemplateRef('panel')
 const fileInput = useTemplateRef('input')
 const slot = ref<ModelSlot>(props.desk.current)
-const active = ref(props.desk.current)
+const active = ref<Item>(props.desk.current)
 const wardrobe = props.desk.uniforms
 const viewing = ref(false)
 const agent = shallowRef(wardrobe?.agent)
 const glove = shallowRef(wardrobe?.glove)
-const finishes = computed(() => wardrobe?.slot(active.value))
+const selectedId = computed(() => props.desk.equipped[gearSlots.indexOf(active.value)]!)
+const finishes = computed(() => (selectedId.value < 3 ? wardrobe?.slot(active.value) : undefined))
 const worn = shallowRef(finishes.value?.active)
 const pending = ref<string>()
 let paintRevision = 0
@@ -63,7 +65,7 @@ async function equip(id: string) {
     take.value = firstTake()
     await nextTick()
     // Freeze an authored inspection frame. The same clip remains scrubbable.
-    if (request === paintRevision) timeline.value?.seekTo([1.24, 2.5, 1.15][belt.indexOf(active.value)]!)
+    if (request === paintRevision) timeline.value?.seekTo([1.24, 2.5, 1.15][gearSlots.indexOf(active.value)]!)
   } catch {
     if (request === paintRevision) error.value = '未能载入皮肤，请重新选择。'
   } finally {
@@ -93,7 +95,13 @@ const busy = ref(false),
   error = ref(''),
   warning = ref('')
 const modelName = computed(
-  () => model.value?.name || (isArms.value ? (originals.value ? '配套手臂' : '默认手臂') : slot.value),
+  () =>
+    model.value?.name ||
+    (isArms.value
+      ? originals.value
+        ? '配套手臂'
+        : '默认手臂'
+      : (weapons[selectedId.value]?.name ?? slot.value)),
 )
 const attachTo = ref(model.value?.rig.anchor ?? '@origin')
 const origin = ref(!!model.value?.rig.origin)
@@ -338,7 +346,7 @@ onBeforeUnmount(() => {
         <p role="alert" v-if="error">{{ error }}</p>
         <p role="status" v-else-if="warning">{{ warning }}</p>
         <p v-else-if="originals && wardrobe && !model && isArms">手套适用于全部配套装备。</p>
-        <p v-else-if="isArms">选择带双手的第一人称 GLB，仅用于{{ title[belt.indexOf(active)] }}。</p>
+        <p v-else-if="isArms">选择带双手的第一人称 GLB，仅用于{{ title[gearSlots.indexOf(active)] }}。</p>
         <p v-else-if="integrated">当前手臂自带装备。要显示单独的装备，请在「手臂」中改用模型原点或挂点。</p>
         <p v-else-if="!originals || !wardrobe">可直接拖入文件，仅保存在此浏览器。</p>
       </div>

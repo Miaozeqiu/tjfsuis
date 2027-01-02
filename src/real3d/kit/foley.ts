@@ -48,15 +48,18 @@ function samples(bytes: ArrayBuffer) {
   return clip
 }
 
-export function fieldAudio() {
+export function fieldAudio(signal?: AbortSignal) {
   let ctx: AudioContext | undefined, output: GainNode | undefined, buffer: AudioBuffer | undefined
   let loading = false,
     closed = false,
     muted = false
   const voices = new Map<AudioBufferSourceNode, AudioParam>()
+  let reports: (string | undefined)[] = []
+  let lastReport = -Infinity
   const project = projectAudio(
     (sample, volume, rate, pan) => play(sample, 0, sample.duration, volume, rate, pan),
     release,
+    signal,
   )
   let stride = 0,
     phase = 0,
@@ -156,7 +159,40 @@ export function fieldAudio() {
     get muted() {
       return muted
     },
-    bind: (resolve: SoundLookup) => project.bind(resolve),
+    bind(resolve: SoundLookup, shots: (string | undefined)[] = []) {
+      project.bind(resolve)
+      reports = shots
+    },
+    prepareWeapon: project.prepareWeapon,
+    prepareReports: project.prepareReports,
+    defeat(head: boolean) {
+      if (mode !== 'cs2' || muted || document.hidden || closed || ctx?.state !== 'running') return
+      if (!project.defeat(head)) {
+        sound('impactB', head ? .6 : .96, head ? 1.16 : .79)
+        if (head) sound('ring', .63, 1.31)
+      }
+    },
+    fall(kind: 'attacker' | 'onlooker' | 'body' | 'gear', weapon: number, head: boolean, pan: number,
+      distance: number, soft: boolean) {
+      if (mode !== 'cs2' || muted || document.hidden || closed || ctx?.state !== 'running') return
+      if (kind === 'attacker') {
+        project.defeat(head, 'attackerfeedback', 0, .88)
+        return
+      }
+      if (distance && voices.size >= 12) return
+      const level = .89 / (1 + distance * .16)
+      if (kind === 'onlooker') project.defeat(head, 'onlooker', pan, level)
+      else if (!project.contact(kind === 'gear' ? weapon : undefined, pan, level, soft) && !distance && kind === 'body')
+        sound('impactA', .63, .72)
+    },
+    report(weapon: number, pan: number, distance: number, bare = false) {
+      // Share the existing audio context and decoded events. Always leave
+      // headroom for the local weapon even when the full room is firing.
+      if (!ctx || muted || closed || document.hidden || mode !== 'cs2' ||
+          voices.size >= 12 || ctx.currentTime - lastReport < .042) return
+      lastReport = ctx.currentTime
+      project.report(weapon, 0.9 * pan, 0.32 / (1 + distance * 0.071), bare, reports[weapon])
+    },
     select(kit: 'cod' | 'cs2') {
       if (kit !== mode) stop()
       mode = kit

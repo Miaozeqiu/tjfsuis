@@ -1,11 +1,15 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, watch } from 'vue'
+import type { RoomState } from '../online/session'
+import KillMedal from './KillMedal.vue'
+import WeaponMark from './WeaponMark.vue'
 import CampusGlyph from '../campus/CampusGlyph.vue'
 import type { State } from '../binhai3d/tour'
 import type { FootAction } from './firstPerson'
-import { belt, lowAmmo } from './strafe'
+import { weapons } from './arsenal'
+import { gearSlots, lowAmmo } from './strafe'
 
-const props = defineProps<{ state: State; locked: boolean; blocked: boolean }>()
+const props = defineProps<{ state: State; room?: RoomState; locked: boolean; blocked: boolean }>()
 const emit = defineEmits<{
   action: [action: FootAction]
   trigger: [down: boolean, heavy?: boolean]
@@ -15,6 +19,7 @@ const emit = defineEmits<{
   lock: []
   sound: []
   models: []
+  arsenal: []
 }>()
 type Move = FootAction | 'models' | 'heavy'
 function activate(action: Move) {
@@ -22,11 +27,24 @@ function activate(action: Move) {
   if (action === 'models') emit('models')
   else emit('action', action)
 }
+const belt = computed(() => gearSlots.slice(0, props.state.loadout?.length ?? 3))
+const weapon = computed(() => weapons[props.state.weaponId ?? 0]!)
+const altFire = computed(() => !!(props.state.throwable || weapon.value.altInterval))
+const alternate = computed(() => {
+  const name = props.state.alternate
+  if (name === '安装消音器') return '安装'
+  if (name === '拆下消音器') return '拆下'
+  if (props.state.scoped === 1 && weapon.value.scope?.length === 2) return '放大'
+  return name
+})
 const armed = computed(() => props.state.rounds !== undefined)
 const low = computed(() => armed.value && lowAmmo(props.state.rounds!, props.state.capacity!))
 const fireHint = computed(() => {
-  if (props.state.melee) return props.blocked ? 'J 轻击 · K 重击' : '左键轻击 · 右键重击'
+  if (props.state.melee) return props.blocked ? 'J 轻击 · X 重击' : '左键轻击 · X 重击'
   const key = props.blocked ? 'J' : '左键'
+  if (weapon.value.altInterval) return '按住' + key + '蓄力 · X 速射'
+  if (props.state.throwable) return key + '高抛 · X 低抛'
+  if (props.state.burst) return key + '三连发 · X 切换'
   return props.state.automatic ? '按住' + key + '连射' : key + '单发'
 })
 let jumpPointer: number | undefined
@@ -115,36 +133,24 @@ const actions = computed(
   <div
     class="match"
     :data-pace="state.pace"
-    :class="{ locked, armed, melee: state.melee }"
-    :data-swing="state.swinging"
+    :class="{ locked, armed, melee: state.melee, online: !!room }"
+    :data-swing="state.swinging" :data-weapon="state.weaponId"
   >
+    <div v-if="!room && state.flash" class="flash" :style="{opacity:Math.min(.94,state.flash*1.3)}" aria-hidden="true"></div>
+    <div v-if="state.scoped" class="optics" aria-hidden="true" :class="{dot:weapon.group!=='sniper'}">
+      <div class="lens"><i></i></div>
+    </div>
     <div
-      v-if="!state.inspecting && !state.reloading"
+      v-else-if="!state.inspecting && !state.reloading"
       class="cross"
       :style="{ '--spread': cross + 'px' }"
       aria-hidden="true"
     >
       <i></i><i></i><i></i><i></i>
     </div>
-    <div
-      class="velocity"
-      :class="{ chain: (state.hops ?? 0) > 1 }"
-      :aria-label="stance"
-      :data-hops="state.hops"
-    >
-      <span class="speed">{{ speed }}</span
-      ><span class="units">u/s</span>
-      <span class="stance">{{ stance }}</span>
-      <span class="track" aria-hidden="true">
-        <i :style="{ transform: 'scaleX(' + Math.min(1, speed / 250) + ')' }"></i>
-        <i
-          v-if="speed > 250"
-          class="gain"
-          :style="{ transform: 'scaleX(' + Math.min(1, speed / 250 - 1) + ')' }"
-        ></i>
-      </span>
-    </div>
-    <div class="belt" role="group" aria-label="随身装备">
+    <div class="loadout">
+      <button v-if="state.arsenal" class="open-library" aria-label="武器库" aria-keyshortcuts="B" @click="emit('arsenal')"><kbd>B</kbd> 武器库</button>
+      <div class="belt" role="group" aria-label="随身装备">
       <button
         v-for="(item, i) in belt"
         :key="item"
@@ -158,36 +164,62 @@ const actions = computed(
         <span v-if="state.weapon === item" class="name">{{
           state.reloading ? '换匣' : state.inspecting ? '检视' : state.localNames?.[item] || item
         }}</span>
-        <svg viewBox="0 0 136 44" fill="currentColor" fill-rule="evenodd" aria-hidden="true">
-          <path
-            v-if="!i"
-            d="M2 18h9l1-2h3l2-8h2v7l6 2h8v-3l6-4h9l2-1h15l3-2h5v2l23 1 2 2 8 2 25 1 2 2v15h-4l-21-10-10-1-1-2h-5l2 14-7 2-4-11h-8l-2-4h-1q-3 12-11 19l-7-5q7-6 8-14H39l-1-1H3Zm21-1-3-2v2Zm14-2h10v-3h-7Zm40 5v3h6v-3h-2v2l-2-2ZM4 16H2v-1h4v1Z"
-          />
-          <path
-            v-else-if="i === 1"
-            d="M56 11h3l2-3h3l1 2h40V8h4l2 3 6 1 1 7-4 3h-6l7 15-1 2H98l-4-13-2 2H81l-4-6H62v-2l-6-1Zm24 11 2 4h10l-2-4h-4l1 3-3-1-1-2Zm21-9v5h1v-5Zm4 0v5h1v-5Z"
-          />
-          <path
-            v-else
-            d="M22 14q12 2 26 0l18 1 7 3 4-1h10c9 0 23 5 31 5l13-3 2 5-6 4-24 1-27-3-5-3H53l-7 1Q33 24 22 14Zm10 4 16 3 16-2Zm46 2v2h5v-2Zm9 0v3l9 1v-2Zm13 3v2l8 1v-2Zm13 2v2l10-1v-2Z"
-          />
-        </svg>
+        <WeaponMark :weapon="state.loadout?.[i]??i" />
         <span class="slot">{{ i + 1 }}</span>
       </button>
+      </div>
     </div>
-    <div
-      v-if="armed"
-      class="ammo"
-      :class="{ low }"
-      :aria-label="'剩余 ' + state.rounds + ' 发，弹匣容量 ' + state.capacity + ' 发'"
-    >
-      <span v-if="!state.rounds && !state.reloading" class="empty">空仓<span> · R 换匣</span></span>
-      <strong>{{ state.rounds }}</strong
-      ><span class="total">/ {{ state.capacity }}</span>
+    <div class="readout">
+      <div class="wing">
+        <div
+          class="velocity"
+          :class="{ chain: (state.hops ?? 0) > 1 }"
+          :aria-label="stance"
+          :data-hops="state.hops"
+        >
+          <span class="speed">{{ speed }}</span
+          ><span class="units">u/s</span>
+          <span class="stance">{{ stance }}</span>
+          <span class="track" aria-hidden="true">
+            <i :style="{ transform: 'scaleX(' + Math.min(1, speed / 250) + ')' }"></i>
+            <i
+              v-if="speed > 250"
+              class="gain"
+              :style="{ transform: 'scaleX(' + Math.min(1, speed / 250 - 1) + ')' }"
+            ></i>
+          </span>
+        </div>
+        <div v-if="room" class="health" :class="{ danger: room.hp <= 34 }" role="meter"
+          aria-label="生命值" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="room.hp">
+          <span v-if="room.shield" class="protection">出生保护</span>
+          <strong>{{ room.hp }}</strong>
+          <span class="gauge"><i :style="{ transform: 'scaleX(' + room.hp / 100 + ')' }"></i></span>
+        </div>
+      </div>
+      <KillMedal :kills="room?.kills ?? 0" :online="!!room" />
+      <div class="wing">
+        <div
+          v-if="armed"
+          class="ammo"
+          :class="{ low }"
+          :aria-label="'剩余 ' + state.rounds + ' 发，弹匣容量 ' + state.capacity + ' 发'"
+        >
+          <span v-if="state.cooldown" class="empty">冷却 {{state.cooldown}} 秒</span>
+          <span v-else-if="state.primed" class="empty">松开投掷</span>
+          <span v-else-if="state.alternate && locked && state.rounds" class="empty alt-hint">X　{{state.alternate==='开镜'?alternate:state.alternate}}</span>
+          <span v-else-if="!state.rounds && !state.reloading && state.reloadable" class="empty">空仓<span> · R 换匣</span></span>
+          <strong>{{ state.rounds }}</strong>
+          <span class="total"><span aria-hidden="true">/ </span>{{ state.capacity }}</span>
+          <svg v-if="state.reloadable" class="cartridges" viewBox="0 0 18 20" fill="currentColor" aria-hidden="true">
+            <path d="M2 1h12l3 2-3 2H2zM2 8h12l3 2-3 2H2zM2 15h12l3 2-3 2H2z" />
+          </svg>
+        </div>
+        <span v-else-if="state.melee && locked" class="heavy-key"><kbd>X</kbd> 重击</span>
+      </div>
     </div>
     <div class="guide">
       <button class="lock" v-if="!locked" @click="$emit('lock')">
-        {{ blocked ? '拖动转向 · 重试锁定' : '点击画面锁定鼠标'
+        {{ blocked ? '左键拖动转向 · 重试锁定' : '点击锁定鼠标，移动即可转向'
         }}<span v-if="armed || state.melee">{{ fireHint }}</span>
       </button>
       <div class="keys">
@@ -230,6 +262,9 @@ const actions = computed(
       >
         {{ label }}
       </button>
+      <button v-if="alternate" class="secondary" @pointerdown.left.prevent="startMove(altFire?'heavy':'alternate',$event)"
+        @pointerup="releaseMove" @lostpointercapture="releaseMove" @pointercancel="releaseMove" @contextmenu.prevent
+        @click="!$event.detail && activate(altFire?'heavy':'alternate')">{{alternate}}</button>
       <button
         v-if="armed || state.melee"
         :class="state.melee ? 'light' : 'fire'"
@@ -242,22 +277,37 @@ const actions = computed(
         @contextmenu.prevent
         @click="!$event.detail && tap()"
       >
-        {{ state.melee ? '轻击' : '开火' }}
+        {{ state.melee ? '轻击' : state.throwable?'高抛':'开火' }}
       </button>
     </div>
   </div>
 </template>
 
 <style scoped>
+.flash {
+  position: absolute;
+  inset: 0;
+  background: #e9edee;
+  transition: opacity 0.1s;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .flash {
+    background: #73787e;
+  }
+}
 .match {
-  --active: #8dffe2;
+  --active: #bfdeff;
+  --coin: clamp(44px, 5.65vh, 68px);
+  --digits: clamp(30px, 4.2vh, 46px);
+  --action-bottom: var(--match-controls, var(--bottom));
   --shade: rgb(7 21 30 / 78%);
   position: absolute;
   inset: 0;
   pointer-events: none;
   color: white;
   text-shadow: 0 1px 3px #07161e;
-  background: linear-gradient(transparent calc(100% - 130px), rgb(5 17 24 / 0.4));
+  background: linear-gradient(transparent calc(100% - 136px), rgb(5 14 24 / .48));
   font: 600 13px/1.25 var(--font-sans);
   font-variant-numeric: tabular-nums;
 }
@@ -303,10 +353,13 @@ const actions = computed(
 .cross i:nth-child(4) {
   --a: 270deg;
 }
-.velocity {
-  position: absolute;
+.online .velocity {
+  position: fixed;
   left: var(--left);
-  bottom: calc(var(--bottom) + 3px);
+  bottom: calc(var(--action-bottom) + 3px);
+}
+.velocity {
+  position: relative;
   display: flex;
   align-items: baseline;
   width: 132px;
@@ -352,14 +405,19 @@ const actions = computed(
   color: #ffdf9c;
 }
 .belt {
+  display: grid;
+  justify-items: end;
+  gap: 1px;
+}
+.loadout {
   position: absolute;
-  bottom: var(--bottom);
+  bottom: var(--action-bottom);
   right: var(--right);
   display: grid;
   justify-items: end;
   gap: 1px;
 }
-.belt button {
+.loadout button {
   position: relative;
   display: flex;
   gap: 10px;
@@ -369,7 +427,7 @@ const actions = computed(
   border-inline-end: 3px solid #ffffff4a;
   background: linear-gradient(90deg, transparent, #09171d97);
 }
-.belt svg {
+.belt .weapon-mark {
   width: 108px;
   height: 35px;
   filter: drop-shadow(0 2px 2px #061a24a8);
@@ -382,7 +440,82 @@ const actions = computed(
   margin-right: -6px;
 }
 .belt button:not(:first-child) .name {
-  margin-right: -28px;
+  margin-right: -5px;
+}
+.match .open-library {
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  min-height: 32px;
+  font-size: 13px;
+}
+.open-library kbd {
+  font: 700 12px/1 Arial;
+  border: 1px solid #fff7;
+  border-radius: 3px;
+  padding: 3px 5px;
+}
+.locked .open-library {
+  opacity: 0.85;
+}
+.optics {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.lens {
+  width: 94vmin;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  position: relative;
+  overflow: hidden;
+  background: radial-gradient(circle, transparent 53%, #0002 65%, #0009 70%);
+  box-shadow:
+    0 0 0 150vmax #020407,
+    inset 0 0 2vmin #040609;
+  outline: 2px solid #040609;
+}
+.optics:not(.dot) .lens::before,
+.optics:not(.dot) .lens::after {
+  content: '';
+  position: absolute;
+  top: calc(50% - 0.5px);
+  left: 0;
+  width: 100%;
+  height: 1px;
+  background: #111;
+  box-shadow: 0 0 0.5px #222;
+}
+.optics:not(.dot) .lens::after {
+  transform: rotate(90deg);
+}
+.dot .lens {
+  width: 64vmin;
+  box-shadow: none;
+  outline: none;
+  background: none;
+}
+.dot i {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: clamp(2.5px,.47vmin,6px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #adff8f;
+  box-shadow:
+    0 0 1px 1px #0b481fba,
+    0 0 .55vmin .13vmin #31de5aaa;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dot i { animation: sight-in .12s ease-out both }
+  @keyframes sight-in {
+    0%, 46% { opacity: 0 }
+    100% { opacity: 1 }
+  }
 }
 .slot {
   font:
@@ -394,43 +527,83 @@ const actions = computed(
   border-color: currentColor;
   background: linear-gradient(90deg, transparent, #132a2f99 32%, #07171edd);
 }
-.armed .belt {
-  bottom: calc(var(--bottom) + 48px);
-}
-.ammo {
+.readout {
   position: absolute;
-  bottom: var(--bottom);
-  right: var(--right);
-  display: flex;
-  align-items: baseline;
-  gap: 7px;
-  padding: 3px 10px 3px 28px;
-  line-height: 1;
+  inset: auto var(--right) var(--bottom) var(--left);
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--coin) minmax(0, 1fr);
+  align-items: center;
+  max-width: clamp(370px, 37vw, 640px);
   color: var(--active);
-  border-inline-end: 3px solid currentColor;
-  background: linear-gradient(90deg, transparent, #07171edd 65%);
+  text-shadow: 0 2px 4px #041426e0, 0 0 14px #081a33c7;
 }
-.ammo strong {
-  font:
-    bold 36px/1 Arial,
-    sans-serif;
+.wing {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
-.ammo .total {
-  white-space: pre;
-  font:
-    bold 17px/1 Arial,
-    sans-serif;
-  color: #f5ffff;
+.wing:first-child::after, .wing:last-child::before {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(to right, #bedfff1f, #dbefffdb);
+  box-shadow: 0 1px 1px #071c3d55;
 }
-.ammo.low {
-  color: #ffd07b;
+.wing:last-child::before { transform: scaleX(-1); }
+.health, .ammo {
+  position: relative;
+  display: flex;
+  align-items: center;
+  font-size: var(--digits);
+  line-height: 1;
 }
-.ammo .empty {
-  align-self: center;
+.health {
+  min-width: max(50px, 1.9em);
+  justify-content: center;
+  padding-bottom: .12em;
 }
+.readout strong {
+  font-weight: 900;
+  line-height: 1.18;
+  letter-spacing: -.045em;
+}
+.gauge {
+  position: absolute;
+  height: .12em;
+  inset: auto 0 0;
+  background: #370d10a6;
+  box-shadow: 0 1px 2px #07111c80;
+}
+.gauge i { display: block; height: 100%; background: currentColor; transform-origin: left; }
+.danger { color: #ff6651; }
+.ammo.low { color: #ffbd65; }
+.total {
+  font-size: .52em;
+  font-weight: 800;
+  padding: .14em 0 .14em .38em;
+  margin-left: .46em;
+  border-left: 2px solid #07162188;
+}
+.cartridges {
+  height: .46em;
+  margin-left: .22em;
+  filter: drop-shadow(0 1px 2px #041426bf);
+}
+.empty, .protection {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(100% + 6px);
+  white-space: nowrap;
+  padding: 3px 5px;
+  font: 700 12px/1.3 var(--font-sans);
+  background: #0a1725b5;
+}
+.protection { color: #ffdb8d; }
 .guide {
   position: absolute;
-  bottom: var(--bottom);
+  bottom: calc(var(--bottom) + 2 * var(--coin));
   left: 50%;
   transform: translateX(-50%);
   display: grid;
@@ -460,7 +633,11 @@ const actions = computed(
 .keys button {
   min-height: 28px;
 }
-.keys kbd {
+.heavy-key {
+  white-space: nowrap;
+  font-size: 14px;
+}
+.keys kbd, .heavy-key kbd {
   font:
     700 11px/1 Arial,
     sans-serif;
@@ -498,20 +675,9 @@ const actions = computed(
   .chain .stance {
     font-size: 12px;
   }
-  .belt svg {
+  .belt .weapon-mark {
     width: 89px;
     height: 31px;
-  }
-}
-@media (pointer: fine) and (max-width: 640px) {
-  .guide {
-    left: var(--left);
-    transform: none;
-    bottom: calc(var(--bottom) + 58px);
-    justify-items: start;
-  }
-  .belt .name {
-    display: none;
   }
 }
 @media (pointer: fine) and (max-width: 390px) {
@@ -527,35 +693,49 @@ const actions = computed(
   .keys {
     gap: 5px;
   }
-  .belt svg {
+  .belt .weapon-mark {
     width: 72px;
   }
 }
 @media (pointer: coarse) {
+  .heavy-key,
+  .open-library kbd,
+  .alt-hint {
+    display: none;
+  }
+  .match .loadout .open-library {
+    font-size: 12px;
+    color: #a4ebdc;
+    justify-content: center;
+    min-height: 44px;
+    padding: 0;
+  }
+  .moves .secondary {
+    position: absolute;
+    grid-area: auto;
+    right: calc(100% + 6px);
+    top: 0;
+    width: 48px;
+    height: 48px;
+    touch-action: none;
+  }
   .empty span,
   .guide {
     display: none;
   }
-  .ammo {
-    bottom: calc(var(--bottom) + 161px);
-    padding: 2px 6px 2px 22px;
-  }
-  .ammo strong {
-    font-size: 25px;
-  }
-  .ammo .total {
-    font-size: 14px;
-  }
-  .belt,
-  .armed .belt {
+  .belt {
     display: flex;
     gap: 3px;
-    bottom: calc(var(--bottom) + 112px);
+  }
+  .loadout {
+    display: flex;
+    gap: 3px;
+    bottom: calc(var(--action-bottom) + 112px);
     background: var(--shade);
     border-radius: 5px;
     overflow: hidden;
   }
-  .belt button {
+  .loadout button {
     width: 60px;
     height: 44px;
     display: grid;
@@ -572,11 +752,11 @@ const actions = computed(
   .slot {
     display: none;
   }
-  .belt svg {
+  .belt .weapon-mark {
     width: 55px;
     height: 24px;
   }
-  .belt button:nth-child(2) svg {
+  .belt button:first-child svg.weapon-mark {
     transform: translateX(-7px) scale(1.22);
   }
   .moves {
@@ -585,7 +765,7 @@ const actions = computed(
     gap: 6px;
     align-items: stretch;
     right: var(--right);
-    bottom: var(--bottom);
+    bottom: var(--action-bottom);
     grid-template: 48px 48px / repeat(3, 58px);
   }
   .moves button {
@@ -616,10 +796,10 @@ const actions = computed(
   .armed .moves .fire {
     grid-area: 2/3/3/4;
   }
-  .velocity {
-    width: 94px;
-    bottom: calc(var(--bottom) + clamp(88px, 24vw, 110px) + 18px);
+  .online .velocity {
+    bottom: calc(var(--action-bottom) + clamp(88px, 24vw, 110px) + 14px);
   }
+  .velocity { width: 94px; }
   .speed {
     font-size: 26px;
   }
@@ -646,29 +826,38 @@ const actions = computed(
   .moves {
     grid-template-columns: repeat(3, 52px);
   }
-  .belt button {
+  .loadout button {
     width: 54px;
   }
 }
-@media (pointer: coarse) and (max-height: 395px) {
-  .ammo {
-    right: calc(var(--right) + 199px);
-    bottom: calc(var(--bottom) + 50px);
-  }
-  .belt,
-  .armed .belt {
-    bottom: var(--bottom);
-    right: calc(var(--right) + 199px);
-  }
-  .velocity {
-    left: calc(var(--left) + 112px);
-    bottom: calc(var(--bottom) + 5px);
+@media (max-width: 850px), (max-height: 530px) {
+  .match { --digits: 26px; --coin: 38px; }
+  .readout { max-width: 335px; }
+  .wing { gap: 6px; }
+  .empty, .protection { font-size: 10px; }
+}
+@media (pointer: coarse) and (min-width: 540px) {
+  .readout {
+    left: calc(var(--left) + 120px);
+    right: calc(var(--right) + 198px);
   }
 }
-@media (pointer: coarse) and (max-height: 395px) and (max-width: 630px) {
-  .velocity {
-    left: var(--left);
-    bottom: calc(var(--bottom) + 125px);
-  }
+@media (pointer: coarse) and (min-width: 790px) {
+  .readout { left: calc(var(--left) + 198px); }
+}
+@media (max-width: 680px) {
+  .match { --digits: 23px; --coin: 34px; }
+  .readout { max-width: 268px; }
+  .velocity { width: 84px; gap: 3px; }
+  .units { display: none; }
+  .speed { font-size: 23px; }
+  .stance { font-size: 10px; }
+  .cartridges { display: none; }
+  .empty span { display: none; }
+}
+@media (pointer: fine) and (max-width: 790px) {
+  .match { --action-bottom: calc(var(--bottom) + 68px); }
+  .guide { left: var(--left); transform: none; justify-items: start; bottom: calc(var(--action-bottom) + 48px); }
+  .belt .name { display: none; }
 }
 </style>

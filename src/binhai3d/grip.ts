@@ -1,5 +1,4 @@
 import { MathUtils, Vector3, type Group, type Object3D } from 'three'
-import { surfaceHeight } from './lakeside'
 import type { XZ } from './model'
 import type { playthings } from './playthings'
 import { names } from './plush'
@@ -72,6 +71,7 @@ export function grip(
   const local = new Vector3(), impulse = new Vector3(), strain = new Vector3()
   const up = new Vector3(0, 1, 0)
   const rayFrom = new Vector3()
+  let remotes = false, carrying = false
   let reaching = false
   let winding = false
   function held(t: Target) {
@@ -135,7 +135,7 @@ export function grip(
   }
 
   function passenger(t: Target) {
-    return t.doll ??= new Passenger(t.friend!, (x, z) => fits(t, x, z))
+    return t.doll ??= new Passenger(t.friend!, (x, z) => fits(t, x, z), walls.support)
   }
 
   const tip = new Vector3(), sweep = new Vector3(), closest = new Vector3(), contact = new Vector3()
@@ -148,6 +148,7 @@ export function grip(
   // Test each striking mass over the last physics tick. The grab and
   // strike solvers share the same contacts, even for a tumbling student.
   function strike(root: Group, body: RagBody, h: number) {
+    if (remotes) return
     const { combat, arms } = body
     const { move, side } = combat
     base.set(root)
@@ -269,7 +270,7 @@ export function grip(
     else if (dx) v.x *= -bounce
     if (dz && fits(t, p.x, p.z + dz)) p.z += dz
     else if (dz) v.z *= -bounce
-    const ground = surfaceHeight(p.x, p.z)
+    const ground = walls.support(p.x, p.z, 1, t.radius * .5)
     p.y += v.y * h
     if (p.y <= ground) {
       p.y = ground
@@ -340,7 +341,7 @@ export function grip(
       else {
         t.velocity.setScalar(0)
         const p = t.root.position
-        p.y = surfaceHeight(p.x, p.z)
+        p.y = walls.support(p.x, p.z, 1, t.radius * .5)
         move(t, 0)
       }
     }
@@ -460,7 +461,7 @@ export function grip(
     const spread = side * (t.radius + .235 * base.size)
     const tx = lerp(x + gap * sin(orbit) + spread * cos(facing), midpoint.x, blend)
     const tz = lerp(z + gap * cos(orbit) - spread * sin(facing), midpoint.z, blend)
-    const level = lerp(surfaceHeight(x, z) + rest, midpoint.y, blend) - t.center
+    const level = lerp(walls.support(x, z, root.scale.x) + rest, midpoint.y, blend) - t.center
     v.x += h * 36 * (36 * (tx - p.x) + 1.63 * (.96 * (x - root.position.x) / h - v.x))
     v.z += h * 36 * (36 * (tz - p.z) + 1.63 * (.96 * (z - root.position.z) / h - v.z))
     v.y += h * 36 * (36 * (level - p.y) - 1.61 * v.y)
@@ -481,7 +482,11 @@ export function grip(
       const paw = hands[i]!, pad = body.arms[i]!.pad
       base.world(paw.pad, pad.p)
       base.world(paw.speed, pad.v, true)
-      if (!paw.held && !paw.fixed) low = max(low, seek(paw, i, root, body, height))
+      if (remotes) {
+        // Remote bodies are authoritative. Only animate the local arms here.
+        load = carrying ? .76 : 0
+        r.palms[i]!.set((i ? 1 : -1) * .34, height + (carrying ? 1.12 : .89) + .12 * r.windup, .65)
+      } else if (!paw.held && !paw.fixed) low = max(low, seek(paw, i, root, body, height))
     }
     const split = separateHands()
     for (let i = 0; i < 2; ++i) {
@@ -574,7 +579,7 @@ export function grip(
     if (reaching) {
       // The arm solver runs in the incoming heading, after both
       // characters have advanced. Use that same frame for each palm.
-      base.place(pos[0], surfaceHeight(...pos), pos[1], facing, root.scale.x)
+      base.place(pos[0], walls.support(...pos, root.scale.x), pos[1], facing, root.scale.x)
       for (let i = 0; i < 2; ++i) {
         const paw = hands[i]!, contact = body.reach.contacts[i]!
         const t = paw.held, part = paw.attachment?.part
@@ -592,6 +597,7 @@ export function grip(
     }
     // The little props never obstruct a route. Walking into a loose one
     // imparts the component of the player's speed along the contact normal.
+    if (remotes) return reaching
     for (const t of props) {
       if (held(t) || t.lift > .85 || height > t.lift + .58) continue
       const p = t.root.position
@@ -614,7 +620,12 @@ export function grip(
   return {
     step, release, coast, reset, lieDown, strike,
     start() { reaching = true },
-    charge() { winding = hands.some(paw => paw.held) },
+    network(online: boolean, holding = false) {
+      if (online !== remotes) reset()
+      remotes = online
+      carrying = holding
+    },
+    charge() { winding = carrying || hands.some(paw => paw.held) },
     get reaching() { return reaching },
     get anchored() { return hands[0].fixed || hands[1].fixed },
     get holding() {
@@ -622,6 +633,7 @@ export function grip(
       return a && b && a !== b ? a.name + '和' + b.name : (a ?? b)?.name
     },
     get speed() {
+      if (remotes && reaching) return carrying ? .48 : .8
       return hands.some(paw => paw.held?.friend) ? .61 : hands.some(paw => paw.held) ? .91 : 1
     },
     moving(root: Object3D) {

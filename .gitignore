@@ -40,3 +40,7 @@ playwright-report/
 test-results/
 *.pem
 *.key
+/public/game/real/G05.jpg
+/public/game/real/G06.jpg
+/public/game/real/P36.jpg
+/public/game/real/P41.jpg

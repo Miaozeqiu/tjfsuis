@@ -475,10 +475,11 @@ export function rig(root: T.Group, kind: Friend) {
       // A long ear or tail can touch first on a somersault. Only the
       // inverted trick needs a full skin pass on a roaming student.
       settle ??= softContact(joints, pads)
-      settle(refitLeg, true)
+      settle.floor(refitLeg, true)
     }
   }
   return {
+    joints,
     swivel: neckJoint,
     pads,
     pose,

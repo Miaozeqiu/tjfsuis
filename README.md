@@ -1,6 +1,6 @@
 # 天津外国语大学校园漫游
 
-**[进入校园](https://tjfsu.is/game/3d?map=binhai&mode=walk)**　·　[场景预览与在线工具](https://miaozeqiu.github.io/tjfsuis/)　·　[《猛兽派对》风格设计规范](docs/party-animals/README.md)　·　[本地运行](#本地运行)　·　[素材与授权](THIRD_PARTY.md)
+**[进入校园](https://tjfsu.is/game/3d?map=binhai&mode=walk)**　·　[场景预览与在线工具](https://miaozeqiu.github.io/tjfsuis/)　·　[《猛兽派对》风格设计规范](docs/party-animals/README.md)　·　[本地运行](#本地运行)　·　[地图开发](docs/map-development.md)　·　[素材与授权](THIRD_PARTY.md)
 
 从滨海主楼前的喷泉出发，沿映清湖走到教学楼。在线漫游目前开放滨海校区，可随时切换像素、动漫和实景三种场景。
 
@@ -27,6 +27,8 @@ npm run dev
 
 打开 [本地像素地图](http://127.0.0.1:5174/game) 或 [滨海动漫 3D](http://127.0.0.1:5174/game/3d?map=binhai&mode=walk)。端口占用时可运行 `npm run dev -- --port 5190`。
 
+默认进入单人模式，可以直接[试改阅新广场](docs/map-development.md)。源码包含[联机客户端](src/online/)，配置[可选服务](docs/online.md)后可在 3D 场景加入房间。
+
 公开版自带绘制的像素人物、植被、街景印刷品和简化道具。在线站点另配部分贴图、人物与文件动作。公开源码保留了[第一人称交互和本地模型导入](docs/first-person.md)，未附带第三方游戏原始素材包。
 
 打开[本地身法练习](http://127.0.0.1:5174/game/3d?map=binhai&at=阅新广场&scene=real&mode=cs2)，按 **4** 投掷烟雾弹、**J** 穿烟、**5** 投掷高爆弹。详见[人物阴影与互动烟雾](docs/real-match-effects.md)。桌面端可在实景菜单切换画质优先、均衡和帧率优先。
@@ -42,6 +44,7 @@ npm run preview
 
 ```bash
 npx playwright install chromium
+npm run test:standalone
 npm run test:campus
 npm run test:landscape
 npm run test:mobile
@@ -86,6 +89,7 @@ npm run test:first-person
 | 《猛兽派对》风格研究与制作 | [场景美术规范](docs/party-animals/scene.md) · [四景互动图册](https://miaozeqiu.github.io/tjfsuis/party-animals/scene.html) · [验收单示例](docs/party-animals/review.md#example) |
 | 建筑、道路、树木、光照和毛发 | [滨海校园实作](docs/party-animals/scene-campus.md) · [动漫渲染](src/binhai3d/) · [马场道建筑存档](src/machang3d/) |
 | 字体、色板、菜单状态和触屏布局 | [界面与交互](docs/party-animals/ui.md) · [主题样式](src/binhai3d/campusHud.css) |
+| 修改地图和本地验证 | [入门示例与文件索引](docs/map-development.md) · [可选联机与地图导出](docs/online.md) |
 | 校园数据、像素绘制和步行路线 | [校区地图](src/campus/maps.ts) · [场景绘制](src/campus/render.ts) · [共享模块](shared/) |
 | 实景材质、反射和第一人称视角 | [实景渲染](src/real3d/) · [操作和本地模型](docs/first-person.md) |
 | 同机位对照与控件误差 | [验收清单](docs/party-animals/review.md) · [两本手册、取样表和三个离线工具](docs/party-animals/reference/README.md) |

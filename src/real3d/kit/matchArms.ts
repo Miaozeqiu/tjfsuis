@@ -34,6 +34,7 @@ export function fixedGrips(scene: T.Object3D, data: FieldKit) {
     lastPreview = false
   const lastPosition = new T.Vector3()
   return (rig: T.Group, item: Item, preview: boolean) => {
+    if (item === '投掷物') return
     if (lastItem !== item || preview !== lastPreview || !lastPosition.equals(rig.position)) {
       const [a, b] = sockets[item]
       place(main, a, rig)

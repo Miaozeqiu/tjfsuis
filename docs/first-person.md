@@ -33,6 +33,6 @@
 
 在安装 Playwright Chromium 后，用 Node.js 24 运行 `npm run build:samples`。脚本使用 [Parts](../src/real3d/kitGeometry.ts) 的几何图元、程序生成的表面纹理和 Meshopt 编码，写入 `src/real3d/kit/samples/`。这两个文件已经随库提供。替换样例时保留手握位置与主体的外形跨度，以免影响导入模型的自动缩放。
 
-`npm run test:first-person` 覆盖移动、连跳、镜头、腕部连接、装备切换和本地 GLB 导入。遇到 `available: false`，该检查依赖可选模型包。仅使用随库样例时，23 组中有 15 组可以执行，另外 8 组会明确跳过。加载恢复测试会故意模拟文件损坏和服务不可用。
+`npm run test:first-person` 覆盖移动、连跳、镜头、腕部连接、装备切换和本地 GLB 导入。遇到 `available: false`，该检查依赖可选模型包。仅安装随库样例时，此类检查会明确跳过。加载恢复测试会故意模拟文件损坏和服务不可用。
 
 高级用法可查阅[本地打包脚本](../scripts/pack-viewmodels.mjs)。自行准备相匹配且有权使用的素材时，源文件放在 `vendor/CS2-Assets/`，打包产物位于 `src/real3d/kit/project.local/`。这两个目录都由 Git 忽略，常规构建无需它们。浏览器导入单个 GLB 无需运行打包脚本。

@@ -1,6 +1,8 @@
 import type { Shot, Strafe, Swing } from '../strafe'
+import { arsenalURL, weapons } from '../arsenal'
+import { downloadKit, equipmentBytes } from './download'
 
-const files = import.meta.glob<string>('./project.local/kit-sounds.bin', {
+const files = import.meta.glob<string>('@campus-project/kit-sounds.bin', {
   eager: true,
   query: '?url',
   import: 'default',
@@ -22,10 +24,9 @@ type Bank = {
   wall?: string
 }
 
-async function fetchBank(path: string) {
-  const res = await fetch(path)
-  if (!res.ok) throw Error('Audio unavailable')
-  const bytes = await res.arrayBuffer()
+async function fetchBank(path: string, signal?: AbortSignal) {
+  const bytes = await downloadKit('sounds', path, signal)
+  signal?.throwIfAborted()
   const view = new DataView(bytes)
   if (view.getUint32(0) !== 0x43534e44) throw Error('Invalid audio header')
   const n = view.getUint32(4, true)
@@ -44,6 +45,30 @@ async function fetchBank(path: string) {
   return { map, samples }
 }
 
+// Only the selected loadout is decoded. A single gapless MP3 stream per
+// weapon preserves the sample offsets for short mechanical events.
+async function compressed(name: string, signal?: AbortSignal) {
+  const path = arsenalURL(name + '.bin')
+  if (!path || !window.OfflineAudioContext) return
+  const bytes = await equipmentBytes(path, signal)
+  const view = new DataView(bytes)
+  if (view.getUint32(0) !== 0x43535033) throw Error('Bad audio header')
+  const n = view.getUint32(4, true)
+  const map: Bank = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 8, n)))
+  const decoded = await new OfflineAudioContext(1, 1, map.rate).decodeAudioData(bytes.slice(8 + n))
+  signal?.throwIfAborted()
+  const samples = map.samples.map(([start, count, channels]) => {
+    if (start < 0 || start + count > decoded.length || channels > decoded.numberOfChannels)
+      throw Error('Truncated audio')
+    const slice = new AudioBuffer({ numberOfChannels: channels, length: count, sampleRate: map.rate })
+    for (let c = 0; c < channels; c++)
+      slice.getChannelData(c).set(decoded.getChannelData(c).subarray(start, start + count))
+    return slice
+  })
+  return { map, samples }
+}
+type Decoded = Awaited<ReturnType<typeof fetchBank>>
+
 type Voice = (
   data: AudioBuffer,
   volume: number,
@@ -52,8 +77,38 @@ type Voice = (
 ) => AudioBufferSourceNode | undefined
 export type SoundLookup = (w: Strafe) => string | undefined
 
-export function projectAudio(voice: Voice, release = (node: AudioBufferSourceNode) => node.stop()) {
-  let bank: Awaited<ReturnType<typeof fetchBank>> | undefined
+export function projectAudio(
+  voice: Voice,
+  release = (node: AudioBufferSourceNode) => node.stop(),
+  signal?: AbortSignal,
+) {
+  let bank: Decoded | undefined, reports: Decoded | undefined, contacts: Decoded | undefined
+  let loadingReports = false
+  const ready = new Map<number, Decoded>()
+  async function prepareReports() {
+    if ((reports && contacts) || closed || loadingReports) return
+    loadingReports = true
+    try {
+      // These packs are optional independently. A failed download should
+      // neither block the other one nor discard an already decoded bank.
+      await Promise.allSettled([
+        !reports && compressed('reports', signal).then(next => { if (!closed) reports = next }),
+        !contacts && compressed('contacts', signal).then(next => { if (!closed) contacts = next }),
+      ])
+    } finally {
+      loadingReports = false
+    }
+  }
+  async function prepareWeapon(id: number, request: AbortSignal) {
+    const weapon = weapons[id]!
+    const next = id >= 3 ? await compressed(weapon.key, request) : undefined
+    return () => {
+      if (closed) return
+      if (next) ready.set(weapon.slot, next)
+      else ready.delete(weapon.slot)
+      endClip()
+    }
+  }
   let lookup: SoundLookup | undefined
   let loading = false,
     closed = false
@@ -70,7 +125,7 @@ export function projectAudio(voice: Voice, release = (node: AudioBufferSourceNod
     if (!url || loading || closed || bank || !window.AudioContext) return
     loading = true
     try {
-      const result = await fetchBank(url)
+      const result = await fetchBank(url, signal)
       if (!closed) bank = result
     } catch {
       // The next user interaction can retry, without delaying the model.
@@ -78,9 +133,9 @@ export function projectAudio(voice: Voice, release = (node: AudioBufferSourceNod
       loading = false
     }
   }
-  function play(key: string, pan = 0, level = 1) {
-    const event = bank?.map.events[key]
-    if (!event || !bank) return
+  function play(key: string, pan = 0, level = 1, source = bank) {
+    const event = source?.map.events[key]
+    if (!event || !source) return
     const options = event.variants
     let index = Math.floor(Math.random() * options.length)
     if (options.length > 1 && previous.get(key) === index) index = (index + 1) % options.length
@@ -88,10 +143,10 @@ export function projectAudio(voice: Voice, release = (node: AudioBufferSourceNod
     const rate = event.pitch + event.low + Math.random() * (event.high - event.low)
     // Preserve the event's relative dynamics, lifting quiet fabric in the
     // near-field mix while allowing headroom for simultaneous metal hits.
-    return voice(bank.samples[options[index]!]!, level * Math.pow(event.volume, 0.64), rate, pan)
+    return voice(source.samples[options[index]!]!, level * Math.pow(event.volume, 0.64), rate, pan)
   }
-  function cue(key: string, level = 1, group = active) {
-    const node = play(key, 0, level)
+  function cue(key: string, level = 1, group = active, source = bank) {
+    const node = play(key, 0, level, source)
     if (!node) return
     group.add(node)
     node.addEventListener('ended', () => group.delete(node), { once: true })
@@ -116,6 +171,8 @@ export function projectAudio(voice: Voice, release = (node: AudioBufferSourceNod
       lookup = resolve
     },
     prepare,
+    prepareWeapon,
+    prepareReports,
     stop,
     takeOff() {
       if (bank?.map.jump) play(bank.map.jump)
@@ -123,8 +180,44 @@ export function projectAudio(voice: Voice, release = (node: AudioBufferSourceNod
     landing() {
       if (bank) play(bank.map.land, 0, 0.86)
     },
+    defeat(head: boolean, role: 'victim' | 'attackerfeedback' | 'onlooker' = 'victim', pan = 0, level = 1) {
+      if (!contacts) {
+        void prepareReports()
+        return false
+      }
+      const key = (head ? 'player.deathheadshot.' : 'player.deathbody.') + role
+      const flesh = !head && role !== 'attackerfeedback'
+      play(key, pan, level * (flesh ? .36 : 1), contacts)
+      if (flesh) play('player.deathbody.flesh', pan, level * .25, contacts)
+      return true
+    },
+    contact(weapon: number | undefined, pan: number, level: number, soft: boolean) {
+      if (!contacts) return false
+      const group = weapon === undefined ? undefined : weapons[weapon]?.group
+      const kind = group === 'mg' ? 'heavy' : group === 'shock' ? 'pistol' : group
+      const key = kind ? 'weapon.' + kind + '.impact' : soft ? 't.impactsoft' : 't.impacthard'
+      return !!play(key, pan, level * (kind ? .38 : 1), contacts)
+    },
     step(tile: boolean, pan: number) {
       if (bank) play(tile ? bank.map.tile : bank.map.road, pan, 0.82)
+    },
+    report(id: number, pan: number, level: number, bare = false, builtIn?: string) {
+      // A remote report cannot advance or interrupt the local motion timeline.
+      const weapon = weapons[id]
+      if (!weapon || weapon.slot === 2) return
+      // The full AK and Deagle bank may still be downloading on a phone.
+      // Both are also present in the smaller remote bank, including ID zero.
+      const primary = builtIn && bank?.map.timelines[builtIn]?.[0]
+      if (primary) {
+        play(primary[1], pan, level, bank)
+        return
+      }
+      const key = (bare ? 'bare_report' : 'report') + id
+      const equipped = ready.get(weapon.slot)
+      const source = equipped?.map.timelines[key] ? equipped : reports
+      if (!source) void prepareReports()
+      const cue = source?.map.timelines[key]?.[0]
+      if (cue) play(cue[1], pan, level, source)
     },
     update(w: Strafe, preview = false) {
       const shot = !preview && w.shot && lastShot !== w.shot ? w.shot : undefined
@@ -139,7 +232,14 @@ export function projectAudio(voice: Voice, release = (node: AudioBufferSourceNod
         lastContact = impact
         if (bank?.map.wall) cue(bank.map.wall, impact.heavy ? 0.78 : 0.57, tails)
       }
-      const next = lookup?.(w)
+      const source = w.weaponId < 3 ? bank : ready.get(w.slot)
+      if (w.cue) {
+        const event = source?.map.timelines[w.cue]?.[0]
+        if (event) cue(event[1], 0.8, tails, source)
+        w.cue = undefined
+      }
+      let next = lookup?.(w)
+      if (next && w.unsilenced.has(w.weaponId) && source?.map.timelines['bare_' + next]) next = 'bare_' + next
       if (!next) {
         if (clip) endClip()
         return
@@ -159,21 +259,22 @@ export function projectAudio(voice: Voice, release = (node: AudioBufferSourceNod
         if (preview && w.seconds > 0.1) time = w.seconds - 0.032
       }
       // Use the same clock as the bones, never independent wall-clock timers.
-      const cues = bank?.map.timelines[next]
+      const cues = source?.map.timelines[next]
       if (cues)
         for (const [at, key] of cues) {
           if (at <= time || at > w.seconds) continue
           // Let each stereo report decay naturally across loop boundaries.
           // The clips are much hotter than foley, especially during a burst.
-          if (w.playing === 'shoot') cue(key, 0.43, tails)
-          else cue(key)
+          if (w.playing === 'shoot') cue(key, 0.43, tails, source)
+          else cue(key, 1, active, source)
         }
       time = w.seconds
     },
     dispose() {
       stop()
       closed = true
-      bank = undefined
+      bank = reports = contacts = undefined
+      ready.clear()
       lookup = undefined
     },
   }

@@ -52,6 +52,7 @@ export class Stride {
   private weight = 1
   private pivotLoad = 0
   private target = 0
+  private readonly displacement: XZ = [0, 0]
 
   get walkSpeed() {
     return walkingSpeed
@@ -99,6 +100,7 @@ export class Stride {
     roll?: XZ,
     bellyVelocity?: { x: number; z: number },
     forward = 0,
+    slide?: (pos: XZ, delta: XZ) => void,
   ) {
     if (dt <= 0) return
     const [tx, tz] = velocity
@@ -162,17 +164,43 @@ export class Stride {
       const sx = roll ? roll[0] / count : (oldX + this.x) * h * 0.5 + forward * sin(this.facing) / count
       const sz = roll ? roll[1] / count : (oldZ + this.z) * h * 0.5 + forward * cos(this.facing) / count
       let intoX = 0, intoZ = 0
-      if (sx && free(pos[0] + sx, pos[1])) pos[0] += sx
-      else if (sx) {
-        braking = max(braking, ramp(abs(this.x) / 4))
-        if (tx * sx > 0) intoX = tx * align
-        this.x = 0
+      const delta = this.displacement
+      delta[0] = sx
+      delta[1] = sz
+      if (slide && (sx || sz)) {
+        slide(pos, delta)
+        // Only the rejected displacement should feed the pushing pose.
+        // On an angled facade both world axes can still be moving.
+        const bx = sx - delta[0], bz = sz - delta[1]
+        const blocked = hypot(bx, bz)
+        if (blocked > 1e-10) {
+          const nx = bx / blocked, nz = bz / blocked
+          const speedIn = max(0, this.x * nx + this.z * nz)
+          const force = max(0, tx * nx + tz * nz) * align
+          braking = max(braking, ramp(speedIn / 4))
+          intoX = nx * force
+          intoZ = nz * force
+          this.x -= nx * speedIn
+          this.z -= nz * speedIn
+        }
       }
-      if (sz && free(pos[0], pos[1] + sz)) pos[1] += sz
-      else if (sz) {
-        braking = max(braking, ramp(abs(this.z) / 4))
-        if (tz * sz > 0) intoZ = tz * align
-        this.z = 0
+      if (slide && free(pos[0] + delta[0], pos[1] + delta[1])) {
+        pos[0] += delta[0]
+        pos[1] += delta[1]
+      } else {
+        // Terrain boundaries and a grip can also limit the move.
+        if (delta[0] && free(pos[0] + delta[0], pos[1])) pos[0] += delta[0]
+        else if (delta[0]) {
+          braking = max(braking, ramp(abs(this.x) / 4))
+          if (tx * delta[0] > 0) intoX = tx * align
+          this.x = 0
+        }
+        if (delta[1] && free(pos[0], pos[1] + delta[1])) pos[1] += delta[1]
+        else if (delta[1]) {
+          braking = max(braking, ramp(abs(this.z) / 4))
+          if (tz * delta[1] > 0) intoZ = tz * align
+          this.z = 0
+        }
       }
       // A glancing hit removes only the blocked component. Ramp into
       // pressure from rest, but keep an incoming stride through contact.

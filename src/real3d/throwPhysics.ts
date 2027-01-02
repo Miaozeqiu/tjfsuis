@@ -1,12 +1,13 @@
 import { contains } from '../binhai3d/footprint'
 import type { Footprint, XZ } from '../binhai3d/model'
-import type { Projectile } from './smoke/particle'
+import type { Projectile } from '../online/protocol'
 import type { FirstPerson } from './firstPerson'
 import { fillVolume } from './smoke/volume'
 import { obscures } from './smoke/events'
 import { practiceEvents } from './smoke/practice'
+import { utility } from './arsenal'
 
-export const he = 57,
+export const he = utility.id,
   flash = he + 1,
   smoke = he + 2,
   molotov = he + 3,
@@ -116,7 +117,7 @@ export function practice(floor: Ground, obstacles: Footprint[]) {
     },
     pierce: events.pierce,
     launch(
-      walker: { motion: FirstPerson['motion']; match: { weaponId: number; low: boolean; shot?: { alternate: boolean } } },
+      walker: { motion: FirstPerson['motion']; match: { weaponId: number; low: boolean; shot?: { alternate?: boolean } } },
       [x, z]: XZ,
       yaw: number,
       pitch: number,

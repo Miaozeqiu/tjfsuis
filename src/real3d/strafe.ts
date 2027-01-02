@@ -1,8 +1,12 @@
+import { weapons } from './arsenal'
 import { ViewPunch, type KickProfile } from './viewPunch'
 
 export const belt = ['AK-47', '沙漠之鹰', '蝴蝶刀'] as const
-export type Item = (typeof belt)[number]
-export type Handling = Item | 'next' | 'previous' | 'reload' | 'quiet' | 'crouch'
+// The classic labels are stable slot keys for local uploads and skins.
+// A wire ID identifies the actual attachment. They are not interchangeable.
+export const gearSlots = [...belt, '投掷物'] as const
+export type Item = (typeof gearSlots)[number]
+export type Handling = Item | 'alternate' | 'next' | 'previous' | 'reload' | 'quiet' | 'crouch'
 const localMotions = {
   idle: '待机',
   draw: '取出',
@@ -17,7 +21,16 @@ const localMotions = {
 } as const
 // A firing take also needs weapon data, event markers and attachment
 // points. A separately imported animation is only a pose, never a trigger.
-export const motions = { ...localMotions, shoot: '开火', slash: '轻击', stab: '重击' } as const
+export const motions = {
+  ...localMotions,
+  shoot: '开火',
+  slash: '轻击',
+  stab: '重击',
+  prime: '准备投掷',
+  throw: '投掷',
+  silence: '消音器',
+  cock: '预压扳机',
+} as const
 export type Motion = keyof typeof motions
 export type LocalMotion = keyof typeof localMotions
 export const motionIds = Object.keys(localMotions) as LocalMotion[]
@@ -30,7 +43,7 @@ export type FireProfile = {
 }
 export type Magazine = FireProfile & { rounds: number }
 export const lowAmmo = (rounds: number, capacity: number) => rounds <= Math.ceil(capacity / 5)
-export type Shot = { dry: boolean; low: boolean }
+export type Shot = { dry: boolean; low: boolean; alternate?: boolean }
 export const armSlot = (item: Item) => `手臂/${item}` as const
 export type ModelSlot = Item | ReturnType<typeof armSlot>
 export const modelSlots = [...belt, ...belt.map(armSlot)]
@@ -64,9 +77,11 @@ export type Variants = Partial<Record<Motion, number[]>>
 export type PreviewClip = { motion: Motion; variant: number; duration: number; label: string }
 const { max, min, hypot } = Math
 export const unit = 0.0254
-const speed: Record<Item, number> = { 'AK-47': 215, 沙漠之鹰: 230, 蝴蝶刀: 250 }
+
 // Treat sums such as ten 100 ms ticks as the exact one-second edge.
 const clockTolerance = 1e-8
+// The last moving hammer key in prepare_shoot_revolver is frame 9.
+const cockTime = 9 / 30
 const looped = new Set<Motion>(['idle', 'walk', 'run', 'crouch'])
 
 // This clock only selects clips that exist on the active model. There are
@@ -76,6 +91,76 @@ export class Strafe {
   variants = new Map<Item, Variants>()
   sequence = new Map<Item, Timing>()
   magazines = new Map<Item, Magazine>()
+  equipped = [0, 1, 2]
+  reserves = new Map<number, Magazine>()
+  recharge = new Map<number, number>()
+  unsilenced = new Set<number>()
+  bursts = new Set<number>()
+  scope = 0
+  cue?: 'zoom' | 'unzoom' | 'burst'
+  private burstLeft = 0
+  private cadence = 0
+  private shellLoaded = false
+  private thrown = false
+  get slot() {
+    return gearSlots.indexOf(this.item)
+  }
+  get weaponId() {
+    return this.equipped[this.slot] ?? 0
+  }
+  get spec() {
+    return weapons[this.weaponId]!
+  }
+  get throwable() {
+    return this.spec.slot === 3
+  }
+  get canAltFire() {
+    return this.melee || this.throwable || !!this.spec.altInterval
+  }
+  get zoom() {
+    return this.scope ? (this.spec.scope?.[this.scope - 1] ?? 90) / 90 : 1
+  }
+  get alternate() {
+    if (this.spec.scope) return this.scope === this.spec.scope.length ? '关镜' : '开镜'
+    if (this.spec.burst)
+      return this.bursts.has(this.weaponId) ? (this.spec.automatic ? '自动' : '单发') : '三连发'
+    if (this.tracks.get(this.item)?.silence)
+      return this.unsilenced.has(this.weaponId) ? '安装消音器' : '拆下消音器'
+    if (this.throwable) return '低抛'
+    if (this.spec.altInterval) return '速射'
+    return undefined
+  }
+  get cooldownLeft() {
+    if (!this.spec.charge) return 0
+    const since = this.recharge.get(this.spec.slot)
+    return since ? Math.max(0, Math.ceil((since - performance.now()) / 1000)) : 0
+  }
+  refillAll() {
+    this.recharge.clear()
+    for (const mag of this.reserves.values()) mag.rounds = mag.capacity
+    for (const mag of this.magazines.values()) mag.rounds = mag.capacity
+  }
+  equip(id: number, profile?: FireProfile) {
+    const slot = weapons[id]!.slot,
+      item = gearSlots[slot]!
+    const prev = this.magazines.get(item)
+    const old = this.equipped[slot]
+    if (prev && old !== undefined) this.reserves.set(old, prev)
+    this.equipped = this.equipped.slice()
+    this.equipped[slot] = id
+    this.sequence.delete(item)
+    if (profile) {
+      const mag = this.reserves.get(id) ?? { ...profile, rounds: profile.capacity }
+      this.magazines.set(item, mag)
+      this.reserves.set(id, mag)
+    } else this.magazines.delete(item)
+  }
+  drawEquipped(item: Item) {
+    this.cancelTrigger()
+    this.inspectHeld = false
+    this.pending = undefined
+    this.select(item)
+  }
   // A fresh edge per discharge, including when a short tap began and
   // ended between frames, or two automatic shots have identical times.
   shot?: Shot
@@ -141,7 +226,9 @@ export class Strafe {
   }
 
   get magazine() {
-    return this.tracks.get(this.item)?.shoot ? this.magazines.get(this.item) : undefined
+    return this.tracks.get(this.item)?.shoot || this.tracks.get(this.item)?.throw
+      ? this.magazines.get(this.item)
+      : undefined
   }
   get canReload() {
     return !!this.tracks.get(this.item)?.reload
@@ -153,14 +240,15 @@ export class Strafe {
     return (
       this.sampledTime > 0 ||
       this.pressed ||
-      (this.held && this.melee) ||
+      (this.held && (this.melee || this.throwable)) ||
+      this.cooldownLeft > 0 ||
       this.fadeAge < this.fade ||
       !!this.playing ||
       !!this.tracks.get(this.item)?.idle
     )
   }
   get limit() {
-    return speed[this.item] * unit
+    return (this.scope ? (this.spec.scopedSpeed ?? this.spec.speed) : this.spec.speed) * unit
   }
   private duration(id: Motion) {
     return this.variants.get(this.item)?.[id]?.[this.variant] ?? this.tracks.get(this.item)?.[id] ?? 0
@@ -184,6 +272,9 @@ export class Strafe {
         linear: curve === 'linear',
       })
     } else this.outgoing.length = 0
+    if (id === 'reload') this.shellLoaded = false
+    if (id === 'prime') this.thrown = false
+    if (id === 'inspect' || id === 'reload' || id === 'draw') this.scope = 0
     this.returning = false
     this.serial++
     this.fade = fade
@@ -227,9 +318,16 @@ export class Strafe {
       this.held = false
       return
     }
+    if (this.playing === 'reload' && this.spec.shell && this.magazine?.rounds) {
+      this.play()
+      this.pending = undefined
+    }
     if (
       this.held ||
-      (!this.melee && (!this.magazine || heavy)) ||
+      this.playing === 'throw' ||
+      this.playing === 'prime' ||
+      this.playing === 'silence' ||
+      (!this.melee && (!this.magazine || (heavy && !this.canAltFire))) ||
       this.target ||
       this.pending ||
       this.playing === 'reload'
@@ -242,7 +340,9 @@ export class Strafe {
     this.pressed = this.playing !== 'draw' && (!this.melee || this.cooldown <= 0.1)
   }
   cancelTrigger() {
+    if (this.playing === 'cock') this.play('idle', 0, 0.06)
     this.held = this.pressed = false
+    this.burstLeft = 0
     this.shot = undefined
   }
   private attack(dt: number, touches?: (reach: number) => boolean) {
@@ -269,6 +369,13 @@ export class Strafe {
   }
   private inspect() {
     const list = this.tracks.get(this.target ?? this.item)
+    if (
+      this.playing === 'prime' ||
+      this.playing === 'throw' ||
+      this.playing === 'silence' ||
+      this.playing === 'cock'
+    )
+      return
     if (!list?.inspect || this.playing === 'reload' || this.pending === 'reload') return
     if (this.playing === 'draw' && this.held) return
     if (this.playing === 'inspect' || this.pending === 'inspect') {
@@ -319,33 +426,86 @@ export class Strafe {
   }
   private discharge(dt: number) {
     const mag = this.magazine
-    if (!mag || !(this.pressed || (mag.automatic && this.held && mag.rounds))) return
-    // The cadence is independent of the duration of the recovery frames.
-    // Carry the fraction of a frame after each shot to avoid rate drift.
-    const wait = this.playing === 'shoot' ? Math.max(0, mag.interval - this.seconds) : 0
+    const spec = this.spec
+    const burst = this.bursts.has(this.weaponId)
+    if (
+      !mag ||
+      this.throwable ||
+      !(this.pressed || this.burstLeft || (!burst && mag.automatic && this.held && mag.rounds))
+    )
+      return
+    const wait = this.cadence
     if (wait > dt + clockTolerance) return
     this.pressed = false
     if (mag.rounds === 0) {
+      this.burstLeft = 0
       this.shot = { dry: true, low: false }
       return
     }
     mag.rounds--
-    this.shot = { dry: false, low: mag.rounds > 0 && lowAmmo(mag.rounds, mag.capacity) }
+    if (spec.charge) this.recharge.set(spec.slot, performance.now() + spec.charge * 1000)
+    if (burst && !this.burstLeft) this.burstLeft = 3
+    if (this.burstLeft) this.burstLeft--
+    const interval = burst
+      ? this.burstLeft
+        ? spec.burst!
+        : spec.burstCycle! - 2 * spec.burst!
+      : this.heavy
+        ? spec.altInterval!
+        : mag.interval
+    this.cadence = interval + (wait || dt)
+    this.shot = {
+      dry: false,
+      low: mag.rounds > 0 && lowAmmo(mag.rounds, mag.capacity),
+      ...(this.heavy ? { alternate: true } : {}),
+    }
     // Flash and ejection are sampled on the first firing frame. Even
     // after an inspection they must start at the firing attachments.
-    this.play('shoot', mag.rounds ? 0 : 1)
+    const variant =
+      spec.key === 'elite'
+        ? (mag.rounds <= 1 ? 2 : 0) + ((mag.rounds + 1) % 2)
+        : spec.altInterval
+          ? Number(this.heavy)
+          : mag.rounds
+            ? 0
+            : 1
+    this.play('shoot', variant)
     // The first tap starts at frame zero, even after an expensive frame.
     if (wait) this.seconds = Math.max(0, dt - wait)
     return true
   }
   private select(item: Item) {
-    this.cooldown = 0
+    this.cooldown = this.cadence = this.scope = 0
     if (item !== this.item) this.last = this.item
     this.item = item
     this.target = undefined
     this.play('draw')
   }
   action(action: Handling | 'inspect' | 'swap') {
+    if (action === 'alternate') {
+      const { scope, burst, group } = this.spec
+      const rifleOptic = group === 'rifle' && !!scope
+      if (
+        this.target ||
+        this.pending ||
+        (this.held && !rifleOptic) ||
+        this.playing === 'reload' ||
+        this.playing === 'silence' ||
+        this.playing === 'draw'
+      )
+        return
+      if (scope) {
+        if (this.playing === 'inspect') this.cancelInspection()
+        this.scope = (this.scope + 1) % (scope.length + 1)
+        this.cue = this.scope ? 'zoom' : 'unzoom'
+      } else if (burst) {
+        if (this.burstLeft) return
+        if (!this.bursts.delete(this.weaponId)) this.bursts.add(this.weaponId)
+        this.cue = 'burst'
+      } else if (this.tracks.get(this.item)?.silence)
+        this.play('silence', Number(this.unsilenced.has(this.weaponId)), 0.08)
+      return
+    }
     if (action === 'quiet') this.quiet = !this.quiet
     else if (action === 'crouch') this.low = !this.low
     else if (action === 'inspect') this.inspect()
@@ -370,10 +530,11 @@ export class Strafe {
     } else {
       let next: Item
       if (action === 'next' || action === 'previous') {
-        const index = belt.indexOf(this.target ?? this.item)
-        next = belt[(index + (action === 'next' ? 1 : 2)) % belt.length]!
+        const index = gearSlots.indexOf(this.target ?? this.item),
+          count = this.equipped.length
+        next = gearSlots[(index + (action === 'next' ? 1 : count - 1)) % count]!
       } else next = action === 'swap' ? this.last : action
-      if (next === (this.target ?? this.item)) return
+      if (gearSlots.indexOf(next) >= this.equipped.length || next === (this.target ?? this.item)) return
       this.cancelTrigger()
       this.inspectHeld = false
       this.pending = undefined
@@ -393,7 +554,26 @@ export class Strafe {
     const drawing = this.playing === 'draw'
     const ready = !drawing || this.seconds + dt + clockTolerance >= this.duration('draw')
     if (drawing && ready && this.held) this.pressed = true
-    if (ready && this.discharge(dt)) {
+    if (this.spec.charge && this.magazine) this.magazine.rounds = this.cooldownLeft ? 0 : 1
+    if (this.throwable && ready && this.pressed) {
+      this.pressed = false
+      if (this.magazine?.rounds) this.play('prime', 0, 0.07)
+      else this.shot = { dry: true, low: false }
+    }
+    if (ready && this.tracks.get(this.item)?.cock && !this.heavy && this.magazine?.rounds) {
+      // Keep the trigger live during the hammer draw. A short tap or
+      // cancelling a hold returns to rest without spending a round.
+      this.pressed = false
+      if (this.playing === 'cock') {
+        if (!this.held) this.play('idle', 0, 0.06)
+        else if (this.seconds + dt + clockTolerance >= cockTime) this.pressed = true
+      } else if (this.held && this.cadence <= cockTime) {
+        this.play('cock', 0, 0.045)
+      }
+    }
+    const fired = ready && this.discharge(dt)
+    this.cadence = max(0, this.cadence - dt)
+    if (fired) {
       const mag = this.magazine!
       const carry = this.seconds
       this.punch.step(dt - carry)
@@ -447,10 +627,48 @@ export class Strafe {
         }
       }
       const mag = this.magazine
-      if (this.playing === 'reload' && mag && this.seconds >= (mag.reloadAt[this.variant] ?? duration))
-        mag.rounds = mag.capacity
+      if (this.playing === 'throw' && !this.thrown && this.seconds >= 2 / 30 && mag) {
+        this.shot = { dry: false, low: false, alternate: this.heavy }
+        this.thrown = true
+        mag.rounds = 0
+        this.recharge.set(3, performance.now() + this.spec.charge! * 1000)
+      }
+      if (this.playing === 'reload' && mag) {
+        const shell = this.spec.shell
+        if (!this.shellLoaded && this.seconds + clockTolerance >= (mag.reloadAt[this.variant] ?? duration)) {
+          mag.rounds = shell ? min(mag.capacity, mag.rounds + 1) : mag.capacity
+          this.shellLoaded = true
+        }
+        if (shell && this.seconds >= shell[1]! && this.shellLoaded) {
+          if (mag.rounds < mag.capacity) {
+            this.seconds -= shell[1]! - shell[0]!
+            this.shellLoaded = false
+            this.loopStart = shell[0]
+            this.serial++
+          } else if (this.spec.outro! > shell[1]! && this.seconds < this.spec.outro!) {
+            this.seconds += this.spec.outro! - shell[1]!
+            this.loopStart = this.spec.outro
+            this.serial++
+          }
+        }
+      }
       if (this.seconds + clockTolerance < duration) return
       dt = max(0, this.seconds - duration)
+      if (this.playing === 'prime') {
+        if (this.held) {
+          this.seconds = duration
+          return
+        }
+        this.play('throw', Number(this.heavy))
+        continue
+      }
+      if (this.playing === 'silence') {
+        if (!this.unsilenced.delete(this.weaponId)) this.unsilenced.add(this.weaponId)
+      }
+      if (this.playing === 'throw') {
+        this.select(this.last === this.item ? belt[0] : this.last)
+        return
+      }
       if (this.target) this.select(this.target)
       else this.play()
       if (!this.playing && this.pending) {

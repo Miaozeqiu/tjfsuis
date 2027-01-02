@@ -80,7 +80,20 @@ try {
     executablePath: process.env.CHROMIUM_EXECUTABLE_PATH || undefined,
     args: process.platform === 'darwin' ? ['--enable-gpu', '--use-angle=metal'] : ['--enable-unsafe-swiftshader'],
   })
-  for (const name of fixtures) {
+  const checks = process.argv.includes('--companions')
+    ? [
+        'binhai-contact',
+        'binhai-stride',
+        'binhai-locomotion',
+        'binhai-paws',
+        'binhai-ragdoll',
+        'binhai-grip',
+        'binhai-grip-contact',
+        'binhai-combat',
+        'binhai-friends',
+      ]
+    : fixtures
+  for (const name of checks) {
     const fixture = new URL(`./${name}.playwright.js`, import.meta.url)
     const check = runInThisContext(await readFile(fixture, 'utf8'), { filename: fixture.pathname })
     const page = await browser.newPage({

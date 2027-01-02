@@ -62,9 +62,11 @@ export function usePointerLock(
     }
   }
   function down(e: PointerEvent) {
-    mousePress = enabled.value && e.pointerType === 'mouse' && e.button === 0 && !ownsLock()
+    // After a denial, left drag belongs to the player. A browser can emit
+    // click even after a long drag, so only the explicit retry should relock.
+    mousePress = enabled.value && !blocked.value && e.pointerType === 'mouse' && e.button === 0 && !ownsLock()
     // Reserve the first press for pointer lock so it cannot throw a punch.
-    if (mousePress && !blocked.value) e.stopImmediatePropagation()
+    if (mousePress) e.stopImmediatePropagation()
   }
   function click(e: MouseEvent) {
     if (!mousePress || e.button !== 0) return

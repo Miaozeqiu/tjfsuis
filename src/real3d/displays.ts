@@ -14,7 +14,8 @@ function posters(maps: Record<string, T.Texture>, s: number) {
     for (let i = 0; i < 2; i++) {
       c.save()
       c.translate(i * 768, 0)
-      c.drawImage(images[1 - i].image, 0, 0, 768, 384)
+      if (maps.P36) c.drawImage(maps.P36.image, i === 0 ? 0 : 357, 0, 640, 282, 0, 0, 768, 384)
+      else c.drawImage(images[1 - i].image, 0, 0, 768, 384)
       const band = c.createLinearGradient(0, 0, 0, 178)
       band.addColorStop(0, '#f9fffe')
       band.addColorStop(1, '#f9fffe00')

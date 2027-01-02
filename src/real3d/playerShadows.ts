@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { localCaster } from './localCaster'
+import { localCaster } from '../online/localCaster'
 import type { MobileBudget } from './mobile'
 
 // Only skin and equipment opt in. Nameplates, muzzle flashes and contact AO
@@ -62,7 +62,7 @@ export const playerOcclusion = `
 // The local player and the roster use independent sun depth maps.
 // Neither invalidates the expensive static campus shadow map.
 export function playerShadows(budget?: MobileBudget) {
-  const local = localCaster(casterLayer)
+  const local = localCaster(!!budget?.lite)
   const layer = new T.Group()
   const stage = new T.Scene()
   stage.matrixWorldAutoUpdate = false

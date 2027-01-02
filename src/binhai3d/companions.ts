@@ -1,7 +1,7 @@
 import { Stride } from './stride'
 import { grip } from './grip'
 import { playthings } from './playthings'
-import { wallContact } from './wallContact'
+import { companionRadius, wallContact } from './wallContact'
 import { activeRig } from './activeRig'
 import type { Attack } from './combat'
 import { touchdown } from './stridePoses'
@@ -152,6 +152,9 @@ function groundShadow(plane: T.PlaneGeometry, puppet: ReturnType<typeof rig>) {
 }
 
 export function companions(scene: T.Scene, paths: Paths) {
+  const walls = paths.walls ?? wallContact(paths.obstacles ?? [])
+  const free = (x: number, z: number) => paths.onLand ? paths.onLand(x, z) : paths.free(x, z)
+  const clear = (x: number, z: number, scale: number) => free(x, z) && walls.clear(x, z, companionRadius * scale)
   const cloth = fleece()
   const templates = new Map<Friend, ReturnType<typeof student>>()
   // Pairs wait beside the approach, leaving its central axis open.
@@ -190,10 +193,10 @@ export function companions(scene: T.Scene, paths: Paths) {
     root.traverse((part) => {
       if (part instanceof T.Mesh) part.layers.enable(castLayer)
     })
-    const [u, v] = paths.free(Math.round(x), Math.round(z))
+    const [u, v] = !paths.nearest || clear(x, z, size)
       ? [x, z]
       : paths.nearest([Math.round(x), Math.round(z)])
-    root.position.set(u, surfaceHeight(u, v, false), v)
+    root.position.set(u, walls.support(u, v, size), v)
     root.rotation.y = angle
     root.scale.setScalar(size)
     const contact = groundShadow(shade, puppet)
@@ -204,7 +207,7 @@ export function companions(scene: T.Scene, paths: Paths) {
       [-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75, 1].every((d) => {
         const x = u + d * Math.cos(angle),
           z = v - d * Math.sin(angle)
-        return paths.free(Math.round(x), Math.round(z)) && roadMargin(x, z) > 1.05
+        return clear(x, z, size) && roadMargin(x, z) > 1.05
       })
     return {
       root,
@@ -237,7 +240,7 @@ export function companions(scene: T.Scene, paths: Paths) {
     friend.u = u
     friend.v = v
     friend.angle = angle
-    friend.root.position.set(u, surfaceHeight(u, v, false), v)
+    friend.root.position.set(u, walls.support(u, v, friend.root.scale.x), v)
     friend.root.rotation.y = angle
   }
   let greeted: Student | undefined
@@ -246,16 +249,15 @@ export function companions(scene: T.Scene, paths: Paths) {
   let selected: typeof greeted, player: typeof greeted
   const stride = new Stride()
   let controlledRig: ReturnType<typeof activeRig> | undefined
-  const free = (x: number, z: number) => paths.free(x, z)
-  const walls = wallContact(paths.obstacles ?? [])
   let stillFrame = false
   const items = playthings(scene, paths)
+  let online = false, carried = false
   const hands = grip(cast, items, free, walls, (point) => {
     if (!stillFrame) effects.impact(point)
   })
   function canStep(x: number, z: number) {
     const combat = controlledRig?.body.combat
-    if (player && combat?.move && !combat.landed && combat.move !== 'dropkick' && !hands.reaching) {
+    if (!online && player && combat?.move && !combat.landed && combat.move !== 'dropkick' && !hands.reaching) {
       // The belly-driven rig has more forward travel beyond the braking
       // foot than a hip-driven rig. Reserve that travel on a charge, but
       // let short arms finish their stroke. Always allow a step away.
@@ -270,10 +272,13 @@ export function companions(scene: T.Scene, paths: Paths) {
           (p.x - from.x) * (x - from.x) + (p.z - from.z) * (z - from.z) > 0) return false
       }
     }
-    return !!player && free(x, z) && walls.fits(player.root.position, x, z, .83 * player.root.scale.x)
+    return !!player && free(x, z) && walls.fits(player.root.position, x, z, companionRadius * player.root.scale.x)
       && hands.canStep(player.root, x, z)
   }
   const laden: XZ = [0, 0]
+  function slide(pos: XZ, delta: XZ) {
+    walls.slide(pos, delta, companionRadius * player!.root.scale.x)
+  }
   let remainder = 0
   let pendingGrab = false
   function take() {
@@ -287,7 +292,7 @@ export function companions(scene: T.Scene, paths: Paths) {
     player.aside.set(0, 0)
     player.push.set(0, 0)
     player.puppet.reset()
-    controlledRig = activeRig(player.root, player.kind, player.puppet.pads)
+    controlledRig = activeRig(player.root, player.kind, player.puppet.pads, walls.support)
     const { skull, arms } = controlledRig.body
     player.contact.material.uniforms.contact!.value = [skull.p, arms[0]!.pad.p, arms[1]!.pad.p]
     const pos = player.root.position
@@ -346,7 +351,7 @@ export function companions(scene: T.Scene, paths: Paths) {
       controlledRig = undefined
       player.puppet.reset()
       const { root, u, v, angle } = player
-      root.position.set(u, surfaceHeight(u, v), v)
+      root.position.set(u, walls.support(u, v, root.scale.x), v)
       root.rotation.y = angle
     }
     player = selected = greeted = undefined
@@ -384,7 +389,7 @@ export function companions(scene: T.Scene, paths: Paths) {
         laden[0] = velocity[0] * speed
         laden[1] = velocity[1] * speed
         const push = hands.reaching ? 0 : combat.lunge(h)
-        stride.move(pos, laden, h, canStep, air, roll, controlledRig.body.bellyVelocity, push)
+        stride.move(pos, laden, h, canStep, air, roll, controlledRig.body.bellyVelocity, push, slide)
       }
       if (hands.step(player.root, controlledRig.body, pos, stride.facing, height, h)) active = true
       if (follow(pos, h, true, i * h - carry, i === count)) active = true
@@ -411,15 +416,16 @@ export function companions(scene: T.Scene, paths: Paths) {
       turn = Math.atan2(Math.sin(delta), Math.cos(delta))
     }
     const prev = controlledRig.query()
-    if (dt > 0) walls.prepare(controlledRig.body, x, z, stride.facing, root.scale.x)
+    const ground = walls.support(x, z, root.scale.x)
+    if (dt > 0) walls.prepare(controlledRig.body, x, z, stride.facing, root.scale.x, ground)
     if (!manual && dt > 0) {
       stride.pushX = stride.pushZ = 0
       const steps = Math.ceil(dt * 240)
       for (let i = 0; i < steps; ++i) hands.coast(root, controlledRig.body, dt / steps)
     }
     const clock = time + player.clockOffset + (stillFrame ? 0 : offset)
+    root.position.set(x, ground, z)
     const active = controlledRig.advance(travel / root.scale.x, dt, turn, stride, clock, stillFrame, render)
-    root.position.set(x, surfaceHeight(x, z), z)
     root.rotation.y = stride.facing
     if (dt > 0) {
       const now = controlledRig.query()
@@ -483,7 +489,7 @@ export function companions(scene: T.Scene, paths: Paths) {
       contact.position.y = .024 - lift
       contact.material.uniforms.lift!.value = lift
       const dist = camera.position.distanceTo(root.position)
-      root.visible = controlled || (dist < 170 && dist > 1.02)
+      root.visible = controlled || (!online && dist < 170 && dist > 1.02)
       if (!root.visible || dist > 51) return
       view.copy(root.position)
       view.y += 1.1
@@ -549,10 +555,10 @@ export function companions(scene: T.Scene, paths: Paths) {
           if (aside.lengthSq() + push.lengthSq() > 0.000001) {
             push.addScaledVector(aside, -dt * 12).multiplyScalar(Math.exp(-5.1 * dt))
             aside.addScaledVector(push, dt).clampLength(0, 1.6)
-            if (!free(baseX + aside.x, baseZ + aside.y)) {
+            if (!clear(baseX + aside.x, baseZ + aside.y, root.scale.x)) {
               aside.multiplyScalar(0.6)
               push.set(0, 0)
-              if (!free(baseX + aside.x, baseZ + aside.y)) aside.set(0, 0)
+              if (!clear(baseX + aside.x, baseZ + aside.y, root.scale.x)) aside.set(0, 0)
             }
           }
         }
@@ -560,7 +566,7 @@ export function companions(scene: T.Scene, paths: Paths) {
         const dz = baseZ + aside.y - root.position.z
         root.position.x = baseX + aside.x
         root.position.z = baseZ + aside.y
-        root.position.y = surfaceHeight(root.position.x, root.position.z, false)
+        root.position.y = walls.support(root.position.x, root.position.z, root.scale.x)
         const facing = angle + Math.atan(step * 5)
         const travel = Math.hypot(dx, dz)
         // Reappearing walkers may have crossed the whole patrol since
@@ -625,12 +631,31 @@ export function companions(scene: T.Scene, paths: Paths) {
     if (ds > 0) return [ds * Math.sin(stride.facing), ds * Math.cos(stride.facing)] as XZ
   }
   return {
+    // Reuse the same five meshes, coat materials and cached skin weights.
+    // Each player only needs an independent pose and a contact shadow.
+    network(active: boolean, holding = false) {
+      online = active
+      carried = holding
+      hands.network(active, holding)
+      if (active) { greeted = undefined; badge.visible = false }
+    },
+    remote(kind: Friend) {
+      const root = templates.get(kind)!.clone()
+      const puppet = rig(root, kind)
+      root.userData.classmate = true
+      root.traverse(part => { if (part instanceof T.Mesh) part.layers.enable(castLayer) })
+      const contact = groundShadow(shade, puppet)
+      root.add(contact)
+      scene.add(root)
+      return { root, puppet, contact }
+    },
+    get local() { return player },
     attack,
     get sprinting() { return sprinting() },
     grab,
     charge: hands.charge,
     toss(power = 1) {
-      if (hands.holding) hands.release(stride.facing, T.MathUtils.clamp(power, 0, 1), controlledRig?.body)
+      if (hands.holding || carried) hands.release(stride.facing, T.MathUtils.clamp(power, 0, 1), controlledRig?.body)
     },
     get grabbing() { return hands.reaching || pendingGrab },
     get holding() { return hands.holding },
@@ -640,6 +665,7 @@ export function companions(scene: T.Scene, paths: Paths) {
     stride,
     get playing() { return player?.kind },
     get belly() { return controlledRig?.belly },
+    get ground() { return player?.root.position.y },
     walk,
     motion: () => controlledRig?.query(),
     animate,

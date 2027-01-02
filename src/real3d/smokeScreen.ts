@@ -1,7 +1,8 @@
 import * as T from 'three'
 import type { RenderProfile } from './renderPolicy'
 import { atlas, cluster, clusterHull, gridWidth, type Batch, type Plume } from './smoke/cluster'
-import type { Projectile } from './smoke/particle'
+import type { Projectile } from '../online/protocol'
+import { equipmentBytes } from './kit/download'
 import { density, fade, fillVolume, radius, side } from './smoke/volume'
 import {
   disruption,
@@ -175,11 +176,7 @@ export function smokeBank(light: boolean) {
   let loading: Promise<void> | undefined
   const stop = new AbortController()
   function prepare() {
-    return (loading ??= fetch(noiseURL, { signal: stop.signal })
-      .then(response => {
-        if (!response.ok) throw new Error('Smoke texture unavailable')
-        return response.arrayBuffer()
-      })
+    return (loading ??= equipmentBytes(noiseURL, stop.signal)
       .then(data => {
         if (stop.signal.aborted || data.byteLength !== 64 ** 3 * 2) return
         shared.turbulence.value?.dispose()

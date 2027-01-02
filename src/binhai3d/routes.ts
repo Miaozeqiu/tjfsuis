@@ -1,5 +1,6 @@
 import { northern } from '../campus/perimeter'
 import { blockGrid, footprintPath } from './footprint'
+import { companionWalls, routeRadius } from './wallContact'
 import { clinicZ, bayCentre, bath, hotWater } from '../campus/services'
 import type { Model, XZ } from './model'
 import { left, top, width, depth } from './ground'
@@ -200,13 +201,24 @@ export const places: View[] = [
   },
 ]
 const index = (x: number, z: number) => (Math.round(z) - top) * width + Math.round(x) - left
+const inside = (x: number, z: number) => x >= -201 && x <= 224 && z >= -713 && z <= 198
 export class Paths {
   private price: Uint8Array
+  private terrain?: Uint8Array
+  readonly walls?: ReturnType<typeof companionWalls>
   readonly obstacles: Model['obstacles']
   map: HTMLCanvasElement
-  constructor(m: Model, canvas: HTMLCanvasElement) {
+  constructor(m: Model, canvas: HTMLCanvasElement, companions = false) {
     this.obstacles = m.obstacles
     const c = canvas.getContext('2d')!
+    // Preserve water and the campus boundary before stamping the routing
+    // grid. Walking uses the continuous footprints, including narrow gaps.
+    if (companions) {
+      this.walls = companionWalls(m)
+      const surface = c.getImageData(0, 0, width, depth).data
+      this.terrain = new Uint8Array(width * depth)
+      for (let i = 0; i < this.terrain.length; ++i) this.terrain[i] = surface[4 * i] >= 55 ? 1 : 0
+    }
     // Sample obstacles on the same integer metre grid as free(). Fractional
     // fillRect edges used to make narrow bollards walkable on pale paving.
     c.fillStyle = '#000'
@@ -232,14 +244,22 @@ export class Paths {
     }
   }
   free(x: number, z: number) {
-    return x >= -201 && x <= 224 && z >= -713 && z <= 198 && !!this.price[index(x, z)]
+    return inside(x, z) && !!this.price[index(x, z)]
+  }
+  onLand(x: number, z: number) {
+    return inside(x, z) && !!(this.terrain ?? this.price)[index(x, z)]
+  }
+  walkable(x: number, z: number, radius = routeRadius) {
+    return this.onLand(x, z) && (!this.walls || this.walls.clear(x, z, radius))
   }
   nearest([x, z]: XZ): XZ {
+    const safe = (a: number, b: number) => this.free(a, b) && (!this.walls ||
+      (this.walkable(a, b) && this.walkable(Math.round(a), Math.round(b))))
     for (let r = 0; r < 25; r++)
       for (let i = -r; i <= r; i++)
         for (const j of [-r, r]) {
-          if (this.free(x + i, z + j)) return [x + i, z + j]
-          if (this.free(x + j, z + i)) return [x + j, z + i]
+          if (safe(x + i, z + j)) return [x + i, z + j]
+          if (safe(x + j, z + i)) return [x + j, z + i]
         }
     return [8, 196]
   }
@@ -288,13 +308,18 @@ export class Paths {
       }
       if (closed[k]) continue
       closed[k] = 1
+      // A free, fractional starting position can round into a blocked cell.
+      // Validate the first leg from the actual feet, then use grid centres.
+      const x = (k % width) + left, z = Math.floor(k / width) + top
+      const fromX = k === a ? start[0] : x, fromZ = k === a ? start[1] : z
       for (let dz = -1; dz <= 1; dz++)
         for (let dx = -1; dx <= 1; dx++) {
           const n = k + dz * width + dx
-          if (!this.price[n] || closed[n] || !this.price[k + dx] || !this.price[k + dz * width]) continue
-          if (!this.free((n % width) + left, Math.floor(n / width) + top)) continue
+          if (!this.price[n] || closed[n] || !inside(x + dx, z + dz)) continue
+          if ((!this.walls || (dx && dz)) && (!this.price[k + dx] || !this.price[k + dz * width])) continue
           const g = scores[k] + this.price[n] * (dx && dz ? Math.SQRT2 : 1)
           if (scores[n] > g) {
+            if (this.walls && this.walls.sweep(fromX, fromZ, x + dx - fromX, z + dz - fromZ, routeRadius) < 1) continue
             prev[n] = k
             push(n, g)
           }

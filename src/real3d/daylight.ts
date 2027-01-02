@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { observeFall, reported } from './deathTiming'
+import { observeFall, reported } from '../online/deathTiming'
 import { aerialPerspective } from './air'
 import { exposureMeter } from './exposure'
 import { campusGrade, displayTransform, streetGrade } from './colourGrade'

@@ -1,5 +1,6 @@
 import * as T from 'three'
 import type { bindStudent } from './plushSkin'
+import type { ContactPlane } from './ragdoll'
 
 type Joints = ReturnType<typeof bindStudent>
 const { max, min, asin } = Math
@@ -54,7 +55,7 @@ export function softContact(joints: Joints, pads: T.Vector3[]) {
   const parent = bones.map((b) => bones.indexOf(b.parent as T.Bone))
   const objects = bones.map(() => new T.Matrix4())
   const matrices = bones.map(() => new T.Matrix4())
-  const best = new Float32Array(groups.length)
+  const best = new Float64Array(groups.length)
   const index = new Uint32Array(groups.length)
   const above = new T.Vector3(0, 1, 0),
     localUp = new T.Vector3()
@@ -63,7 +64,13 @@ export function softContact(joints: Joints, pads: T.Vector3[]) {
     world = new T.Vector3()
   const q = new T.Quaternion(),
     parentFrame = new T.Matrix4()
-  function scan(ids: Uint32Array) {
+  // All nearby surfaces share one skinned pose. Only the flat-floor
+  // solver needs the denser set of tips, and only their Y coordinates.
+  // Allow for the unmeasured fibres between successive skin probes.
+  const pile = .015
+  let vertices: Float32Array | undefined
+  let bottom = 0, radius = 0
+  function scan(ids: Uint32Array, points?: Float32Array) {
     for (let j = 0; j < bones.length; j++) {
       const b = bones[j]!,
         m = objects[j]!,
@@ -73,6 +80,8 @@ export function softContact(joints: Joints, pads: T.Vector3[]) {
       matrices[j]!.multiplyMatrices(m, boneInverses[j]!)
     }
     best.fill(0.01)
+    bottom = Infinity
+    let cursor = 0, squared = 0
     for (const i of ids) {
       const j = i * 4,
         k = i * 3
@@ -81,17 +90,58 @@ export function softContact(joints: Joints, pads: T.Vector3[]) {
         z = pos[k + 2]!
       // Use all four weights for height, including the far ankle on
       // a shared underside. The first two slots identify the contact.
-      let h = 0
+      let h = 0, u = 0, v = 0
       for (let n = j; n < j + 4; ++n) {
         const w = weights[n]!
         if (!w) continue
         const e = matrices[indices[n]!]!.elements
         h += (e[1] * x + e[5] * y + e[9] * z + e[13]) * (w / 255)
+        if (points) {
+          u += (e[0] * x + e[4] * y + e[8] * z + e[12]) * (w / 255)
+          v += (e[2] * x + e[6] * y + e[10] * z + e[14]) * (w / 255)
+        }
       }
       const part = branch[indices[weights[j]! >= 128 ? j : j + 1]!]!
-      if (h < best[part]!) {
+      if (points) {
+        points[cursor++] = u
+        points[cursor++] = h
+        points[cursor++] = v
+        points[cursor++] = part
+        bottom = min(bottom, h)
+        squared = max(squared, u * u + v * v)
+      } else if (h < best[part]!) {
         best[part] = h
         index[part] = i
+      }
+    }
+    radius = Math.sqrt(squared)
+  }
+
+  function project() {
+    vertices ??= new Float32Array(samples.regular.length * 4)
+    scan(samples.regular, vertices)
+  }
+  function measure(wall?: ContactPlane, steps?: ContactPlane[]) {
+    best.fill(pile)
+    const p = vertices!
+    for (let i = 0; i < p.length; i += 4) {
+      const h = p[i + 1]!
+      let clearance = Infinity
+      if (wall) {
+        if (h > wall.top + pile) continue
+        clearance = wall.x * p[i]! + wall.z * p[i + 2]! + wall.gap
+      } else if (steps && h < .48) {
+        for (const step of steps) {
+          const gap = step.gap + step.x * p[i]! + step.z * p[i + 2]!
+          // The 78 mm bevel drops at 45°. Use a smaller inset so even
+          // the largest actor still clears the lip between sample points.
+          if (gap < .09) clearance = min(clearance, h - step.top + max(0, gap + .058))
+        }
+      }
+      const part = p[i + 3]!
+      if (clearance < best[part]!) {
+        best[part] = clearance
+        index[part] = samples.regular[i / 4]!
       }
     }
   }
@@ -106,8 +156,8 @@ export function softContact(joints: Joints, pads: T.Vector3[]) {
       b.position.addScaledVector(localUp, h)
     }
   }
-  // Tilt a free appendage out of the floor about its own attachment.
-  function fold(part: number, pivot = groups[part]!, limit = 1.4) {
+  // Tilt a free appendage out of a contact plane about its attachment.
+  function fold(part: number, pivot = groups[part]!, limit = 1.4, axis = above, gap = 0) {
     const h = best[part]!
     if (h >= -0.002) return
     const b = pivot,
@@ -122,8 +172,9 @@ export function softContact(joints: Joints, pads: T.Vector3[]) {
       .addScaledVector(world.applyMatrix4(matrices[indices[4 * i + 1]!]!), 1 - w)
     offset.sub(world.setFromMatrixPosition(objects[k]!))
     const length = max(0.0001, offset.length())
-    const angle = asin(clamp((0.009 - world.y) / length, -1, 1)) - asin(clamp(offset.y / length, -1, 1))
-    normal.crossVectors(offset, above)
+    const angle = asin(clamp((.009 - gap - world.dot(axis)) / length, -1, 1)) -
+      asin(clamp(offset.dot(axis) / length, -1, 1))
+    normal.crossVectors(offset, axis)
     if (normal.lengthSq() < 0.0001 || angle <= 0) return
     parentFrame.extractRotation(objects[parent[k]!]!)
     normal.normalize().applyQuaternion(q.setFromRotationMatrix(parentFrame).normalize().invert())
@@ -132,7 +183,7 @@ export function softContact(joints: Joints, pads: T.Vector3[]) {
     const leverage = part === 2 ? smoothstep(length, .24, .47) : 1
     b.quaternion.premultiply(q.setFromAxisAngle(normal, leverage * min(limit, angle)))
   }
-  return (refit: (index: number) => void, released = false) => {
+  function floor(refit: (index: number) => void, released = false) {
     const ids = released ? samples.full : samples.regular
     scan(ids)
     if (best[1]! < -0.002) {
@@ -189,4 +240,72 @@ export function softContact(joints: Joints, pads: T.Vector3[]) {
       if (foot || trunk) refit(i)
     })
   }
+
+  const inward = new T.Vector3()
+  function translate(axis: T.Vector3, amount: number) {
+    torso.position.addScaledVector(axis, amount)
+    for (let i = 0; i < sides.length; i++) {
+      sides[i]!.leg.position.addScaledVector(axis, amount)
+      pads[i]!.addScaledVector(axis, amount)
+    }
+  }
+
+  function contact(planes: ContactPlane[], steps: ContactPlane[], refit: (index: number) => void) {
+    if (!planes.length && !steps.length) return
+    project()
+    let changed = false
+    for (const wall of planes) {
+      // The solver constrains joint centres. Check the sewn silhouette
+      // after ear flex, wrist roll, attacks and the neck spring too.
+      if (changed) {
+        project()
+        changed = false
+      }
+      if (wall.gap > radius + pile || wall.top + pile < bottom) continue
+      measure(wall)
+      const gap = min(...best)
+      if (gap >= pile) continue
+      inward.set(wall.x, 0, wall.z)
+      if (gap < -.002) {
+        if (joints.longTail) fold(2, tail, 1.3, inward, wall.gap)
+        for (let i = 0; i < sides.length; i++) {
+          const { ear, arm } = sides[i]!
+          const part = 3 + 3 * i
+          fold(part, arm, .33, inward, wall.gap)
+          fold(part + 2, ear, .54, inward, wall.gap)
+        }
+        if (best[1]! < -.002) {
+          fold(1, neck, .23, inward, wall.gap)
+          joints.fitCollar()
+        }
+        project()
+        measure(wall)
+        if (!steps.length && bottom < 0) {
+          translate(above, -bottom)
+          changed = true
+        }
+      }
+      // Move the three root bones together to preserve the stitched pelvis.
+      const amount = pile - min(...best)
+      if (amount > 0) {
+        translate(inward, amount)
+        changed = true
+      }
+    }
+    if (!steps.length) return
+    // Recheck the underside against the stone, including the lowered
+    // wrist and a loose foot after a fall. Leave the road-side pad alone.
+    if (changed) project()
+    measure(undefined, steps)
+    const trunk = max(0, pile - min(best[0]!, best[1]!, best[2]!, best[5]!, best[8]!))
+    shift(torso, trunk)
+    for (let i = 0; i < sides.length; i++) {
+      const arm = 3 + i * 3
+      shift(sides[i]!.arm, max(0, pile - best[arm]! - trunk))
+      const foot = max(0, pile - best[arm + 1]!)
+      pads[i]!.y += foot
+      if (foot || trunk) refit(i)
+    }
+  }
+  return { floor, contact }
 }

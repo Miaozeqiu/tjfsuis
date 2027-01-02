@@ -52,7 +52,10 @@ class Flex {
 // Active balance for the controllable actor. Footwork plans contacts in
 // world space. The trunk only receives the support, the load and intent.
 // No animation clip or time-indexed shoulder/hand pose is sampled here.
-export function activeRig(root: T.Group, kind: Friend, pads: T.Vector3[]) {
+export function activeRig(
+  root: T.Group, kind: Friend, pads: T.Vector3[],
+  support?: (x: number, z: number, scale: number, radius: number) => number,
+) {
   const joints = bindStudent(root, kind)
   const { socket, neck } = joints
   const { torso, head, headY, eyes, hip, muzzle, brows, tail, tailMid, tailEnd, crown, sides } = joints
@@ -575,16 +578,14 @@ export function activeRig(root: T.Group, kind: Friend, pads: T.Vector3[]) {
           toe.y = max(.135, toe.y)
         }
         combat.foot(toe, body.hips.p, s)
-        // A driven toe is updated after the ragdoll's wall projections.
-        // Stop a kick at the surface too, including on a diagonal.
-        if (combat.kicking(s)) {
-          for (const w of body.walls) {
-            if (toe.y > w.top + .18) continue
-            const depth = .19 - (w.gap + w.x * toe.x + w.z * toe.z)
-            if (depth > 0) {
-              toe.x += depth * w.x
-              toe.z += depth * w.z
-            }
+        // The walking motor updates after the wall solve, just like a
+        // kick. Constrain the full paw before the ankle spring follows it.
+        for (const w of body.walls) {
+          if (toe.y > w.top + .18) continue
+          const depth = .235 - (w.gap + w.x * toe.x + w.z * toe.z)
+          if (depth > 0) {
+            toe.x += depth * w.x
+            toe.z += depth * w.z
           }
         }
         const previous = l.previousToe
@@ -719,12 +720,12 @@ export function activeRig(root: T.Group, kind: Friend, pads: T.Vector3[]) {
     }
     // Solve every physics tick. Skin only visible frames and the instant
     // the departing heel emits dust at its world-space contact point.
-    if (render || (planner.push && run > 0.35 && !air && !fall)) skin(still)
+    if (render || (planner.push && run > 0.35 && !air && !fall)) skin(still, 0, move.facing)
     return (
       !!fall || !!action || !!combat.move || planner.active || pace > 0.002 || body.masses.some((p) => p.v.lengthSq() > 0.00036)
     )
   }
-  function skin(still: boolean, clearance = 0) {
+  function skin(still: boolean, clearance = 0, heading = root.rotation.y) {
     pose(still)
     if (handover < 1) {
       const weight = 1 - smoothstep(handover, 0, 1)
@@ -738,8 +739,23 @@ export function activeRig(root: T.Group, kind: Friend, pads: T.Vector3[]) {
     // the hips and shoulder line are above the usual fall thresholds.
     const lowPaw = min(body.arms[0]!.pad.p.y, body.arms[1]!.pad.p.y) < .28
     if (clearance < .32 && (fall || body.up.y < .77 || lowPaw || action || body.hips.p.y < .48)) {
-      settle(refitLeg, lowPaw || !!fall)
+      settle.floor(refitLeg, lowPaw || !!fall)
     }
+    if (support && !air && !fall && !body.passenger) {
+      // Keep the planted pad on its own step while the trunk crosses the
+      // riser. Refit from the hip so the sewn thigh stays attached.
+      const size = root.scale.x, c = size * cos(heading), s = size * sin(heading)
+      for (let i = 0; i < limbs.length; i++) {
+        const { pad } = limbs[i]!
+        const x = root.position.x + c * pad.x + s * (pad.z + .025)
+        const z = root.position.z - s * pad.x + c * (pad.z + .025)
+        const level = (support(x, z, size, .155) - root.position.y) / size
+        if (abs(level) < .003) continue
+        pad.y += clamp(level, -.145, .18) * (1 - smoothstep(pad.y, .16, .45))
+        refitLeg(i)
+      }
+    }
+    settle.contact(body.walls, body.steps, refitLeg)
     // Only visual coordinates are relative to the elevated root. All
     // simulated masses keep ground-relative Y and their actual velocities.
     if (clearance) {

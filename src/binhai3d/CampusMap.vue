@@ -15,6 +15,7 @@ const props = defineProps<{
   initial: string
   driving: boolean
   cartoon: boolean
+  readOnly?: boolean
 }>()
 const emit = defineEmits<{ close: []; go: [place: View, action: 'see' | 'stand' | 'drive' | 'navigate'] }>()
 const { places, campus } = props.plan
@@ -526,7 +527,7 @@ const actions = props.plan.companion
             <span>{{ distance ? '约 ' + distance + ' 米' : '点地图选地点' }}</span>
           </small>
         </div>
-        <div class="actions">
+        <div v-if="!readOnly" class="actions">
           <button v-for="[action, name, path] in actions" :key="action" @click="emit('go', selected, action)">
             <svg v-if="!cartoon" viewBox="0 0 24 24"><path :d="path" /></svg>{{ name }}
           </button>

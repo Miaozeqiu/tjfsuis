@@ -1,5 +1,5 @@
 import * as T from 'three'
-import type { Projectile } from './smoke/particle'
+import type { Projectile } from '../online/protocol'
 import { he, flash, incendiary, burning, type Ground } from './throwPhysics'
 
 // A small periodic 3D density field shared across all active volumes. Sampling

@@ -17,7 +17,15 @@ import { assetUrl } from '../assetUrl'
 import skyline from './menuCampus.svg?inline'
 
 export type MenuAction =
-  | 'resume' | 'map' | 'models' | 'partners' | 'switch' | 'menu' | 'help'
+  | 'resume'
+  | 'map'
+  | 'online'
+  | 'models'
+  | 'arsenal'
+  | 'partners'
+  | 'switch'
+  | 'menu'
+  | 'help'
   | TourMode
   | 'manualHop' | 'wheelJump'
   | 'sound' | 'north' | 'reset' | 'near' | 'far' | 'toggleRoute' | 'endRoute'
@@ -27,6 +35,9 @@ const props = defineProps<{
   campusName: string
   mapKey: string
   choosing: boolean
+  lobby?: boolean
+  multiplayer?: boolean
+  online?: boolean
   help: boolean
   atGym: boolean
   photo?: string
@@ -44,22 +55,23 @@ const controls = computed(() => {
     ['转动视角', mouseLook ? '移动鼠标' : '拖动鼠标'],
     ['平面地图', 'M'],
   ]
-  if (props.photo) {
+  if (props.multiplayer) list.push([props.online ? '联机房间' : '多人联机', 'P'])
+  if (props.photo && !props.online) {
     list.push([tactical ? '返回步行' : 'COD 模式', 'T'])
     if (!props.state.cs2) list.push(['CS2 模式', 'Y'])
   }
   if (avatar) list.push(['切换伙伴', 'B'])
   else if (props.state.cs2) list.push(
-    ...(props.state.rounds !== undefined ? [[props.state.automatic ? '开火 / 连射' : '单发射击', '锁定后左键 / J']] : []),
-    ...(props.state.melee ? [['轻击 / 连击', '左键 / J'], ['重击', '右键 / K']] : []),
+    ...(props.state.arsenal ? [['武器库','B'],['投掷物','4']] : props.online ? [] : [['投掷烟雾弹 / 高爆弹', '4 / 5']]),
+    ...(props.state.alternate ? [[props.state.alternate,'X / 中键 / 右键']] : []),
+    ...(props.state.throwable ? [['按住瞄准 · 松开投掷', '左键 / J']] : props.state.rounds !== undefined ? [[props.state.automatic ? '开火 / 连射' : '单发射击', '锁定后左键 / J']] : []),
+    ...(props.state.melee ? [['轻击 / 连击', '左键 / J'], ['重击', 'X / 中键 / K / 右键']] : []),
     ['静步', '按住 Shift'], ['蹲下 / 起身', 'C'], ['按住蹲下', 'Ctrl'], ['跳跃', '空格'],
-    ['急停', '轻点反向键'], ['连跳', props.state.manualHop ? '落地时点按空格' : '按住空格'], ...(props.state.inspectable ? [['检视', props.state.melee ? 'F · 按住持续' : 'F / 右键']] : []),
+    ['急停', '轻点反向键'], ['连跳', props.state.manualHop ? '落地时点按空格' : '按住空格'], ...(props.state.inspectable ? [['检视', props.state.melee || props.state.alternate ? 'F · 按住持续' : 'F / 中键 / 右键']] : []),
     ...(props.state.melee ? [['打断检视', 'R'], ['连续翻刀', '交替按 F、R']] : props.state.reloadable ? [['换匣', props.state.rounds !== undefined ? 'R · 满弹打断检视' : 'R']] : []),
     ...(props.state.rounds !== undefined && props.state.inspectable ? [['满弹连续检视', '交替按 F、R']] : []),
-    ['投掷烟雾弹 / 高爆弹', '4 / 5'],
-    ...(props.state.rounds === undefined && props.state.weapon !== '蝴蝶刀' ? [['穿透烟幕', 'J']] : []),
     ['上件装备', 'Q'],
-    ['切换装备', props.state.wheelJump ? '1 / 2 / 3 或上滚' : '1 / 2 / 3 或滚轮'], [props.state.wardrobe ? '装备与人物' : '本地模型', 'L'], ['音效开关', 'N'],
+    ['切换装备', (props.state.loadout?.length === 4 ? '1 / 2 / 3 / 4' : '1 / 2 / 3') + (props.state.wheelJump ? ' 或上滚' : ' 或滚轮')], [props.state.wardrobe ? '装备与人物' : '本地模型', 'L'], ['音效开关', 'N'],
   )
   else if (tactical) list.push(
     ['疾跑', '按住 Shift'], ['冲刺', '双击 Shift'], ['跳跃', '空格'],
@@ -85,7 +97,7 @@ const controls = computed(() => {
   )
   return list
 })
-watch(() => props.help, () => {
+watch([() => props.help, () => props.lobby, () => props.online], () => {
   menu.value?.querySelector<HTMLButtonElement>('.main-action')?.focus({ preventScroll: true })
   menu.value?.scrollTo(0, 0)
 }, { flush: 'post' })
@@ -106,7 +118,7 @@ onBeforeUnmount(() => menu.value?.close())
     <div class="menu-card">
       <header>
         <img :src="photo || skyline" alt="" draggable="false" />
-        <h2 id="menu-title">{{ choosing ? '切换伙伴' : help ? helpTitle : '漫游菜单' }}</h2>
+        <h2 id="menu-title">{{ choosing ? '切换伙伴' : help ? helpTitle : online ? '联机房间' : lobby ? '多人联机' : '漫游菜单' }}</h2>
         <p>
           <span class="address"><span>{{ campusName }}</span><span>{{ state.label }}</span></span>
         </p>
@@ -125,19 +137,39 @@ onBeforeUnmount(() => menu.value?.close())
           <span>{{ names[kind] }}</span>
         </button>
       </div>
-      <div v-else class="menu-body">
+      <div v-else-if="lobby && !help && !online" class="lobby-body">
+        <slot />
+        <button class="lobby-back" @click="emit('action', 'menu')">返回菜单</button>
+      </div>
+      <div v-else class="menu-body" :class="{ playing: online && !help }">
         <button class="main-action" autofocus @click="emit('action', 'resume')">
-          继续漫游<kbd aria-hidden="true">Esc</kbd>
+          {{ online ? '继续游戏' : '继续漫游' }}<kbd aria-hidden="true">Esc</kbd>
         </button>
         <div v-if="state.graphics && !help" class="graphics" role="group" aria-label="实景画面偏好">
           <button v-for="(label, key) in profiles" :key="key" :aria-pressed="state.graphics === key"
             @click="emit('graphics', key)">{{ label }}</button>
         </div>
-        <template v-if="!help">
+        <template v-if="online && !help">
+          <div class="room-actions">
+            <button v-if="state.arsenal" class="ivory" aria-keyshortcuts="B" aria-haspopup="dialog" @click="emit('action','arsenal')">武器库</button>
+            <button class="ivory" @click="emit('action','map')">平面地图</button>
+            <button v-if="state.avatar" class="ivory" @click="emit('action','partners')">切换伙伴</button>
+            <button v-else class="ivory" @click="emit('action','sound')">{{ state.muted ? '开启音效' : '关闭音效' }}</button>
+            <button class="ivory" @click="emit('action','help')">{{ helpTitle }}</button>
+          </div>
+          <slot />
+        </template>
+        <template v-else-if="!help">
           <TourModes v-if="!state.avatar" :state="state" :real="!!photo" @select="emit('action', $event)" />
-          <div class="shortcuts" :class="{ city: !state.avatar, equipment: state.cs2 && state.weapon }">
+          <div class="shortcuts" :class="{ city: !state.avatar, equipment: state.cs2 && state.weapon, joinable: multiplayer }">
+            <button v-if="multiplayer" class="online-link" aria-keyshortcuts="P" @click="emit('action', 'online')">
+              {{ photo && !state.cs2 ? 'CS2 联机' : '多人联机' }}<kbd aria-hidden="true">P</kbd>
+            </button>
             <button class="ivory" aria-keyshortcuts="M" aria-haspopup="dialog" @click="emit('action', 'map')">
               平面地图<kbd aria-hidden="true">M</kbd>
+            </button>
+            <button v-if="state.arsenal" class="ivory" aria-keyshortcuts="B" aria-haspopup="dialog" @click="emit('action','arsenal')">
+              武器库<kbd aria-hidden="true">B</kbd>
             </button>
             <button v-if="state.cs2 && state.weapon" class="ivory"
               aria-keyshortcuts="L" aria-haspopup="dialog" @click="emit('action','models')">
@@ -202,7 +234,9 @@ onBeforeUnmount(() => menu.value?.close())
             <p>前推摇杆助跑，{{ state.manualHop ? '落地时再点「跳跃」接跳。' : '按住「跳跃」连续起跳，松手结束。' }}腾空后左右推摇杆，配合同向滑动视角加速。</p>
             <p>向反方向轻推可以急停。点装备切换，{{ state.inspectable ? '点「检视」播放动作。' : '在「' + (state.wardrobe ? '装备与人物' : '本地模型') + '」中选择模型和动作。' }}</p>
             <p v-if="state.melee">按住「轻击」交替挥刀，点「重击」刺出。按住「检视」可持续展示，再点一次收起。</p>
-            <p v-if="state.rounds !== undefined">{{ state.automatic ? '按住「开火」连射，松手停火。' : '轻点「开火」单发射击。' }}弹匣未满时点「换匣」补弹，满弹时可收起检视。</p>
+            <p v-if="state.arsenal">点「武器库」更换装备，投掷物放在第 4 格。</p>
+            <p v-if="state.throwable">按住「高抛」或「低抛」瞄准，松开投出。</p>
+            <p v-else-if="state.rounds !== undefined && state.reloadable">{{ state.automatic ? '按住「开火」连射，松手停火。' : '轻点「开火」单发射击。' }}弹匣未满时点「换匣」补弹，满弹时可收起检视。</p>
           </div>
           <p v-else class="touch-help">
             {{ state.driving ? '左手转向，右手控制油门、倒车和刹车。'
@@ -222,6 +256,48 @@ onBeforeUnmount(() => menu.value?.close())
 </template>
 
 <style scoped>
+.lobby-body { padding: 18px; }
+.lobby-body .lobby-back { width: 100%; min-height: 42px; margin: 9px 0 -6px; }
+.tour-menu .menu-body.playing { grid-template-columns: minmax(0, 1fr); }
+@media (max-height: 550px) and (min-width: 530px) {
+  .tour-menu .menu-body.playing {
+    grid-template-columns: minmax(126px, 1fr) minmax(0, 2fr);
+    gap: 9px;
+  }
+  .playing .room-actions button { min-height: 44px; font-size: 14px; }
+  .playing .room-actions { gap: 6px; }
+  .playing .main-action kbd { display: none; }
+}
+.room-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.room-actions:has(button:nth-child(4)) {grid-template-columns:repeat(4,minmax(0,1fr))}
+.room-actions button { font-size: clamp(13px, 4vw, 16px); }
+.tour-menu .shortcuts .online-link {
+  background: var(--mint, #a4ead7);
+  color: #0c3b35;
+  box-shadow: var(--key);
+  justify-content: center;
+  min-height: 44px;
+}
+.game-menu .shortcuts .online-link { background: var(--blue); color: white; }
+.tour-menu .shortcuts .online-link kbd { color: #234751; background: #ffffffd9; }
+.tour-menu.companions .shortcuts.joinable button { flex-basis: 45%; min-height: 43px; flex-direction: row; }
+.tour-menu.companions .shortcuts.joinable kbd { margin-left: auto; }
+.tour-menu.companions .shortcuts.joinable button { padding-inline: 12px; }
+.tour-menu .shortcuts.city.joinable.equipment { grid-template-columns: repeat(auto-fit,minmax(86px,1fr)); }
+.tour-menu .shortcuts.city.joinable.equipment button { padding-inline: 5px; justify-content: center; font-size: 14px; }
+.tour-menu .shortcuts.city.joinable.equipment kbd { display: none; }
+@media (max-width: 425px) {
+  .tour-menu.companions .shortcuts.joinable kbd { display: none; }
+  .tour-menu.companions .shortcuts.joinable button { padding-inline: 5px; }
+  .tour-menu .shortcuts.city.joinable.equipment button { font-size: 12px; }
+  .tour-menu .shortcuts.city.joinable.equipment {grid-template-columns:1fr 1fr}
+  .tour-menu .room-actions:has(button:nth-child(4)) {grid-template-columns:1fr 1fr}
+}
+@media (max-height: 530px) {
+  .lobby-body { padding: 12px 16px; }
+  .tour-menu.companions .shortcuts.joinable button { flex-basis: 21%; padding-inline: 3px; }
+}
+
 .tour-menu {
   width: min(448px, calc(100vw - 24px));
   max-width: none;
@@ -437,7 +513,7 @@ button svg { width: 20px; height: 20px; }
   border-bottom: 7px solid var(--blue);
 }
 .shortcuts.city kbd, .camera .help { margin-left: auto; }
-.shortcuts.city:not(.equipment) button:first-child { grid-column: 1 / -1; }
+.shortcuts.city:not(.equipment):not(.joinable) button:first-child { grid-column: 1 / -1; }
 /* Match the three scene covers. During guidance the two route actions
    share a second row without changing the position of the shortcuts. */
 .companions .shortcuts {
@@ -618,6 +694,7 @@ button svg { width: 20px; height: 20px; }
   .companions .shortcuts { border: 0; padding: 0; gap: 9px; }
   .companions .shortcuts button { min-height: 44px; }
   .shortcuts.city:has(button:nth-child(3)) { grid-template-columns: repeat(3, 1fr); }
+  .shortcuts.city:has(button:nth-child(4)) { grid-template-columns: repeat(4, 1fr); }
   .shortcuts.city:has(button:nth-child(3)) button:first-child { grid-column: auto; }
   .shortcuts button { padding: 0 6px; justify-content: center; min-height: 43px; }
   .shortcuts kbd { display: none; }

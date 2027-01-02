@@ -195,12 +195,15 @@ export type Support = {
   gather?: number
 }
 
+export type ContactPlane = { x: number; z: number; gap: number; top: number }
+
 // A triangular trunk, suspended skull and weighted snout form the central
 // frame. The arms each have a free elbow, carpus and end mass. Facing is
 // solved from the mass positions, including when the body is upside down.
 export class RagBody {
   readonly combat = new Combat()
-  readonly walls: { x: number; z: number; gap: number; top: number }[] = []
+  readonly walls: ContactPlane[] = []
+  readonly steps: ContactPlane[] = []
   readonly reach = {
     weight: 0, low: 0, load: 0, windup: 0, palms: [new V(), new V()],
     contacts: [{ center: new V(), radius: 0 }, { center: new V(), radius: 0 }],
@@ -451,15 +454,29 @@ export class RagBody {
       a.pad.radius = 0.181
     }
     for (const p of this.masses) p.floor()
+    this.projectWalls()
+  }
+  private projectWalls() {
     // Project contacts inside the solver. Stopping the root alone lets
     // the spring-loaded snout carry on through a wall after an impact.
     for (const w of this.walls) {
       for (const m of this.masses) {
         if (m.p.y > w.top + m.radius) continue
-        const depth = m.radius - (w.gap + w.x * m.p.x + w.z * m.p.z)
+        const radius = m === this.hips ? max(.436, m.radius) : m.radius
+        const depth = radius - (w.gap + w.x * m.p.x + w.z * m.p.z)
         if (depth <= 0) continue
         m.p.x += depth * w.x
         m.p.z += depth * w.z
+      }
+    }
+    // A low ledge supports the outside hand and any loose limbs, while
+    // the driven feet follow their own landing targets after the solve.
+    for (const step of this.steps) {
+      for (const { p, radius } of this.masses) {
+        if (p.y >= step.top + radius) continue
+        const gap = step.gap + step.x * p.x + step.z * p.z
+        const contact = 1 - MathUtils.smoothstep(gap, radius - .035, radius + .19)
+        p.y = max(p.y, radius + step.top * contact)
       }
     }
   }
@@ -719,6 +736,9 @@ export class RagBody {
       const drift = this.centre(rel).sub(this.centroid)
       drift.y = 0
       for (const p of this.masses) p.p.addScaledVector(drift, balance - 1)
+      // The wall supplies an external impulse. Restoring free-flight
+      // momentum must not move the released joints back through it.
+      this.projectWalls()
     }
     for (const p of this.masses) p.finish(h)
     if (balance < 1) {

@@ -159,6 +159,7 @@ export class Model {
   scene = new T.Scene()
   blocks: Footprint[] = []
   obstacles: Footprint[] = []
+  readonly kerbs: Footprint[] = []
   lowRoofs: Footprint[] = []
   geometries = new Map<string, Instance>()
   private readonly frames = new Map<string, T.BufferGeometry>()

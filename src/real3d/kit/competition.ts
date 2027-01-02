@@ -1,6 +1,6 @@
 import * as T from 'three'
 import type { FirstPerson } from '../firstPerson'
-import { armSlot, belt } from '../strafe'
+import { armSlot, belt, gearSlots } from '../strafe'
 import { Parts } from '../kitGeometry'
 import { balisong } from './balisong'
 import { fixedGrips } from './matchArms'
@@ -91,7 +91,7 @@ export function competition(scene: T.Object3D, rig: T.Group, camera: T.Perspecti
   scene.add(defaults)
   for (const actor of actors) if (actor) rig.add(actor.root)
   return (w: FirstPerson, aspect: number) => {
-    const index = belt.indexOf(w.match.item)
+    const index = gearSlots.indexOf(w.match.item)
     const character = actors[index]
     defaults.visible = !character
     for (let i = 0; i < slots.length; i++) {

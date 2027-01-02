@@ -1,10 +1,5 @@
 import { assetUrl } from './assetUrl'
 
-/**
- * Player frontend API: chat + outdoor game map fetch.
- * Game map prefers live backend; falls back to /game/examples when :3002 is down.
- */
-
 export type ChatRole = 'user' | 'assistant' | 'system'
 
 export interface SourceRef {
@@ -20,8 +15,9 @@ export interface ChatMessage {
   streaming?: boolean
 }
 
-const API_BASE = (import.meta.env.VITE_API_BASE ??
-  (import.meta.env.DEV ? 'http://127.0.0.1:3002' : '')).replace(/\/$/, '')
+// An explicit "/" uses same-origin services. Empty means local data only.
+const service = import.meta.env.VITE_API_BASE?.trim()
+const API_BASE = service?.replace(/\/$/, '') || ''
 
 export type StreamHandlers = {
   onMeta?: (sources: SourceRef[], status?: string) => void
@@ -35,6 +31,7 @@ export async function streamChat(
   handlers: StreamHandlers,
   signal?: AbortSignal,
 ): Promise<void> {
+  if (!service) throw new Error('校园问答暂不可用')
   const res = await fetch(`${API_BASE}/api/chat`, {
     method: 'POST',
     headers: {
@@ -314,16 +311,19 @@ export function resolveAssetUrl(src: string): string {
 
 /** Active scene, or a specific key via `mapKey` / `?map=` on the URL. Default: standard Farm. */
 export async function fetchGameMap(mapKey?: string): Promise<(GameMapData & { bundle?: GameMapBundle }) | null> {
-  try {
-    const q = mapKey ? `?mapKey=${encodeURIComponent(mapKey)}` : ''
-    const res = await fetch(`${API_BASE}/api/game/map${q}`)
-    if (res.ok) {
-      const data = (await res.json()) as GameMapData & { bundle?: GameMapBundle }
-      return data
+  if (service) {
+    try {
+      const q = mapKey ? `?mapKey=${encodeURIComponent(mapKey)}` : ''
+      const res = await fetch(`${API_BASE}/api/game/map${q}`)
+      if (res.ok) {
+        const data = (await res.json()) as GameMapData & { bundle?: GameMapBundle }
+        return data
+      }
+    } catch {
+      /* fall through to local vanilla embeds */
     }
-  } catch {
-    /* fall through to local vanilla embeds */
   }
+  if (import.meta.env.VITE_PIXEL_PACK !== '1') return null
   const key = (mapKey || 'farm').toLowerCase()
   const local = LOCAL_MAPS[key]
   if (!local) {
@@ -347,11 +347,12 @@ export async function fetchGameMap(mapKey?: string): Promise<(GameMapData & { bu
 
 /** Vanilla + published custom maps for the play picker. */
 export async function listPlayableMaps(): Promise<PlayableMapInfo[]> {
-  const vanilla: PlayableMapInfo[] = [
+  const vanilla: PlayableMapInfo[] = import.meta.env.VITE_PIXEL_PACK !== '1' ? [] : [
     { mapKey: 'farm', label: '标准农场' },
     { mapKey: 'beach', label: '海滩' },
     { mapKey: 'forest', label: '森林' },
   ]
+  if (!service) return vanilla
   try {
     const res = await fetch(`${API_BASE}/api/game/maps`)
     if (!res.ok) return vanilla

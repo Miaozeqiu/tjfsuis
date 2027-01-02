@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js'
 import { warmPrograms } from './warmPrograms'
 import { prepareView } from './mobileShaders'
+import type { FieldPrograms } from '../online/play'
 import { campusAsset, mobileBudget, sheets } from './mobile'
 import { roomSheet } from './textureLimits'
 import { campusTextures, fitSky, compactCampus } from './mobileTextures'
@@ -52,7 +53,8 @@ import type { viewRig, fieldAudio } from './viewRig'
 import type { CampusLight } from './kit/sunlight'
 import type { Equipment } from './kit/equipment'
 import type { LocalProp } from './kit/localProp'
-import { armSlot, belt, motionIds, type Item, type ModelSlot, type Timing } from './strafe'
+import { readLoadout, saveLoadout, weapons } from './arsenal'
+import { armSlot, belt, gearSlots, motionIds, type Item, type ModelSlot, type Timing } from './strafe'
 
 const textures = {
   road: 'asphalt_02',
@@ -142,9 +144,11 @@ export async function loadScene(
     const kit = equipment.cs2
     if (!kit) return
     const labels: typeof kit.labels = {}
-    for (const item of belt) {
+    for (const [slot, id] of walker.match.equipped.entries()) {
+      const item = gearSlots[slot]!
       const original = kit.builtIn(item)
       if (original) {
+        if (id !== slot) labels[item] = weapons[id]!.name
         walker.match.variants.set(item, original.variants)
         walker.match.tracks.set(item, original.timing)
         if (original.profile && !walker.match.magazines.has(item))
@@ -209,6 +213,10 @@ export async function loadScene(
   // A direct link can fetch the kit alongside the city. Other visitors
   // don't request the models or animation code until they switch modes.
   let makeRig: typeof viewRig | undefined
+  // equipWeapon can run before the scene's first await has completed. Keep
+  // the rig state initialized even when every saved model is already cached.
+  let rig: ReturnType<typeof viewRig> | undefined
+  let active: KitMode | undefined
   const pending: Partial<Record<KitMode, Promise<void>>> = {}
   // The lightmaps are optional, independent of the equipment request. A late
   // response may populate the cache, but never change the active mode.
@@ -222,11 +230,60 @@ export async function loadScene(
       if (!released && import.meta.env.DEV) console.warn('Using sky lighting for this visit', error)
     })
   }
+  let spawnsQueued = false
   // Never overlap campus construction with a second set of model images
   // on mobile. The mode selected by the first frame joins the same promise.
   let preparing: Promise<void> | undefined
   let prefetched = !budget && initialKit === 'cs2'
   if (prefetched) loadLighting()
+  let changing: AbortController | undefined
+  function cancelEquip() {
+    changing?.abort()
+  }
+  async function equipWeapon(id: number, kit = equipment.cs2, remember = true) {
+    const w = weapons[id],
+      project = kit?.project
+    if (!w || !project || !audio || !kit || released) throw Error('Equipment not ready')
+    const item = gearSlots[w.slot]!
+    if (kit.personal.has(item) || kit.personal.has(armSlot(item))) throw Error('Custom equipment')
+    cancelEquip()
+    const pending = (changing = new AbortController())
+    const signal = pending.signal
+    const abort = () => pending.abort()
+    sceneRequests.signal.addEventListener('abort', abort, { once: true })
+    try {
+      if (walker.match.equipped[w.slot] !== id) {
+        const [model, sound] = await Promise.allSettled([
+          project.prepareWeapon(id, signal),
+          audio.prepareWeapon(id, signal),
+        ])
+        if (model.status === 'rejected') throw model.reason
+        let installed = false
+        try {
+          signal.throwIfAborted()
+          if (sound.status === 'rejected') throw sound.reason
+          if (active === 'cs2') {
+            rig?.dispose()
+            rig = undefined
+          }
+          const data = model.value.apply()
+          installed = true
+          sound.value()
+          walker.match.equip(id, data.profile)
+        } finally {
+          if (!installed) model.value.dispose()
+        }
+      }
+      if (remember) {
+        syncMotions()
+        walker.match.drawEquipped(item)
+        saveLoadout(walker.match.equipped)
+      }
+    } finally {
+      sceneRequests.signal.removeEventListener('abort', abort)
+      if (pending === changing) changing = undefined
+    }
+  }
   function loadGear(mode: KitMode) {
     return pending[mode] ??= import('./viewRig').then(async module => {
       if (released || sceneRequests.signal.aborted) return
@@ -237,7 +294,7 @@ export async function loadScene(
       }
       // Only desktop overlaps the sound bank with model decoding. A tap
       // during a mobile download must not unlock the wrong bank early.
-      const sound = () => audio ??= module.fieldAudio()
+      const sound = () => audio ??= module.fieldAudio(sceneRequests.signal)
       if (!budget) {
         if (walker.kit === mode) sound().select(mode)
         else void sound().prepare(mode)
@@ -249,7 +306,27 @@ export async function loadScene(
       }
       const bank = sound()
       if (budget && walker.kit === mode) bank.select(mode)
-      if (kit.project) bank.bind(w => kit.builtIn(w.item) ? kit.project?.clipName(w) : undefined)
+      if (kit.project) bank.bind(
+        w => kit.builtIn(w.item) ? kit.project?.clipName(w) : undefined,
+        belt.map(item => kit.project?.forItem(item).clips.shoot[0]?.name),
+      )
+      if (mode === 'cs2' && kit.project) {
+        // Restore sequentially to bound transient memory on phones. No
+        // extra download for players using the standard three slots.
+        for (const id of readLoadout()) {
+          if (id < 3 || released) continue
+          try {
+            await equipWeapon(id, kit, false)
+          } catch (error) {
+            // Keep this slot's default and continue restoring the others.
+            if (import.meta.env.DEV && !released) console.warn('Failed to restore equipment', id, error)
+          }
+        }
+        if (released) {
+          kit.dispose()
+          return
+        }
+      }
       equipment[mode] = kit
       if (mode === 'cs2') syncMotions()
       makeRig = module.viewRig
@@ -296,6 +373,12 @@ export async function loadScene(
             // A missing optional sheet must not lock a visitor out of the campus.
             if (import.meta.env.DEV && !sceneRequests.signal.aborted)
               console.warn('Using procedural window interiors', error)
+          }),
+          ...(import.meta.env.VITE_CAMPUS_PRINTS === '1' ? ['P36', 'P41', 'G05', 'G06'] : []).map(async (key) => {
+            const tex = await texture(key + '.jpg')
+            tex.colorSpace = T.SRGBColorSpace
+            tex.anisotropy = 8
+            maps[key] = tex
           }),
           texture('branchlets-v1.png').then((map) => {
             // Linear packed directions, pigment and coverage, not sRGB.
@@ -359,10 +442,10 @@ export async function loadScene(
       dispose()
       throw result.reason
     }
-  if (!machang) {
+  if (!machang && !maps.P41) {
     for (const key of ['P41', 'G05', 'G06'] as const) maps[key] = campusPrint(key)
   }
-  // The brick, room and grove maps can first enter the camera together
+  // The brick, court, room and grove maps can first enter the camera together
   // in a turn from the lake. Phones keep the staged, first-view-only path.
   const preload = machang || budget ? undefined : [
     'interiors', 'faceBrick', 'faceNormal', 'faceArm', 'faceHeight',
@@ -370,8 +453,9 @@ export async function loadScene(
     'north', 'south', 'west', 'east', 'veins',
   ].flatMap(key => maps[key] ?? [])
   const pass = daylightPass(true, preload, budget)
+  let warmed: Promise<void> | undefined
   let preparedSmoke = false
-  async function warmField(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.Camera, build: typeof smokePrograms) {
+  async function warmField(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.Camera, build: FieldPrograms | typeof smokePrograms) {
     const signal = sceneRequests.signal
     if (signal.aborted || budget?.lite) return
     const batch: { group?: T.Group; screen: T.Scene; dispose(): void } = build(!!budget)
@@ -440,8 +524,6 @@ export async function loadScene(
   let skyVolume: T.Data3DTexture | undefined
   let lobby: ReturnType<typeof lobbyLighting>
   let visibility: ReturnType<typeof walkVisibility> | undefined
-  let rig: ReturnType<typeof viewRig> | undefined
-  let active: KitMode | undefined
   let detail: ReturnType<typeof projectedDetail> | undefined
   function hands(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera, now: number) {
     if (!makeRig || !walker.kit) return
@@ -465,11 +547,26 @@ export async function loadScene(
     casters: pass.people.casters,
     walker,
     prepareSmoke(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.Camera) {
-      if (preparedSmoke || budget?.lite) return
+      if (preparedSmoke || warmed || budget?.lite) return
       preparedSmoke = true
       // In practice mode selection precedes the fuse by at least 1.5 s.
       void warmField(renderer, scene, camera, smokePrograms).catch(error => {
         if (import.meta.env.DEV) console.warn('Using on-demand smoke shaders', error)
+      })
+    },
+    prepareMatch(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.Camera, build: FieldPrograms) {
+      void pass.clouds.prepare()
+      return warmed ??= warmField(renderer, scene, camera, build).catch(error => {
+        if (import.meta.env.DEV) console.warn('Using on-demand player shaders', error)
+      })
+    },
+    prepareRespawns(renderer: T.WebGLRenderer, scene: T.Scene, camera: T.PerspectiveCamera) {
+      // Desktop already primes the whole campus. Leave the recovery
+      // profile on its first-view-only memory budget.
+      if (!budget || budget.lite || spawnsQueued || released) return
+      spawnsQueued = true
+      void prepareView(renderer, pass.target, scene, camera, sceneRequests.signal, 'respawn').catch(error => {
+        if (import.meta.env.DEV) console.warn('Using on-demand shaders', error)
       })
     },
     setKit(mode: KitMode | false) {
@@ -483,6 +580,8 @@ export async function loadScene(
       }
     },
     loadGear,
+    equipWeapon: (id: number) => equipWeapon(id),
+    cancelEquip,
     get audio() { return audio },
     get labels() { return equipment.cs2?.labels },
     get uniforms() { return equipment.cs2?.project?.uniforms },

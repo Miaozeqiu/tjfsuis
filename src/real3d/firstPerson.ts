@@ -89,6 +89,11 @@ export class FirstPerson {
     this.match.variants = match.variants
     this.match.sequence = match.sequence
     this.match.magazines = match.magazines
+    this.match.equipped = match.equipped
+    this.match.reserves = match.reserves
+    this.match.recharge = match.recharge
+    this.match.unsilenced = match.unsilenced
+    this.match.bursts = match.bursts
   }
 
   look(dx: number, dy: number) {
@@ -163,9 +168,15 @@ export class FirstPerson {
   // Holding the button through a slide or weapon change queues the
   // sight. Keep the reticle visible until the sight actually comes up.
   get aiming() {
+    if (this.kit === 'cs2') return this.match.spec.group === 'rifle' && !!this.match.scope
     return this.wantAim && !this.next && !this.slideTime
   }
   get zoom() {
+    if (this.kit === 'cs2') {
+      const spec = this.match.spec
+      if (spec.group === 'rifle' && spec.scope) return 1 - this.aim * (1 - spec.scope[0]! / 90)
+      return this.match.zoom
+    }
     return 1 - this.aim * (this.weapon === 'HK416' ? 0.38 : 0.29)
   }
   get widen() {
@@ -336,7 +347,13 @@ export class FirstPerson {
     this.crouch = damp(this.crouch, this.duck ? 1 : 0, 15, dt)
     this.slide = damp(this.slide, slide ? 1 : 0, slide ? 19 : 11, dt)
     this.landing = damp(this.landing, 0, 14, dt)
-    this.aim = damp(this.aim, +this.aiming, this.weapon === 'MP9' ? 25 : 20, dt)
+    if (cs) {
+      const target = +this.aiming
+      const duration = target ? .135 : .105
+      this.aim = reduced || !this.match.spec.scope || this.match.spec.group !== 'rifle'
+        ? target
+        : this.aim + clamp(target - this.aim, dt / duration)
+    } else this.aim = damp(this.aim, +this.aiming, this.weapon === 'MP9' ? 25 : 20, dt)
     this.checking = max(0, this.checking - dt)
     if (cs) {
       // One half-cycle per footfall. Keep the audio clock running even

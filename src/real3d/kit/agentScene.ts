@@ -1,4 +1,5 @@
 import { modelTextures } from '../mobileTextures'
+import { equipmentBytes } from './download'
 import * as T from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import type { Agent, Wardrobe } from './wardrobe'
@@ -96,10 +97,10 @@ export function agentScene(canvas: HTMLCanvasElement, wardrobe: Wardrobe) {
       clear()
       request = new AbortController()
       const { signal } = request
-      const response = await fetch(agent.url, { signal })
-      if (!response.ok) throw Error('Model unavailable')
+      const bytes = await equipmentBytes(agent.url, signal)
+      signal.throwIfAborted()
       const model = await modelTextures(new GLTFLoader(), wardrobe.budget, signal).parseAsync(
-        await response.arrayBuffer(), '',
+        bytes, '',
       )
       if (signal.aborted) {
         release(model.scene)

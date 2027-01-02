@@ -82,7 +82,7 @@ export function fieldFinish(
             ? `
           vec3 base=texture2D(compact,decal).rgb;
           vec3 relief=texture2D(surface,decal).rgb;
-          diffuseColor.rgb*=.77+.39*base;
+          diffuseColor.rgb=sRGBTransferEOTF(vec4(base,1.)).rgb;
           matte=relief.b;
           worn*=.55+.18*alloy;
         `
@@ -91,7 +91,7 @@ export function fieldFinish(
           vec3 layers=texture2D(compact,decal).rgb;
           vec3 relief=texture2D(surface,decal).rgb;
           vec3 base=layers.rrr+vec3(.26,-.24,-.24)*(relief.b-.502);
-          diffuseColor.rgb*=.76+.41*base;
+          diffuseColor.rgb=sRGBTransferEOTF(vec4(max(base*vec3(.88,.947,1.)-.015,vec3(.04)),1.)).rgb;
           alloy=layers.b*.76;
           matte=layers.g;
         `

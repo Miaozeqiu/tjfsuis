@@ -1,5 +1,5 @@
 import type { Footprint } from '../../binhai3d/model'
-import type { Projectile } from './particle'
+import type { Projectile } from '../../online/protocol'
 import { maxBlasts, maxTraces, traceLife, blastLife, reaches, type Disruption } from './events'
 import type { Point } from './volume'
 

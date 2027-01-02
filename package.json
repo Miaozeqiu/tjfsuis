@@ -18,13 +18,25 @@
     "test:first-person": "node scripts/runGolden.mjs --first-person",
     "test:effects": "node scripts/runGolden.mjs --effects",
     "test:campus": "node scripts/runGolden.mjs --campus",
-    "build:samples": "node scripts/build-samples.mjs"
+    "build:samples": "node scripts/build-samples.mjs",
+    "test:standalone": "node scripts/standalone.playwright.mjs",
+    "test:online": "node scripts/online.playwright.mjs",
+    "test:remote-sound": "node scripts/online.playwright.mjs --mobile --slow-audio",
+    "test:capacity": "node scripts/online-capacity.mjs",
+    "test:companions": "node scripts/runGolden.mjs --companions",
+    "test:arsenal": "node scripts/arsenal.playwright.mjs && node scripts/field.playwright.mjs",
+    "test:field-motion": "node scripts/field.playwright.mjs --motion",
+    "test:duel": "node scripts/online.playwright.mjs --arsenal && node scripts/online.playwright.mjs --arsenal --mobile --body",
+    "test:match": "node scripts/match.playwright.mjs && node scripts/match.playwright.mjs --mobile",
+    "test:arsenal-recovery": "node scripts/arsenal-recovery.playwright.mjs && node scripts/arsenal-restore.playwright.mjs",
+    "test:practice": "node scripts/practice.playwright.mjs"
   },
   "dependencies": {
     "delaunator": "^5.1.0",
     "three": "^0.180.0",
     "vue": "^3.5.39",
-    "vue-router": "^4.6.4"
+    "vue-router": "^4.6.4",
+    "jolt-physics": "1.1.2"
   },
   "devDependencies": {
     "@dgreenheck/ez-tree": "1.1.0",

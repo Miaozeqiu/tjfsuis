@@ -297,6 +297,12 @@
   .tour.real.tactical:not(.mouse-locked) .mini { top: calc(var(--top) + 54px); }
 }
 
+@media (pointer: coarse) and (max-width: 539px) {
+  /* Reserve the full fan and its entrance motion below the touch controls. */
+  .tour.real.strafe:has(.match) { --match-controls: calc(var(--bottom) + 74px); }
+  .tour.real.strafe:has(.match) .stick { bottom: var(--match-controls); }
+}
+.tour.real.strafe.mouse-locked { --feed-offset: 0px; }
 .tour.real.strafe {
   --mint: #8dffe2;
   --mode-active-ink: var(--mint);

@@ -41,7 +41,12 @@ async page => {
       if (!renderer.isWebGLRenderer) return
       const draw = renderer.render
       renderer.render = function (scene, camera) {
-        if (camera.isOrthographicCamera && scene.children.some(o => o.name === 'body-shadow')) sample.body++
+        // The standalone actor and a connected player's body now share a rig.
+        if (camera.isOrthographicCamera && camera.layers.isEnabled(12) && renderer.getRenderTarget()?.depthTexture) {
+          scene.traverseVisible(o => {
+            if (o.isSkinnedMesh && o.layers.test(camera.layers)) sample.body++
+          })
+        }
         return draw.apply(this, arguments)
       }
     })

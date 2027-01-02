@@ -1,6 +1,5 @@
 import { MathUtils, Vector3 as V, type Group, type Vector2 } from 'three'
 import { activeRig } from './activeRig'
-import { surfaceHeight } from './lakeside'
 import { Stride } from './stride'
 import type { Friend } from './plush'
 import type { RagBody } from './ragdoll'
@@ -281,6 +280,7 @@ export class Passenger {
   leadSide = 1
   private readonly pos: XZ = [0, 0]
   private readonly fits: (x: number, z: number) => boolean
+  private readonly support: Walls['support']
   private readonly stance = new V()
   private braced = false
   private stagger = 0
@@ -290,10 +290,11 @@ export class Passenger {
   private recovering = false
   lift = 0
 
-  constructor(friend: Classmate, fits: (x: number, z: number) => boolean) {
+  constructor(friend: Classmate, fits: (x: number, z: number) => boolean, support: Walls['support']) {
     const { root, kind, puppet } = friend
     this.friend = friend
     this.fits = fits
+    this.support = support
     this.motion.reset(root.rotation.y, kind)
     this.rig = activeRig(root, kind, puppet.pads)
     const { body } = this.rig
@@ -519,7 +520,8 @@ export class Passenger {
     } else this.rig.carry(this.pos, root.rotation.y, h, this.fits)
     const [x, z] = this.pos
     const dx = x - p.x, dz = z - p.z
-    walls.prepare(body, x, z, root.rotation.y, root.scale.x)
+    const ground = this.support(x, z, root.scale.x)
+    walls.prepare(body, x, z, root.rotation.y, root.scale.x, ground)
     this.time += h
     const d = hypot(dx, dz)
     this.rig.advance(d / root.scale.x, h, d ? Math.atan2(dx, dz) - root.rotation.y : 0, this.motion, this.time, false, false)
@@ -528,7 +530,7 @@ export class Passenger {
     // A resting contact may leave a few nanometres of solver residue.
     // Snap only that noise to ground, including the contact shadow.
     this.lift = clearance > 1e-6 ? clearance * root.scale.x : 0
-    p.set(x, surfaceHeight(x, z) + this.lift, z)
+    p.set(x, ground + this.lift, z)
     this.update()
     if (this.stagger) return false
     if (!held && !this.recovering) {
@@ -559,7 +561,7 @@ export class Passenger {
   restore() {
     const { friend } = this
     const p = friend.root.position
-    p.y = surfaceHeight(p.x, p.z)
+    p.y = this.support(p.x, p.z, friend.root.scale.x)
     friend.u = p.x
     friend.v = p.z
     friend.angle = friend.root.rotation.y

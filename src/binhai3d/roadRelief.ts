@@ -153,7 +153,13 @@ export function streetMasonry(m: Model, segments: Segment[], margin: Field, heig
       }
     }
   }
-  if (m.soft) return stones(m, 'campus-kerbs', block(pitch - 0.024, 0.546, 0.37, 0.078), kerbs)
+  if (m.soft) {
+    // Only stones that survived the crossing and junction cutouts can
+    // support a paw. Use the same rotated footprints as the visible mesh.
+    const w = pitch - 0.024, d = 0.546
+    for (const { x, z, y, yaw } of kerbs) m.kerbs.push({ x, z, w, d, h: y, yaw })
+    return stones(m, 'campus-kerbs', block(w, d, 0.37, 0.078), kerbs)
+  }
   stones(m, 'cut-kerbs', block(1.186, 0.386, 0.35, 0.024), kerbs)
 
   // Stretcher bond with a pale soldier band on the library forecourt.

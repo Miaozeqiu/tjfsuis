@@ -28,7 +28,7 @@ function spinningPart(node: T.Object3D, clips: T.AnimationClip[]) {
   const signs = new WeakMap<Layer, number>()
   return (w: Strafe, stack: T.AnimationClip[]) => {
     const layers = w.outgoing
-    if (!samples.has(stack[layers.length]!)) return
+    if (stack.some((clip) => !samples.has(clip))) return
     function evaluate(count: number, ahead: number) {
       const first = layers[0]!
       a.fromArray(samples.get(stack[0]!)!.evaluate(first.seconds + (first.frozen ? 0 : ahead)))
@@ -192,14 +192,18 @@ function bindKnife(root: T.Group, clips: T.AnimationClip[]) {
   hand.attach(handle)
 }
 
-export function armPose(root: T.Group, clips: T.AnimationClip[]) {
+export function armPose(root: T.Group, clips: T.AnimationClip[], prefix?: string) {
   const left = wristRoll(root, 'L')
   const right = wristRoll(root, 'R')
   const weapon = root.getObjectByName('wpn')!
-  bindKnife(root, clips)
-  const spins = ['slot1_weapon_offset', 'slot2_weapon_offset', 'slot2_blade', 'slot2_rear', 'slot2_lock'].map(
-    name => spinningPart(root.getObjectByName(name)!, clips),
-  )
+  if (!prefix) bindKnife(root, clips)
+  const parts = prefix
+    ? ['weapon_offset', 'blade', 'rear', 'lock'].map((name) => prefix + name)
+    : ['slot1_weapon_offset', 'slot2_weapon_offset', 'slot2_blade', 'slot2_rear', 'slot2_lock']
+  const spins = parts.flatMap((name) => {
+    const node = root.getObjectByName(name)
+    return node ? [spinningPart(node, clips)] : []
+  })
   const gun = [grip(root, weapon, 'R'), grip(root, weapon, 'L')]
   const singleHanded: typeof gun = []
   let grips = gun

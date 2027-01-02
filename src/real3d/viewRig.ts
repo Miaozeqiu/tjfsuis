@@ -138,7 +138,7 @@ export function viewRig(
       const fromFile = !!kit.builtIn(w.match.item)
       manual.visible = !fromFile
       if (project) project.scene.visible = fromFile
-      settling = fromFile ? project!.draw(w.match, camera, aspect) : animate!(w, aspect, reduced, now, last)
+      settling = fromFile ? project!.draw(w.match, camera, aspect, w.aim) : animate!(w, aspect, reduced, now, last)
       if (match) {
         const bob = reduced || w.preview ? undefined : w.viewBob
         mount.position.set(bob?.x ?? 0, bob?.y ?? 0, bob?.z ?? 0)
@@ -150,11 +150,18 @@ export function viewRig(
         w.match,
         world,
         now,
-        fromFile && !w.preview && !reduced,
+        fromFile && !w.preview && !w.match.scope && !reduced,
         renderer,
         depth,
         sampleShift,
       )
+      // A full scope hides the rig and clears its effects. Keep the pose
+      // and shot clocks continuous, but don't render and resolve a blank
+      // MSAA layer. A rifle with an in-world optic keeps its rig visible.
+      if (fromFile && w.match.scope && !project!.scene.visible) {
+        last = now
+        return
+      }
       updateLight(world)
       inverse.copy(world.quaternion).invert()
       lightDirection.subVectors(sun.position, sun.target.position).normalize().applyQuaternion(inverse)
@@ -168,7 +175,7 @@ export function viewRig(
       const alpha = renderer.getClearAlpha()
       // The lower half uses the exact original pixel grid. Keep the
       // other target available for actions without reallocation.
-      const half = fits && fromFile && !w.preview && !w.aim &&
+      const half = fits && fromFile && !w.preview && !w.aim && !w.match.scope &&
         size.x * size.y >= 960000 && size.x * size.y <= 3700000 && fits(scene, camera, size.y)
       const target = half ? (cropped ??= full.clone()) : full
       const height = half ? size.y / 2 : size.y
@@ -202,6 +209,7 @@ export function viewRig(
         half,
         depth: target.depthTexture!,
         projection,
+        aperture: fromFile ? project!.aperture : undefined,
         focus: w.aim,
         detail:
           match || reduced

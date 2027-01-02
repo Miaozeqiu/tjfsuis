@@ -9,6 +9,11 @@ import TourModes from '../binhai3d/TourModes.vue'
 import TourMenu, { type MenuAction } from '../binhai3d/TourMenu.vue'
 import { freeView, usePointerLock } from '../binhai3d/mouseLook'
 import CampusGlyph from '../campus/CampusGlyph.vue'
+import { Room, roomState, endpoint } from '../online/session'
+import { roomPattern, skins } from '../online/protocol'
+import { preparePlayers, primePlayers, type BindRoom } from '../online/play'
+import RoomPanel from '../online/RoomPanel.vue'
+import LiveHud from '../online/LiveHud.vue'
 import MatchHud from '../real3d/MatchHud.vue'
 import TacticalHud from '../real3d/TacticalHud.vue'
 import campusClock from '../binhai3d/campusClock.svg?inline'
@@ -32,7 +37,8 @@ const visit = real ? realVisit(mapKey, params.get('quality') === 'lite') : undef
 const photoCover = real ? campusAsset(machang ? 'M36.jpg' : 'B05.png', visit?.budget) : undefined
 const interrupted = ref(!!visit?.blocked)
 let places = binhaiPlaces
-const canvas = useTemplateRef('canvas'),
+const tour = useTemplateRef('tour'),
+  canvas = useTemplateRef('canvas'),
   mini = useTemplateRef('map')
 const state = reactive<State>({
   pins: [],
@@ -83,12 +89,23 @@ const returnToMap = computed(() => ({
     at: state.overview ? undefined : machang ? state.label : pixelName(state.label),
   },
 }))
-const menuPage = ref<'menu' | 'help' | null>(null)
+const menuPage = ref<'menu' | 'help' | 'online' | null>(null)
+const hud = reactive(roomState())
+const multiplayer = !machang && !!endpoint()
+const invite = ref(multiplayer ? (params.get('room') || '').toUpperCase() : '')
+const joining = ref(false)
+const online = ref(false)
+const spectating = computed(() => online.value && real && (!hud.hp || hud.phase === 2))
+let room: Room | undefined
+let binding: BindRoom | undefined
+let queue: { target: string; bots: number } | undefined
 const ModelDock = defineAsyncComponent(() => import('../real3d/ModelDock.vue'))
+const WeaponLibrary = defineAsyncComponent(() => import('../real3d/WeaponLibrary.vue'))
+const browsing = ref<'held' | 'utility'>()
 const desk = shallowRef<ReturnType<ReturnType<typeof start>['personalModels']>>()
 const dropped = shallowRef<File>()
 const choosing = ref(false)
-const atGym = computed(() => real && !machang && state.label === '网球馆' && !state.driving)
+const atGym = computed(() => real && !machang && !online.value && state.label === '网球馆' && !state.driving)
 const showAction = computed(() => state.route || state.shuttle || state.grabbing || state.overview || atGym.value)
 const CampusMap = shallowRef<typeof MapDialog>()
 const mapFailed = ref(false)
@@ -99,6 +116,24 @@ const drawer = shallowRef<CampusPlan | null>(null),
 const roaming = computed(() => (!real || !!state.tactical) && !loading.value && !failed.value && !state.paused && freeView(state))
 // Passing the shuttle stop or following a route must not let the mouse escape.
 const pointer = usePointerLock(canvas, roaming, () => { menuPage.value = 'menu' })
+// A document-start gesture listener can run before any of our input handlers.
+// Keep the entire playing surface, including its HUD, above ordinary page
+// overlays. A manual popover doesn't trap focus, request fullscreen or consume Esc.
+if (real) watch(() => !!state.cs2 && roaming.value &&
+  (pointer.locked.value || window.matchMedia('(any-pointer: fine)').matches), (playing, _, onCleanup) => {
+  const surface = tour.value
+  if (!playing || !surface?.showPopover) return
+  const restore = () => surface.removeAttribute('popover')
+  surface.popover = 'manual'
+  try {
+    surface.showPopover()
+    if (surface.matches(':popover-open')) onCleanup(restore)
+    else restore()
+  } catch {
+    // Embedded browsers may deny the request. Never leave the game hidden.
+    restore()
+  }
+}, { flush: 'post' })
 if (real) watch(() => state.tactical, active => {
   if (!active) pointer.forget()
 })
@@ -106,6 +141,13 @@ const joystick = ref([0, 0])
 let game: ReturnType<typeof start> | undefined
 let boot = 0
 const sceneRequests = new AbortController()
+if (real && !machang && !visit?.budget) {
+  // The pause menu gives the driver a head start without competing with
+  // active play. A room invitation can skip the pause menu altogether.
+  watch(menuPage, page => {
+    if (multiplayer && game && (page === 'online' || (page === 'menu' && state.cs2))) primePlayers(game.prepareMatch)
+  })
+}
 if (visit?.budget) {
   watch([loading, failed, () => state.tactical && !state.weapon], ([busy, error, waiting]) => {
     if (error) visit.clear()
@@ -122,7 +164,7 @@ function focusWalk() {
 }
 // A map opened from the pause menu returns there on cancel. Keep the
 // simulation suspended across the transition between the two dialogs.
-watch(() => !!menuPage.value || choosing.value || !!drawer.value || !!desk.value, (paused) => {
+watch(() => !!menuPage.value || choosing.value || !!drawer.value || !!desk.value || !!browsing.value, (paused) => {
   state.paused = paused
   if (paused) {
     game?.release()
@@ -162,12 +204,13 @@ async function open() {
   }
 }
 function go(p: View, action: 'see' | 'stand' | 'navigate' | 'drive') {
+  if (online.value || joining.value) return
   drawer.value = null
   menuPage.value = null
   game?.[action](p)
 }
 function mode(target: 'drive' | 'walk' | 'cod' | 'cs2' | 'see') {
-  if (!game || state.avatar) return
+  if (!game || state.avatar || online.value) return
   if (target === 'drive' && state.driving) return
   pressed.clear()
   if (target === 'drive') {
@@ -185,6 +228,75 @@ function mode(target: 'drive' | 'walk' | 'cod' | 'cs2' | 'see') {
   } else if (state.driving || state.walking || state.overview) {
     game.see(places.find((p) => p.name === state.label) ?? game.current())
   }
+}
+function disconnect() {
+  const current = room
+  room = binding = queue = undefined
+  current?.close()
+  if (online.value) game?.setRoom()
+  online.value = joining.value = false
+}
+function leaveRoom() {
+  disconnect()
+  invite.value = ''
+  menuPage.value = null
+  pointer.resumeWithMouse()
+}
+function connectionError(message: string) {
+  disconnect()
+  hud.error = message
+  choosing.value = false
+  drawer.value = null
+  if (desk.value) closeModels()
+  if (browsing.value) closeLibrary(false)
+  menuPage.value = 'online'
+}
+function admit() {
+  if (!room || !binding || queue === undefined || !joining.value) return
+  if (real && (!state.cs2 || !state.weapon)) {
+    if (state.gearFailed) connectionError('装备加载失败，请检查网络后重新加入。')
+    return
+  }
+  const { target, bots } = queue
+  queue = undefined
+  room.open(target, skins.indexOf(state.avatar ?? 'nemo'), bots)
+}
+async function joinRoom(target: string, bots = 0) {
+  if (!multiplayer || !game || online.value || joining.value) return
+  hud.error = ''
+  joining.value = true
+  const current = room = new Room(real ? 'cs2' : 'party', hud)
+  queue = { target, bots }
+  if (real && !state.cs2) mode('cs2')
+  try {
+    const ready = await preparePlayers(current, game.prepareMatch)
+    if (room !== current) return
+    binding = ready
+    admit()
+  } catch {
+    if (current === room) connectionError('联机资源加载失败，请检查网络后重试。')
+  }
+}
+watch([() => state.weapon, () => state.gearFailed], admit)
+watch(() => hud.status, status => {
+  if (!room || !game) return
+  if (status === 'error') return connectionError(hud.error)
+  if (status !== 'connected' || online.value || !binding) return
+  try {
+    game.setRoom(binding)
+    online.value = true
+    joining.value = false
+    menuPage.value = null
+    pointer.resumeWithMouse()
+  } catch (error) {
+    console.error(error)
+    connectionError('房间准备失败，请重新加入。')
+  }
+})
+function roomMenu() {
+  if (!multiplayer || joining.value || online.value) return
+  hud.error = ''
+  menuPage.value = 'online'
 }
 function switchScene() {
   const mode = state.overview ? 'overview' : state.walking ? 'walk' : state.driving ? 'drive' : 'orbit'
@@ -233,6 +345,7 @@ function stopStick() {
   joystick.value = [0, 0]
   game?.steer(0, 0)
 }
+watch(spectating, active => { if (active) stopStick() })
 function startGrab(e: PointerEvent) {
   if (gripPointer !== undefined) return
   const button = e.currentTarget as HTMLButtonElement
@@ -253,8 +366,23 @@ function chooseFriend(kind: Friend) {
   choosing.value = false
   menuPage.value = null
 }
+function openLibrary(category: 'held' | 'utility' = 'held') {
+  if (!state.arsenal || drawer.value || desk.value || joining.value) return
+  menuPage.value = null
+  browsing.value = category
+}
+function closeLibrary(resume = true) {
+  game?.cancelEquip()
+  browsing.value = undefined
+  if (resume) pointer.resumeWithMouse()
+}
+async function equip(id: number) {
+  if (!game) throw Error('Unavailable')
+  await game.equipWeapon(id)
+  closeLibrary()
+}
 function openModels(file?: File) {
-  if (drawer.value || desk.value) return
+  if (drawer.value || desk.value || browsing.value) return
   const models = game?.personalModels()
   if (!models) return
   dropped.value = file
@@ -271,6 +399,11 @@ function dropModel(e: DragEvent) {
 }
 function menuAction(action: MenuAction) {
   if (!game) return
+  if (action === 'online') return roomMenu()
+  if (joining.value) {
+    if (action !== 'menu' && action !== 'resume') return
+    disconnect()
+  }
   if (choosing.value) {
     choosing.value = false
     return
@@ -291,6 +424,7 @@ function menuAction(action: MenuAction) {
     } catch { /* Session only */ }
     return
   }
+  if (action === 'arsenal') return openLibrary()
   if (action === 'models') return openModels()
   if (action === 'map') return open()
   menuPage.value = null
@@ -317,6 +451,13 @@ function menuAction(action: MenuAction) {
 }
 function shortcut(e: KeyboardEvent) {
   if (e.isComposing || e.metaKey || e.altKey || e.ctrlKey || !game) return
+  if (browsing.value) {
+    if (!e.repeat && (e.key === 'Escape' || (e.code === 'KeyB' && !(e.target instanceof HTMLInputElement)))) {
+      e.preventDefault()
+      closeLibrary()
+    }
+    return
+  }
   if (desk.value) {
     if (!e.repeat && (e.key === 'Escape' || e.code === 'KeyL')) {
       e.preventDefault()
@@ -329,10 +470,18 @@ function shortcut(e: KeyboardEvent) {
     if (e.repeat) return
     if (choosing.value) choosing.value = false
     else if (drawer.value) drawer.value = null
-    else menuPage.value = menuPage.value ? null : 'menu'
+    else if (menuPage.value === 'online') {
+      if (joining.value) disconnect()
+      menuPage.value = 'menu'
+    } else menuPage.value = menuPage.value ? null : 'menu'
     return
   }
-  if (e.repeat || e.target instanceof HTMLInputElement) return
+  if (e.repeat || e.target instanceof HTMLInputElement || menuPage.value === 'online') return
+  if (multiplayer && e.code === 'KeyP' && !drawer.value && !choosing.value) {
+    if (online.value) menuPage.value = 'menu'
+    else roomMenu()
+    return
+  }
   if (state.avatar && !drawer.value && e.code === 'KeyB') return menuAction('partners')
   if (choosing.value) return
   if (e.code === 'KeyM') {
@@ -341,12 +490,15 @@ function shortcut(e: KeyboardEvent) {
     return
   }
   if (drawer.value) return
+  if (state.arsenal && e.code === 'KeyB') return openLibrary()
+  if (state.arsenal && e.code === 'Digit4' && state.loadout?.[3] === undefined) return openLibrary('utility')
   if (state.cs2 && e.code === 'KeyL') return openModels()
   if ((state.avatar || real) && e.code === 'KeyH') {
     menuPage.value = menuPage.value === 'help' ? null : 'help'
     return
   }
   if (menuPage.value) return
+  if (online.value && e.code !== 'KeyN') return
   if (e.code === 'KeyV') mode(state.walking ? 'see' : 'walk')
   if (state.tactical && e.code === 'KeyN') game.toggleSound()
   if (real && e.code === 'KeyT') mode(state.tactical ? 'walk' : 'cod')
@@ -358,6 +510,7 @@ function shortcut(e: KeyboardEvent) {
   }
 }
 function stopScene() {
+  disconnect()
   cancelAnimationFrame(boot)
   sceneRequests.abort()
   const running = game
@@ -426,6 +579,7 @@ onMounted(() => {
       }, vegetation, campus)
       prepared = undefined
       if (game.ready) await game.ready
+      if (roomPattern.test(invite.value) && !machang) roomMenu()
     } catch (err) {
       // A required asset failing also aborts its sibling requests. Only a
       // real unmount or the context-loss handler has already handled the UI.
@@ -450,6 +604,7 @@ onBeforeUnmount(() => {
 
 <template>
   <main
+    ref="tour"
     class="tour"
     @dragover.prevent
     @drop.prevent="dropModel"
@@ -494,7 +649,7 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div class="quick panel">
-      <TourModes v-if="real" :state="state" real compact @select="menuAction" />
+      <TourModes v-if="real && !online" :state="state" real compact @select="menuAction" />
       <!-- A second finger can pause while the first holds the stick or a pedal. -->
       <button
         class="menu-toggle"
@@ -508,7 +663,10 @@ onBeforeUnmount(() => {
         <CampusGlyph name="menu" /><kbd>Esc</kbd>
       </button>
     </div>
-    <ModelDock v-if="desk" :desk="desk" :initial="dropped" @close="closeModels" />
+    <LiveHud v-if="online" :real="real" :hud="hud" @menu="menuPage = 'menu'" />
+    <WeaponLibrary v-if="browsing" :loadout="state.loadout!" :initial="browsing==='utility'?undefined:state.weaponId"
+      :equip="equip" :online="online" @close="closeLibrary()" />
+    <ModelDock v-if="desk"  :desk="desk" :initial="dropped" @close="closeModels" />
     <TourMenu
       v-if="(menuPage || choosing) && !drawer"
       :key="choosing ? 'friends' : 'menu'"
@@ -520,10 +678,16 @@ onBeforeUnmount(() => {
       :at-gym="atGym"
       :choosing="choosing"
       :help="menuPage === 'help'"
+      :multiplayer="multiplayer"
+      :lobby="menuPage === 'online'"
+      :online="online"
       @choose="chooseFriend"
       @graphics="changeGraphics"
       @action="menuAction"
-    />
+    >
+      <RoomPanel v-if="multiplayer" :hud="hud" :real="real" :busy="joining" :invite="invite" :online="online"
+        @join="joinRoom" @cancel="disconnect" @leave="leaveRoom" />
+    </TourMenu>
     <button class="mini panel" @click="open" title="打开校园平面图 (M)" aria-keyshortcuts="M" aria-label="打开校园平面图" v-show="!state.overview">
       <canvas ref="map" width="336" height="204"></canvas>
       <svg v-if="real" class="compass" viewBox="0 0 32 32" aria-hidden="true">
@@ -537,7 +701,7 @@ onBeforeUnmount(() => {
       </span>
     </button>
     <div
-      v-if="state.walking"
+      v-if="state.walking && !spectating"
       class="stick"
       @pointerdown.prevent="stick"
       @pointermove.prevent="stick"
@@ -554,8 +718,9 @@ onBeforeUnmount(() => {
     </div>
     <component
       :is="state.cs2 ? MatchHud : TacticalHud"
-      v-if="state.tactical && state.weapon && !state.paused"
+      v-if="state.tactical && state.weapon && !state.paused && !spectating"
       :state="state"
+      v-bind="state.cs2 && online ? { room: hud } : {}"
       :locked="pointer.locked.value"
       :blocked="pointer.blocked.value"
       @action="game?.footAction($event)"
@@ -565,6 +730,7 @@ onBeforeUnmount(() => {
       @sound="game?.toggleSound()"
       @help="menuPage = 'help'"
       @models="openModels()"
+      @arsenal="openLibrary()"
       @lock="pointer.request"
     />
     <button
@@ -731,7 +897,7 @@ onBeforeUnmount(() => {
             抓住{{ state.holding }} · <span v-if="state.charging">松开抛出</span>
             <template v-else><span class="keys-run">右键或 <kbd>J</kbd> 抛出</span><span class="stick-run">上滑抛出</span></template>
           </small>
-          <small v-else-if="state.grabbing" class="greeting">靠近伙伴或物品 · 松手放开</small>
+          <small v-else-if="state.grabbing" class="greeting">{{ online ? '靠近其他玩家' : '靠近伙伴或物品' }} · 松手放开</small>
           <small v-else-if="state.overview">点选地标查看近景</small>
         </div>
         <button v-if="state.overview" class="choose" @click="open">
@@ -742,6 +908,7 @@ onBeforeUnmount(() => {
     <CampusMap
       v-if="drawer && CampusMap"
       :plan="drawer"
+      :read-only="online"
       :cartoon="!real"
       :initial="state.route || state.label"
       :driving="state.driving"
@@ -784,6 +951,9 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+:global(html:has(.tour.strafe.roaming)) {
+  overscroll-behavior-x: none;
+}
 .tour {
   --inset: 20px;
   --top: max(var(--inset), env(safe-area-inset-top));
@@ -795,6 +965,14 @@ onBeforeUnmount(() => {
   isolation: isolate;
   font: 15px/1.5 var(--font-sans);
   user-select: none;
+}
+.tour[popover] {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  width: auto;
+  height: auto;
+  overflow: visible;
 }
 .viewport {
   display: block;
@@ -837,7 +1015,7 @@ button, a {
   gap: 6px;
 }
 .menu-toggle svg { width: 19px; }
-.paused > :is(.panel, .brand, .tricks, .stick, .pedals, .pin) { visibility: hidden; }
+.paused > :is(.panel, .brand, .tricks, .stick, .pedals, .pin, .live) { visibility: hidden; }
 .pin {
   position: absolute;
   transform: translate(-50%, -92%);

@@ -39,6 +39,8 @@ export class Chase {
   private entryRotation = new T.Quaternion()
   private entryFov = 35
   private elevation = 0
+  private groundFocus?: number
+  private settling = false
   private arm = 1
   private zoom = 0
   private blend = 1
@@ -53,6 +55,8 @@ export class Chase {
     this.lead.set(0, 0)
     this.arm = 1
     this.elevation = 0
+    this.groundFocus = undefined
+    this.settling = false
     this.zoom = 0
     this.blend = still ? 1 : 0
     this.elapsed = 0
@@ -95,7 +99,7 @@ export class Chase {
     // at touchdown. A release in mid-air carries the existing view.
     const change = height - this.elevation
     this.elevation = still ? 0 : this.elevation + change * (1 - exp(-dt * 14))
-    const dirty = this.blend < 1 || (!still && Math.abs(change) > .001)
+    const dirty = this.blend < 1 || this.settling || (!still && Math.abs(change) > .001)
     this.blend = still ? 1 : min(1, this.blend + dt / 0.49)
     if (this.belly) return this.followBelly(this.belly, dt, still) || dirty
     const speed = hypot(stride.x, stride.z)
@@ -125,6 +129,15 @@ export class Chase {
     // heading without rotating the view or its input axes.
     const framing = this.belly ? T.MathUtils.smoothstep(distance, nearDistance, wideDistance) : 0
     const follow = 0.19 + 0.28 * T.MathUtils.smoothstep(camera.aspect, 1.8, 2.12)
+    // The paw must clear a kerb immediately. Let the boom catch up over
+    // several frames, independently of jump height and without spawn lag.
+    if (this.belly) {
+      const previous = this.groundFocus ?? height
+      const step = Math.abs(previous - height)
+      this.settling = !still && step > .001 && step < .5
+      if (this.settling) height += (previous - height) * exp(-this.elapsed * 11)
+      this.groundFocus = height
+    }
     if (!still) height += this.elevation * (this.belly ? T.MathUtils.lerp(0.82, follow, framing) : follow)
     const sx = -sin(yaw), sz = cos(yaw)
     const room = T.MathUtils.smoothstep(camera.aspect, 0.4, 0.96)

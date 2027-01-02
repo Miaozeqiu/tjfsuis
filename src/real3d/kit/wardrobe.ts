@@ -1,15 +1,18 @@
 import type { MobileBudget } from '../mobile'
 import { MobileTextures } from '../mobileTextures'
+import { equipmentTexture } from './download'
 import * as T from 'three'
-import { belt, type Item } from '../strafe'
+import { belt, gearSlots, type Item } from '../strafe'
 
 // Keep heavy textures and full-body models out of the first-person startup.
-const urls = import.meta.glob<string>('./project.local/{Actors,Finishes,Cards,Surfaces}/*.{glb,webp}', {
+const sources = import.meta.glob<string>('@campus-project/{Actors,Finishes,Cards,Surfaces}/*.{glb,webp}', {
   eager: true,
   query: '?url',
   import: 'default',
 })
-const asset = (part: string) => urls['./project.local/' + part]
+// Keep keys independent of the developer's asset directory.
+const urls = new Map(Object.entries(sources).map(([path, url]) => [path.split('/').slice(-2).join('/'), url]))
+const asset = (part: string) => urls.get(part)
 const card = (id: string) => asset('Cards/' + id + '.webp')
 export type Agent = {
   id: string
@@ -101,7 +104,7 @@ export function wardrobe(root: T.Group, budget?: MobileBudget, signal?: AbortSig
   const loader = budget ? new MobileTextures(() => budget.gear, signal) : new T.TextureLoader()
   async function texture(url: string | undefined, color = false) {
     if (!url) return
-    const map = await loader.loadAsync(url)
+    const map = await equipmentTexture(loader, url, signal)
     if (color) map.colorSpace = T.SRGBColorSpace
     map.flipY = false
     map.wrapS = map.wrapT = T.RepeatWrapping
@@ -234,7 +237,7 @@ export function wardrobe(root: T.Group, budget?: MobileBudget, signal?: AbortSig
       dress()
       save('gloves', id)
     },
-    slot: (item: Item) => slots[belt.indexOf(item)]!,
+    slot: (item: Item) => slots[gearSlots.indexOf(item)]!,
     async restore() {
       await Promise.allSettled(slots.map((s, i) => s.equip(stored('paint.' + i) ?? 'original', false)))
     },

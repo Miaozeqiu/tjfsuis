@@ -1,12 +1,13 @@
+import type { BindRoom, FieldPrograms, Play } from '../online/play'
+import { reported } from '../online/deathTiming'
 import { machangdaoOpen } from '../campus/access'
 import { drawingRatio } from '../real3d/mobile'
-import { practiceScreen } from '../real3d/practiceScreen'
-import { he, smoke } from '../real3d/throwPhysics'
 import { idleLayers } from '../real3d/idleLayers'
 import type { RenderProfile } from '../real3d/renderPolicy'
 import { mapLandmark } from './lettering'
 import type { campusVegetation } from './campusVegetation'
 import { freeView } from './mouseLook'
+import { matchMouse } from './matchMouse'
 import { closeView } from './closeView'
 import { avatarInput } from './stride'
 import type { Attack, Strike } from './combat'
@@ -24,7 +25,10 @@ import { miniature } from './portrait'
 import { squareJets } from './squareJets'
 import type { PhotoScene } from '../real3d'
 import type { FootAction, Pace, Weapon, KitMode } from '../real3d/firstPerson'
-import { belt, unit, type Item, type Motion } from '../real3d/strafe'
+import { hasArsenal, weapons } from '../real3d/arsenal'
+import { he, smoke } from '../real3d/throwPhysics'
+import { ordnance } from '../real3d/ordnance'
+import { gearSlots, belt, unit, type Item, type Motion } from '../real3d/strafe'
 import { atmosphere } from './scenery'
 import { Driving, type DrivingArea, plaza, shortest, streetCameraBlocks } from './drive'
 import { makeCart } from './cart'
@@ -59,6 +63,16 @@ export type State = {
   tactical?: boolean
   gearFailed?: KitMode
   cs2?: boolean
+  arsenal?: boolean
+  loadout?: number[]
+  weaponId?: number
+  throwable?: boolean
+  alternate?: string
+  scoped?: number
+  burst?: boolean
+  cooldown?: number
+  primed?: boolean
+  flash?: number
   velocity?: number
   hops?: number
   manualHop?: boolean
@@ -117,7 +131,7 @@ function* assemble(world: Model, city?: TownScene) {
   yield .76
   const trees = town?.trees ?? garden(world, nav)
   yield .78
-  const paths = new Paths(world, nav)
+  const paths = new Paths(world, nav, world.soft && !city)
   world.finish()
   yield .79
   return { world, nav, trees, paths, town }
@@ -195,7 +209,6 @@ export function start(
   // Static room views can additionally render their common group alone.
   const matchLayer = photo?.matchLayer ?? new T.Group()
   if (photo) scene.add(matchLayer)
-  let grenades: ReturnType<typeof practiceScreen> | undefined
   const camera = new T.PerspectiveCamera(48, 1, 0.18, 3800)
   const sun = new T.DirectionalLight(daylight ? '#fff3df' : '#ffdda2', daylight ? 2.76 : 3.24)
   sun.position.copy(photo?.sunOffset ?? keyLight)
@@ -302,6 +315,14 @@ export function start(
     coast = 0
   const pedals = new Set<string>()
   type GrabInput = 'mouse' | 'keyboard' | 'button'
+  let play: Play | undefined
+  let heldReport: Play['death']
+  let grenades: ReturnType<typeof ordnance> | undefined
+  function clearThrows() {
+    grenades?.clear()
+    state.flash = 0
+  }
+  const holding = () => play ? play.holding : students?.holding
   const grabs = new Set<GrabInput>()
   let mouseDownAt: number | undefined, chargeAt: number | undefined
   let chargeSource: 'keyboard' | 'mouse' | undefined
@@ -316,7 +337,7 @@ export function start(
   function grab(down: boolean, source: GrabInput = 'button') {
     if (!down) {
       if (grabs.delete(source) && !grabs.size) stopGrabbing()
-    } else if (state.avatar && students && !state.paused) {
+    } else if (state.avatar && students && !state.paused && !play?.frozen) {
       if (path.length) stopRoute()
       students.grab(true)
       if (students.grabbing) {
@@ -327,15 +348,16 @@ export function start(
     }
   }
   function charge(source: 'keyboard' | 'mouse') {
-    if (!students?.holding || state.paused || chargeAt !== undefined) return
+    if (!students || !holding() || state.paused || chargeAt !== undefined) return
     chargeAt = performance.now()
     chargeSource = source
     students.charge()
     state.charging = true
   }
   function toss(power?: number) {
-    if (!students?.holding || state.paused) return
+    if (!students || !holding() || state.paused) return
     if (power === undefined && chargeAt === undefined) return
+    play?.action('toss')
     students.toss(power ?? .6 + .4 * clamp((performance.now() - chargeAt!) / 480, 0, 1))
     stopGrabbing()
     dirty = true
@@ -347,6 +369,15 @@ export function start(
     state.muted = photo?.audio?.muted
     state.cs2 = walker.kit === 'cs2'
     state.weapon = photo?.gearReady() ? walker.selected : undefined
+    state.arsenal = state.cs2 && !!state.weapon && hasArsenal
+    state.loadout = state.cs2 ? walker.match.equipped : undefined
+    state.weaponId = walker.match.weaponId
+    state.scoped = state.cs2 ? walker.match.scope : 0
+    state.alternate = state.cs2 ? walker.match.alternate : undefined
+    state.burst = walker.match.bursts.has(walker.match.weaponId)
+    state.cooldown = walker.match.cooldownLeft
+    state.throwable = state.cs2 && walker.match.throwable
+    state.primed = walker.match.playing === 'prime'
     state.velocity = state.cs2 ? Math.round(walker.speed / unit) : 0
     state.hops = state.cs2 && walker.motion.airborne ? walker.motion.hops : 0
     state.quiet = walker.match.quiet || (state.cs2 && walker.pace === 'walk')
@@ -366,18 +397,19 @@ export function start(
     state.aiming = walker.aiming
     state.inspecting = walker.inspecting
   }
-  let firing: 'mouse' | 'secondary' | 'keyboard' | 'alternate' | 'touch' | undefined
+  // Only the button/key that began an attack can release it.
+  let firing: 0 | 1 | 2 | 'KeyJ' | 'KeyK' | 'KeyX' | 'touch' | undefined
   function trigger(down: boolean, source: NonNullable<typeof firing> = 'touch', heavy = false) {
-    if (!walker || (firing && firing !== source)) return
+    if (!walker || (firing !== undefined && firing !== source)) return
     if (down) {
-      if (!state.cs2 || state.paused || !state.walking || !state.weapon || document.hidden) return
-      if (!walker.match.melee && (heavy || !walker.match.magazine)) return
+      if (play?.blocked || !state.cs2 || state.paused || !state.walking || !state.weapon || document.hidden) return
+      if (!walker.match.melee && ((heavy&&!walker.match.canAltFire) || !walker.match.magazine)) return
       firing = source
     } else firing = undefined
     walker.match.trigger(down, heavy)
   }
   function holdInspect(down: boolean, stamp = performance.now()) {
-    if (!walker || !state.cs2 || (down && (state.paused || document.hidden))) return
+    if (!walker || !state.cs2 || (down && (state.paused || play?.blocked || document.hidden))) return
     if (!state.paused) walker.match.sampleInspectInput((Math.min(stamp, performance.now()) - lastTime) / 1000)
     walker.match.holdInspect(down)
     if (down) showPace()
@@ -404,7 +436,7 @@ export function start(
   // release times, including taps that both arrive in one display frame.
   const jumpSources = new Set<'keyboard' | 'touch'>()
   function holdJump(down: boolean, stamp = performance.now(), source: 'keyboard' | 'touch' = 'touch') {
-    if (!walker || !state.cs2 || !state.walking || state.paused || document.hidden) return
+    if (!walker || !state.cs2 || !state.walking || state.paused || play?.blocked || document.hidden) return
     if (down && (path.length || state.auto)) stopRoute()
     const wasHeld = jumpSources.size > 0
     if (down) jumpSources.add(source)
@@ -413,6 +445,7 @@ export function start(
       walker.motion.jump(down ? 'press' : 'release', Math.max(0, stamp - lastTime) / 1000)
   }
   function release() {
+    play?.stop()
     jumpSources.clear()
     firing = undefined
     walker?.match.cancelTrigger()
@@ -440,6 +473,7 @@ export function start(
     if (!photo || !walker || !state.walking || walker.kit === active) return
     release()
     state.gearFailed = undefined
+    clearThrows()
     photo.setKit(active)
     if (active === 'cs2' && photo.gearReady()) walker.match.play('draw')
     showPace()
@@ -461,6 +495,14 @@ export function start(
       })
     }
   }
+  async function equipWeapon(id: number) {
+    if (!photo || !walker || !state.arsenal || !weapons[id]) throw Error('Unavailable')
+    await photo.equipWeapon(id)
+    if (ac.signal.aborted) return
+    photo.snapPose()
+    showPace()
+    dirty = true
+  }
   let previewChanged = false
   function personalModels() {
     if (!photo || !walker || !state.cs2 || !photo.gearReady()) return
@@ -469,7 +511,8 @@ export function start(
     const previous = player.match.item
     let listening = false
     return {
-      current: previous,
+      current: previous === gearSlots[3] ? belt[0] : previous,
+      equipped: player.match.equipped,
       get: owner.getProp,
       prepare: owner.prepareProp,
       clips: owner.presetClips,
@@ -511,7 +554,7 @@ export function start(
     if (state.tactical && photo?.audio) state.muted = photo.audio.toggle()
   }
   function footAction(action: FootAction, stamp = performance.now()) {
-    if (!walker || !state.walking || state.paused) return
+    if (!walker || !state.walking || state.paused || play?.blocked) return
     if (state.cs2 && (action === 'inspect' || action === 'reload'))
       walker.match.sampleInspectInput((Math.min(stamp, performance.now()) - lastTime) / 1000)
     walker.action(action, performance.now())
@@ -721,7 +764,7 @@ export function start(
   }
   function updateCaster() {
     if (!photo || !walker) return
-    if (!state.cs2 || !state.walking || walker.preview) {
+    if (!state.cs2 || !state.walking || play?.death || walker.preview) {
       photo.caster.hide()
       return
     }
@@ -735,18 +778,19 @@ export function start(
       yaw,
       Math.max(0, skin),
       lastTime / 1000,
+      play?.roster,
     )
   }
   // A shot lives for one simulation frame. A still lens can skip the
   // campus render on exactly that frame, including with reduced motion.
   function traceDischarge() {
     const shot = photo && state.cs2 && !walker?.preview ? walker?.match.shot : undefined
-    const fresh = shot && shot !== lastDischarge && !shot.dry && !state.paused
+    const fresh = shot && shot !== lastDischarge && !shot.dry && !walker?.match.throwable && !state.paused
     lastDischarge = shot
-    if (fresh && walker && !walker.match.melee) grenades?.pierce(camera)
+    if (fresh && !play && walker && !walker.match.melee) grenades?.pierce(camera, walker.match.spec)
     return fresh
   }
-  function draw() {
+  function draw(actors?: T.Group) {
     const [x, z] = state.driving ? car.pos : state.walking ? eye : focus
     let avatarFov: number | undefined
     if (state.driving && cart) {
@@ -763,7 +807,7 @@ export function start(
       const look = Math.min(reach * 0.32, 1.45 + Math.abs(car.speed) * 0.132) * t
       camera.lookAt(x + Math.sin(angle) * look, elevation + 1.04, z - Math.cos(angle) * look)
     } else if (state.avatar) {
-      const ground = surfaceHeight(x, z, false)
+      const ground = students?.ground ?? surfaceHeight(x, z, false)
       const height = 1.06 + ground
       world.grove?.subject.set(x, ground + 1.18, z)
       avatarFov = chase?.set(camera, car, eye, height, yaw, pitch, walkDistance, reduced.matches)
@@ -841,6 +885,7 @@ export function start(
       const widen = reduced.matches ? 0 : walker.widen
       camera.fov = (camera.fov + widen) * walker.zoom
     }
+    if (play?.death) play.death.frame(camera, lastTime, play.roster.focus, reduced.matches)
     // Increase depth precision for the nearly coplanar lake and roads from above.
     const near = soft && (state.avatar || (!state.walking && !state.driving))
       ? campusNear(camera, state.avatar ? chase!.depth : dist, floor(camera.position.x, camera.position.z))
@@ -906,6 +951,7 @@ export function start(
     if (students) {
       camera.updateMatrixWorld()
       students.animate(0, camera, reduced.matches)
+      play?.localPose(students)
       students.reaction(camera, reduced.matches)
     }
     paving?.update(x, z, camera.position.y)
@@ -928,6 +974,14 @@ export function start(
       // Only the survey camera crosses the upper crown on a long orbit.
       camera.userData.orbitDistance = lookingAround && !city ? dist : 0
       const rippling = !!water?.effects?.active && water.nearby && !state.paused && !document.hidden && !reduced.matches
+      const deathAge = play?.death
+        ? play.death.hit.witnessed && !reduced.matches ? Math.max(0, lastTime - play.death.hit.time) / 1000 : reported
+        : undefined
+      // MatchHud covers the sides only for a full sniper lens. Keep the
+      // whole canvas for rifle sights, menus, previews and spectators.
+      const masked = state.cs2 && state.scoped && state.weapon && !state.paused && !play?.blocked &&
+        deathAge === undefined && !walker?.preview && walker?.match.scope && walker.match.spec.group === 'sniper'
+      camera.userData.scopeMask = masked ? state.graphics : undefined
       updateCaster()
       const preparing = photo.render(
         renderer,
@@ -937,9 +991,9 @@ export function start(
         water?.reflection(),
         true,
         rippling,
-        undefined,
+        deathAge,
         state.graphics,
-        undefined,
+        !rippling && !updateShadow && !water?.pending ? actors : undefined,
         water?.nearby,
       )
       if (preparing) return preparing
@@ -1138,19 +1192,86 @@ export function start(
     } else stand(view, true)
     dirty = true
   }
+  let restoreSolo: (() => void) | undefined
+  function setRoom(bind?: BindRoom) {
+    release()
+    if (play) photo?.releaseRoom()
+    play?.dispose(students)
+    play = undefined
+    clearThrows()
+    restoreSolo?.()
+    restoreSolo = undefined
+    if (bind) {
+      const previous: XZ = [...eye]
+      const angle = yaw, tilt = pitch, range = walkDistance, start = opening
+      const facing = students?.stride.facing
+      const item = walker?.match.item, lastItem = walker?.match.last
+      const mags = new Map(Array.from(walker?.match.reserves??[],([id,mag])=>[id,mag.rounds]))
+      const recharge=new Map(walker?.match.recharge)
+      if(walker)for(const [key,mag] of walker.match.magazines)mags.set(walker.match.equipped[gearSlots.indexOf(key)]!,mag.rounds)
+      restoreSolo = () => {
+        eye = previous
+        yaw = angle
+        pitch = tilt
+        walkDistance = range
+        opening = start
+        if (students && state.avatar) placeFriend(state.avatar, facing ?? Math.PI - yaw, false)
+        if (walker && item && lastItem) {
+          walker.match.item = item
+          walker.match.last = lastItem
+          walker.match.recharge = recharge
+          for (const [id, mag] of walker.match.reserves) mag.rounds = mags.get(id) ?? mag.capacity
+          for (const [key, mag] of walker.match.magazines)
+            mag.rounds = mags.get(walker.match.equipped[gearSlots.indexOf(key)]!) ?? mag.capacity
+          showPace()
+        }
+      }
+      stopRoute()
+      if (state.cs2) photo?.prepareRespawns(renderer, scene, camera)
+      play = bind(photo ? matchLayer : scene, floor, students, world.obstacles)
+      if (state.cs2) void photo?.audio?.prepareReports()
+      students?.network(true)
+    }
+    refocusLight = dirty = true
+  }
+  function spawn(angle: number, weapon: number, fresh: boolean) {
+    yaw = angle
+    pitch = students ? .34 : 0
+    opening = undefined
+    if (students && state.avatar) {
+      walkDistance = 7.2
+      placeFriend(state.avatar, Math.PI - yaw, false)
+    }
+    if (walker) {
+      const slot = weapons[weapon]?.slot ?? 0
+      walker.match.item = walker.match.equipped[slot] === undefined ? belt[0] : gearSlots[slot]!
+      if (fresh) {
+        walker.match.refillAll()
+        walker.match.last = belt[2]
+      }
+      walker.match.play('draw')
+      photo?.snapPose()
+      showPace()
+    }
+    refocusLight = true
+  }
   let graphics = state.graphics
   const layers = photo && !photo.budget ? idleLayers(renderer.getContext() as WebGL2RenderingContext) : undefined
-  let deferred: 'hands' | 'exposure' | undefined
+  let deferred: 'hands' | 'exposure' | 'clients' | undefined
   let deferredMist = false
   function tick(t: number) {
     const dt = Math.min((t - lastTime) * 0.001, 0.1)
     let hands = false,
+      clients = deferred === 'clients',
       mist = deferredMist
     lastTime = t
     if (graphics !== state.graphics) {
       graphics = state.graphics
+      if (graphics === 'quality') photo?.releaseRoom()
       refocusLight = dirty = true
     }
+    if (play?.sync(eye, dt, release, spawn)) dirty = true
+    if (play && students) students.network(true, !!play.holding)
     const held = (code: string) => (keys.has(code) ? 1 : 0)
     const horizontal = held('KeyD') - held('KeyA')
     const forward = held('KeyW') - held('KeyS') + held('ArrowUp') - held('ArrowDown')
@@ -1184,7 +1305,7 @@ export function start(
         cart.pose(car, dt)
         dirty = true
       }
-    } else if (!state.paused) {
+    } else if (!state.paused && !play?.blocked && !(play && document.hidden)) {
       if (rotate) {
         yaw += rotate * dt * 1.64
         state.auto = false
@@ -1203,6 +1324,7 @@ export function start(
           keys.has('ShiftLeft') || keys.has('ShiftRight'),
           students.stride.walkSpeed,
         )
+        if (play?.frozen) input[0] = input[1] = 0
         if (input[0] || input[1]) {
           if (path.length) stopRoute()
           state.auto = false
@@ -1212,7 +1334,8 @@ export function start(
           students.follow(eye, dt)
         } else if (students.walk(eye, input, dt)) dirty = true
         if (state.grabbing && !students.grabbing) stopGrabbing()
-        state.holding = students.holding
+        play?.party(eye, students, input, grabs.size > 0)
+        state.holding = holding()
         state.anchored = students.anchored
         const motion = students.motion()
         state.attack = motion?.attack
@@ -1227,6 +1350,7 @@ export function start(
       } else if (walker && state.walking) {
         if (path.length && (horizontal || forward || Math.hypot(...stick) > .08)) stopRoute()
         if (state.auto) autoMove(dt, t)
+        play?.sight(walker, yaw, pitch, reduced.matches)
         const changed = walker.update(dt, {
           side: u, forward: v, yaw, guided: state.auto, reduced: reduced.matches,
           run: keys.has('ShiftLeft') || keys.has('ShiftRight') || (!state.cs2 && Math.hypot(...stick) > .94),
@@ -1234,6 +1358,12 @@ export function start(
           manualHop: state.manualHop,
           touches: bladeContact,
         }, eye, canWalk, floor)
+        if (photo && !play && state.cs2 && walker.match.throwable && walker.match.shot && !walker.match.shot.dry) {
+          grenades ??= ordnance(matchLayer, floor, world.obstacles, !!photo.budget, photo.clouds)
+          grenades.launch(walker, eye, yaw, pitch)
+        }
+        if (play?.shooter(eye, walker, yaw, u, v, !!(held('ShiftLeft') || held('ShiftRight')),
+          !!(held('ControlLeft') || held('ControlRight')), photo?.uniforms?.agents.indexOf(photo.uniforms.agent))) showPace()
         if (changed) {
           // The paved main square in ground.ts, including the fountain court.
           const tile = !city && Math.abs(eye[0]) <= 33 && eye[1] >= 10 && eye[1] <= 91
@@ -1252,23 +1382,69 @@ export function start(
         move((Math.cos(yaw) * u + Math.sin(yaw) * v) * step, (Math.sin(yaw) * u - Math.cos(yaw) * v) * step)
       } else if (state.auto) autoMove(dt, t)
     }
-    if (grenades) {
-      if (!state.cs2 || !state.walking) {
-        grenades.dispose()
-        grenades = undefined
-        deferredMist = false
-        dirty = true
-      } else if (!state.paused && !document.hidden) {
-        const changed = grenades.update(dt)
-        if (changed === 'smoke' && !photo?.clouds.opaque) mist = true
-        else if (changed) dirty = true
-      }
+    if (play) {
+      if (state.paused || document.hidden) play.idle(eye)
+      if (state.cs2 && play.updateDeath(camera, world.obstacles, t,
+        state.paused || document.hidden ? undefined : photo?.audio?.defeat)) dirty = true
+      if (play.death && !state.paused && t - play.death.hit.time < reported * 1000 + 80) dirty = true
     }
+    if (state.cs2 && state.walking && !state.paused && !document.hidden) {
+      if (photo && (state.throwable || play?.room.projectiles?.length)) {
+        grenades ??= ordnance(matchLayer, floor, world.obstacles, !!photo.budget, photo.clouds)
+        if (state.weaponId === smoke) photo.prepareSmoke(renderer, scene, camera)
+        void grenades.prepare()
+      }
+      const updated = grenades?.update(dt, camera, yaw, play?.room.projectiles, photo?.audio?.report)
+      if (updated === 'smoke' && !photo?.clouds.opaque && !play?.death) mist = true
+      else if (updated) clients = true
+      if (grenades) state.flash = grenades.flash
+    } else if (!state.cs2 && grenades) {
+      grenades.dispose()
+      grenades = undefined
+      state.flash = 0
+      dirty = true
+    }
+    // Number plates also need the local fallback grid when connected to a
+    // room that still sends just the smoke canister.
+    if (play && !state.paused && !document.hidden &&
+        play.roster.update(play.room, t, dt, camera, photo?.audio?.report, photo?.audio?.fall,
+          photo?.casters(camera, sun))) clients = true
+    // Once the fade reaches solid black the report itself is a DOM layer.
+    // Keep the simulation, network input and audio ticking above, but
+    // hold the finished frame until respawn, a new report or a resize.
+    const report = photo && state.cs2 && play?.death && t - play.death.hit.time >= reported * 1000
+      ? play.death : undefined
+    if (report) {
+      if (report !== heldReport) {
+        // Do not spend a full scene pass (or reuse temporal history)
+        // to display an opaque black frame.
+        const colour = renderer.getClearColor(new T.Color())
+        const alpha = renderer.getClearAlpha()
+        renderer.setRenderTarget(null)
+        renderer.setClearColor(0, 1)
+        renderer.clear(true, false, false)
+        renderer.setClearColor(colour, alpha)
+        heldReport = report
+      }
+      raf = requestAnimationFrame(tick)
+      return
+    }
+    if (heldReport) dirty = true
+    heldReport = undefined
+    // Only live poses or ordnance changed. A spawn, a hit or any
+    // independent world change still requests a new environment.
+    // Handsets have no desktop graphics selector. Their standard
+    // budget can share a stationary camera, the recovery budget cannot.
+    const cacheRoom = photo?.budget ? !photo.budget.lite : state.graphics === 'balanced' || state.graphics === 'speed'
+    const players = clients && !dirty && play && !play.death && state.cs2 && !state.paused && cacheRoom &&
+      !walker?.preview && !walker?.inspecting &&
+      walker?.zoom === 1 ? matchLayer : undefined
+    if (clients) dirty = true
     // Culling changes the set of shadow casters as the lens moves.
     // Refresh once with the final framing, before ambient animation can
     // mark a stationary view dirty. Preset jumps already refresh in draw.
     if (photo) {
-      if (state.walking && photo.lightingChanged()) dirty = true
+      if (state.walking && (photo.lightingChanged() || photo.caster.pending)) dirty = true
       if (settleLight && !dirty) {
         refocusLight = true
         dirty = true
@@ -1288,34 +1464,39 @@ export function start(
     }
     if (!state.paused && students?.reaction(camera, reduced.matches)) dirty = true
     const adapting = photo && !state.paused && !document.hidden && photo.adapt(dt)
-    // Only pace fast foreground play. Input, physics and the
+    // Only pace fast foreground play. Input, physics, the room and the
     // sound system all advance above even when a newer pose may replace
     // this one. A new discharge can exist for just one simulation step.
-    const pace = state.cs2 && !state.paused && !document.hidden && !walker?.preview &&
+    const pace = state.cs2 && !play?.death && !state.paused && !document.hidden && !walker?.preview &&
       layers?.fast(dt * 1000) ? layers : undefined
     const shot = walker?.match.shot
     const direct = previewChanged || (shot && shot !== lastDischarge && !shot.dry)
     if (dirty || water?.pending || photo?.pending()) {
       if (pace && !direct && !pace.ready(t, true)) {
         deferredMist = mist
-        dirty = true
+        // Preserve invalidation, including the last pose of a player
+        // who stopped moving while the GPU was busy.
+        if (players) {
+          deferred = 'clients'
+          dirty = false
+        } else dirty = true
       } else {
         lastWater = t
-        draw()
+        draw(players)
         previewChanged = false
         deferredMist = false
         deferred = undefined
         pace?.submitted(t)
       }
     } else if (photo && !document.hidden) {
-      const discharge = mist && traceDischarge()
-      const pose = state.tactical &&
+      const discharge = mist && !play && traceDischarge()
+      const pose = state.tactical && !play?.death &&
         (previewChanged || (!state.paused && (hands || deferred === 'hands' || photo.settling())))
       const adapt = adapting || (deferred === 'exposure' && !state.paused)
       if (mist || pose || adapt) {
         const action = walker?.match.playing
         const active = !!(state.inspecting || state.aiming || firing !== undefined ||
-          (action && action !== 'draw'))
+          (action && action !== 'draw') || (mist && play))
         const queue = active || direct ? pace : layers
         if (queue && !direct && !discharge && !queue.ready(t, active)) {
           // Disposal can be the last smoke update. Keep it until the
@@ -1350,6 +1531,7 @@ export function start(
     lastHeight = h
     camera.aspect = w / h
     renderer.setDrawingBufferSize(w, h, ratio)
+    heldReport = undefined
     dirty = true
   }
   // Several eye-level photographs look up into the trees. Keep dragging
@@ -1468,21 +1650,22 @@ export function start(
       window.addEventListener(event, unlock, { ...opts, capture: true })
     }
   }
-  canvas.addEventListener('pointerdown', down, opts)
-  canvas.addEventListener('pointermove', pointerMove, opts)
+  const inputOn = matchMouse(canvas, () => !!state.cs2 && !state.paused, ac.signal)
+  inputOn('pointerdown', down)
+  inputOn('pointermove', pointerMove)
   canvas.addEventListener('pointerleave', () => { mouse = undefined }, opts)
   document.addEventListener('pointerlockchange', () => {
     mouse = undefined
-    if ((firing === 'mouse' || firing === 'secondary') && document.pointerLockElement !== canvas) {
+    if (typeof firing === 'number' && document.pointerLockElement !== canvas) {
       firing = undefined
       walker?.match.cancelTrigger()
     }
   }, opts)
-  canvas.addEventListener('mousemove', (e) => {
+  inputOn('mousemove', (e) => {
     if (document.pointerLockElement !== canvas || !directLook()) return
     look(e, e.movementX, e.movementY)
-  }, opts)
-  canvas.addEventListener(
+  })
+  inputOn(
     'pointerup',
     (e) => {
       const start = tap
@@ -1497,20 +1680,20 @@ export function start(
       else if (!state.tactical && !state.driving &&
         water?.effects?.impact(camera, point, reduced.matches ? 0.44 : 0.88)) dirty = true
     },
-    opts,
   )
   // Pointer events only report the first button down and the last up.
   // The right button must also work while the left one is still held.
-  canvas.addEventListener('mousedown', (e) => {
+  inputOn('mousedown', (e) => {
     // The unlocked first click belongs to pointer lock, not to the trigger.
     if (state.cs2 && e.button === 0 && document.pointerLockElement === canvas) {
       e.preventDefault()
-      trigger(true, 'mouse')
+      trigger(true, 0)
       return
     }
-    if (state.tactical && !state.paused && e.button === 2) {
+    if (state.tactical && !state.paused && (e.button === 2 || (state.cs2 && e.button === 1))) {
       e.preventDefault()
-      if (state.cs2 && walker?.match.melee) trigger(true, 'secondary', true)
+      if (state.cs2 && walker?.match.canAltFire) trigger(true, e.button, true)
+      else if (state.cs2 && walker?.match.alternate) footAction('alternate')
       else if (state.cs2) footAction('inspect')
       else walker?.focus(true)
       return
@@ -1523,13 +1706,12 @@ export function start(
       tap = mouseDownAt = undefined
       e.preventDefault()
       if (e.button === 1) attack('headbutt')
-      else if (students?.holding) charge('mouse')
+      else if (holding()) charge('mouse')
       else attack('kick')
     }
-  }, opts)
-  window.addEventListener('mouseup', (e) => {
-    if (e.button === 0 && firing === 'mouse') trigger(false, 'mouse')
-    if (e.button === 2 && firing === 'secondary') trigger(false, 'secondary')
+  })
+  inputOn('mouseup', (e) => {
+    if (typeof firing === 'number' && e.button === firing) trigger(false, firing)
     if (state.tactical && e.button === 2) walker?.focus(false)
     if (e.button === 2 && chargeSource === 'mouse') toss()
     if (e.button === 0) {
@@ -1537,7 +1719,7 @@ export function start(
       mouseDownAt = undefined
       grab(false, 'mouse')
     }
-  }, opts)
+  })
   canvas.addEventListener('lostpointercapture', (e) => {
     touches.delete(e.pointerId)
     if (e.pointerType === 'mouse') {
@@ -1547,19 +1729,19 @@ export function start(
   }, opts)
   canvas.addEventListener('pointercancel', e => {
     tap = undefined
-    if (e.pointerType === 'mouse' && (firing === 'mouse' || firing === 'secondary')) {
+    if (e.pointerType === 'mouse' && typeof firing === 'number') {
       firing = undefined
       walker?.match.cancelTrigger()
     }
     stopGrabbing()
   }, opts)
-  canvas.addEventListener('auxclick', (e) => {
+  inputOn('auxclick', (e) => {
     if (state.avatar) e.preventDefault()
-  }, opts)
+  })
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) release()
   }, opts)
-  canvas.addEventListener('contextmenu', (e) => e.preventDefault(), opts)
+  inputOn('contextmenu', (e) => e.preventDefault())
   let lastWheel = -Infinity
   canvas.addEventListener(
     'wheel',
@@ -1586,18 +1768,23 @@ export function start(
   function trick(action: 'jump' | 'roll' | 'drop') {
     if (!state.avatar || state.paused) return
     if (action === 'drop') state.auto = false
-    students?.trick(action)
+    if (play?.frozen) return
+    if (students?.trick(action) && action !== 'drop') play?.action(action)
     if (!students?.grabbing) stopGrabbing()
   }
   function attack(action: Attack) {
     if (!state.avatar || state.paused || !students || chargeAt !== undefined) return
     if (path.length || state.auto) stopRoute()
-    if (action === 'punch' && students.holding) toss(.9)
-    else if (students.attack(action)) dirty = true
+    if (play?.frozen) return
+    if ((play || action === 'punch') && holding()) toss(.9)
+    else if (students.attack(action)) {
+      play?.action(action === 'headbutt' && students.sprinting ? 'roll' : action)
+      dirty = true
+    }
   }
   const matchKeys: Record<string, FootAction> = {
     KeyC: 'crouch', KeyQ: 'swap', KeyR: 'reload',
-    Digit1: belt[0], Digit2: belt[1], Digit3: belt[2],
+    Digit1: belt[0], Digit2: belt[1], Digit3: belt[2], Digit4: gearSlots[3], KeyX:'alternate',
   }
   const footKeys: Record<string, FootAction> = {
     ShiftLeft: 'run', ShiftRight: 'run', KeyC: 'slide', KeyF: 'inspect', KeyI: 'inspect',
@@ -1606,22 +1793,27 @@ export function start(
   window.addEventListener(
     'keydown',
     (e) => {
+      const attackKey =
+        state.cs2 &&
+        (e.code === 'KeyJ' || (walker?.match.canAltFire && (e.code === 'KeyX' || e.code === 'KeyK')))
       if (
         state.paused ||
         e.defaultPrevented ||
         e.altKey ||
         e.metaKey ||
-        (e.ctrlKey && !(state.cs2 && /^(Control(Left|Right)|Key[WASDFIRJKQ]|Digit[1-5]|Space)$/.test(e.code))) ||
+        (e.ctrlKey &&
+          !attackKey &&
+          !(state.cs2 && /^(Control(Left|Right)|Key[WASDFIRKQX]|Digit[1-4]|Space)$/.test(e.code))) ||
         e.target instanceof HTMLInputElement ||
         document.querySelector('.tour [role=dialog]')
       )
         return
       if (walker && state.walking) {
-        if (photo && state.cs2 && !walker.preview && (e.code === 'Digit4' || e.code === 'Digit5')) {
+        if (!play && !hasArsenal && photo && state.cs2 && !walker.preview && (e.code === 'Digit4' || e.code === 'Digit5')) {
           e.preventDefault()
           if (!e.repeat) {
             if (e.code === 'Digit4') photo.prepareSmoke(renderer, scene, camera)
-            grenades ??= practiceScreen(matchLayer, floor, world.obstacles, !!photo.budget, photo.clouds)
+            grenades ??= ordnance(matchLayer, floor, world.obstacles, !!photo.budget, photo.clouds)
             grenades.toss(walker, eye, yaw, pitch, e.code === 'Digit4' ? smoke : he)
             dirty = true
           }
@@ -1641,15 +1833,13 @@ export function start(
           if (!e.repeat) holdInspect(true, e.timeStamp)
           return
         }
-        if (state.cs2 && (e.code === 'KeyJ' || (state.melee && e.code === 'KeyK'))) {
+        if (attackKey) {
           e.preventDefault()
           if (!e.repeat) {
-            if (e.code === 'KeyK') trigger(true, 'alternate', true)
-            // A standalone model without a firing track can still show
-            // how a ray displaces smoke. Do not fabricate a weapon action.
-            else if (!walker.preview && !walker.match.magazine && !walker.match.melee && walker.match.item !== belt[2])
-              grenades?.pierce(camera)
-            else trigger(true, 'keyboard')
+            // In the sample kit the practice ray works without firing tracks.
+            if (!play && !hasArsenal && e.code === 'KeyJ' && !walker.preview && !walker.match.magazine &&
+                !walker.match.melee && walker.match.item !== belt[2]) grenades?.pierce(camera, walker.match.spec)
+            else trigger(true, e.code, e.code !== 'KeyJ')
           }
           return
         }
@@ -1661,7 +1851,7 @@ export function start(
         e.preventDefault()
         if (!e.repeat) {
           if (e.code === 'KeyI') grab(true, 'keyboard')
-          else if (e.code === 'KeyJ' && students?.holding) charge('keyboard')
+          else if (e.code === 'KeyJ' && holding()) charge('keyboard')
           else attack(e.code === 'KeyJ' ? 'punch' : e.code === 'KeyK' ? 'kick' : 'headbutt')
         }
         return
@@ -1684,8 +1874,7 @@ export function start(
   window.addEventListener('keyup', (e) => {
     keys.delete(e.code)
     if (e.code === 'Space') holdJump(false, e.timeStamp, 'keyboard')
-    if (e.code === 'KeyJ' && firing === 'keyboard') trigger(false, 'keyboard')
-    if (e.code === 'KeyK' && firing === 'alternate') trigger(false, 'alternate')
+    if (e.code === firing) trigger(false, firing)
     if (e.code === 'KeyF' || e.code === 'KeyI') holdInspect(false, e.timeStamp)
     if (e.code === 'KeyI') grab(false, 'keyboard')
     if (e.code === 'KeyJ' && chargeSource === 'keyboard') toss()
@@ -1767,6 +1956,8 @@ export function start(
   if (!preparing) raf = requestAnimationFrame(tick)
   return {
     ready,
+    setRoom,
+    prepareMatch: (build: FieldPrograms) => photo?.prepareMatch(renderer, scene, camera, build),
     see,
     tactical,
     footAction,
@@ -1774,6 +1965,8 @@ export function start(
     holdInspect,
     trigger,
     personalModels,
+    equipWeapon,
+    cancelEquip: () => photo?.cancelEquip(),
     toggleSound,
     chooseFriend,
     grab,
@@ -1824,9 +2017,11 @@ export function start(
     },
     dispose() {
       cancelAnimationFrame(raf)
+      play?.room.close()
+      play?.dispose(students)
+      grenades?.dispose()
       ac.abort()
       resizer.disconnect()
-      grenades?.dispose()
       layers?.dispose()
       water?.dispose()
       photo?.dispose()
