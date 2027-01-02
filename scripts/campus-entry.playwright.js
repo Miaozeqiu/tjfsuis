@@ -21,7 +21,7 @@
     return url
   }
   await page.evaluate(() => localStorage.setItem('tjfsu.favorites.machangdao', '["钟楼"]'))
-  const bookmarks = ['/', '/game?map=machangdao&at=钟楼&view=clock#old', '/game?map=farm',
+  const bookmarks = ['/game', '/game?map=machangdao&at=钟楼&view=clock#old', '/game?map=farm',
     '/game?map=vanilla_beach', '/game?map=forest', '/game?map=custom_solo',
     '/game?map=machangdao&map=binhai', '/game?map', '/game?map=binhai&at=校车站']
   for (const path of bookmarks) {
@@ -52,6 +52,24 @@
   await page.locator('.action-hint', { hasText: '校车站' }).waitFor({ state: 'attached' })
   if (documents !== bookmarks.length || await page.evaluate(() => localStorage.getItem('tjfsu.favorites.machangdao')) !== '["钟楼"]')
     throw Error('Unexpected navigation or save change')
+  // The default scene needs WebGL, but its escape route must work without it.
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (kind, ...args) {
+      return /webgl/i.test(kind) ? null : getContext.call(this, kind, ...args)
+    }
+  })
+  await page.goto(origin + '/?at=阅新广场&mode=overview#campus')
+  const fallback = page.getByRole('link', { name: '返回 2D 地图' })
+  await fallback.waitFor()
+  const entry = new URL(page.url())
+  if (entry.pathname !== '/game/3d' || entry.searchParams.get('at') !== '阅新广场' ||
+      entry.searchParams.get('mode') !== 'overview' || entry.hash !== '#campus')
+    throw Error('Lost explicit entry options')
+  await fallback.click()
+  await page.locator('canvas.screen[aria-label="滨海校区"]').waitFor()
+  if (new URL(page.url()).pathname !== '/game' || documents !== bookmarks.length + 1)
+    throw Error('3D fallback did not stay on the pixel map')
   if (errors.length) throw Error(errors.join(' | '))
-  return { bookmarks: bookmarks.length, oneDocumentPerVisit: true, roundTrip: true }
+  return { bookmarks: bookmarks.length, oneDocumentPerVisit: true, roundTrip: true, webglFallback: true }
 }

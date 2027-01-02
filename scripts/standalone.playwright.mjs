@@ -48,6 +48,27 @@ try {
     errors.push('Unexpected socket ' + url.origin + url.pathname)
     return socket.close()
   })
+  // The first visit must reach the companion without mounting the pixel
+  // map first or starting a second document to perform the redirect.
+  let documents = 0
+  let loadedPixelMap = false
+  const record = request => {
+    if (request.resourceType() === 'document') documents++
+    if (request.url().includes('PixelWalkPage')) loadedPixelMap = true
+  }
+  page.on('request', record)
+  await page.goto(origin + '/')
+  await page.locator('.tour.cartoon:not(:has(.loading)) .tricks').waitFor({ state: 'attached', timeout: 90000 })
+  page.off('request', record)
+  const home = new URL(page.url())
+  assert.equal(home.pathname, '/game/3d')
+  assert.equal(home.searchParams.get('map'), 'binhai')
+  assert.equal(home.searchParams.get('mode'), 'walk')
+  assert.equal(home.searchParams.has('room'), false)
+  assert.equal(documents, 1)
+  assert.equal(loadedPixelMap, false)
+  assert.deepEqual(errors, [])
+  console.log('Home opens the Binhai companion directly')
   await page.goto(origin + '/game?map=binhai&at=主楼')
   await page.locator('canvas.screen[aria-label="滨海校区"]').waitFor()
   if (!built) {

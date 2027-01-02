@@ -4,7 +4,16 @@ import { campusFor } from './campus/access'
 const router = createRouter({
   history: createWebHistory(),
   routes: [
-    { path: '/', redirect: '/game' },
+    // Only the site entrance chooses a default. /game remains the direct
+    // pixel route, including the fallback when a device cannot start WebGL.
+    {
+      path: '/',
+      redirect: ({ query, hash }) => ({
+        path: '/game/3d',
+        query: { map: 'binhai', mode: 'walk', ...query },
+        hash,
+      }),
+    },
     { path: '/game/foliage', component: () => import('./pages/Vegetation.vue') },
     { path: '/game/3d', meta: { campus: true }, component: () => import('./pages/Binhai3D.vue') },
     { path: '/game', meta: { campus: true }, component: () => import('./pages/PixelWalkPage.vue') },
